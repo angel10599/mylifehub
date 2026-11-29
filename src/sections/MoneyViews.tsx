@@ -113,7 +113,7 @@ export function BillsView() {
 
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         {stats.map((x) => {
           const color = x.st === "paidm" ? STATUS_COLOR.paid : STATUS_COLOR[x.st];
           const active = status === x.st || (x.st === "paidm" && status === "paid");
@@ -370,10 +370,10 @@ export function SpendingView() {
   const over = spent > s.settings.monthlyBudget;
 
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-5">
       {/* Top 4 Spending & Budget KPI summary cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="glass p-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="glass p-5">
           <p className="text-soft flex items-center gap-2 text-xs font-medium">
             <IconBadge icon={Wallet} color="var(--c-primary)" size={26} />
             Total budget
@@ -381,29 +381,29 @@ export function SpendingView() {
           <p className="num mt-1.5 text-[1.55rem] leading-tight font-[560]">{money(s.settings.monthlyBudget, { decimals: false })}</p>
           <p className="text-soft text-[0.76rem]">{monthLabel(month)}</p>
         </div>
-        <div className="glass p-4">
+        <div className="glass p-5">
           <p className="text-soft text-xs font-medium">Amount spent</p>
-          <p className="num mt-1.5 text-[1.55rem] leading-tight font-[560]">{money(spent, { decimals: false })}</p>
-          <p className="text-soft text-[0.76rem]">
+          <p className="num mt-2 text-[1.6rem] leading-tight font-[560]">{money(spent, { decimals: false })}</p>
+          <p className="text-soft mt-0.5 text-[0.78rem]">
             {money(f.spentExpenses, { decimals: false })} expenses · {money(f.spentBills, { decimals: false })} bills
           </p>
         </div>
-        <div className="glass p-4">
+        <div className="glass p-5">
           <p className="text-soft text-xs font-medium">{over ? "Over budget" : "Remaining"}</p>
-          <p className={cx("num mt-1.5 text-[1.55rem] leading-tight font-[560]", over ? "text-[#e5687e]" : "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
+          <p className={cx("num mt-2 text-[1.6rem] leading-tight font-[560]", over ? "text-[#e5687e]" : "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
             {money(Math.abs(remaining), { decimals: false })}
           </p>
-          <p className="text-soft text-[0.76rem]">{over ? "Reduce spending or update target" : "Available to spend"}</p>
+          <p className="text-soft mt-0.5 text-[0.78rem]">{over ? "Reduce spending or update target" : "Available to spend"}</p>
         </div>
-        <div className="glass p-4">
+        <div className="glass p-5">
           <p className="text-soft text-xs font-medium">Budget used</p>
-          <p className={cx("num mt-1.5 text-[1.55rem] leading-tight font-[560]", over && "text-[#e5687e]")}>{Math.round(pct)}%</p>
-          <p className="text-soft text-[0.76rem]">{cats.length} active {cats.length === 1 ? "category" : "categories"}</p>
+          <p className={cx("num mt-2 text-[1.6rem] leading-tight font-[560]", over && "text-[#e5687e]")}>{Math.round(pct)}%</p>
+          <p className="text-soft mt-0.5 text-[0.78rem]">{cats.length} active {cats.length === 1 ? "category" : "categories"}</p>
         </div>
       </div>
 
       {/* Main 2-column analytics & budget controls */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
         <section className="glass panel-pad grid gap-5">
           <div className="flex items-center justify-between">
             <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Previous month" onClick={() => setMonth(addMonths(month, -1))}>
@@ -483,14 +483,14 @@ export function SpendingView() {
           </div>
         </section>
 
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           <section className="glass panel-pad">
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <h2 className="h-card flex items-center gap-2">
-                  <TrendingUp size={16} className="text-primary" /> Monthly spending trend
+                  <TrendingUp size={17} className="text-primary" /> Monthly spending trend
                 </h2>
-                <p className="text-soft text-xs">Spending across {monthLabel(month)} (expenses & paid bills)</p>
+                <p className="text-soft mt-0.5 text-sm">Spending across {monthLabel(month)} (expenses &amp; paid bills)</p>
               </div>
               <span className="num text-soft text-xs font-semibold">Total {money(spent, { decimals: false })}</span>
             </div>
@@ -498,9 +498,9 @@ export function SpendingView() {
           </section>
 
           <section className="glass panel-pad">
-            <div className="mb-3">
+            <div className="mb-4">
               <h2 className="h-card">6-month savings progress</h2>
-              <p className="text-soft text-xs">Monthly deposits into your savings jars</p>
+              <p className="text-soft mt-0.5 text-sm">Monthly deposits into your savings jars</p>
             </div>
             <MiniColumns data={monthColumns(f.months)} height={120} />
           </section>

@@ -69,14 +69,14 @@ export default function CalendarPage() {
           <RemindersView />
         </div>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           <CalendarView />
 
           <section className="glass panel-pad">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="h-card">Upcoming reminders</h2>
-                <p className="text-soft text-xs">Birthdays, important dates, and heads-ups synced with notifications</p>
+                <p className="text-soft mt-0.5 text-sm">Birthdays, important dates, and heads-ups synced with notifications</p>
               </div>
               <button
                 type="button"

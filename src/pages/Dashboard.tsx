@@ -129,13 +129,13 @@ function Panel({
   return (
     <section className={cx("glass sheen panel-pad home-panel flex h-full flex-col", className)}>
       {title && (
-        <div className="mb-3.5 flex items-start justify-between gap-3">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="h-section flex items-center gap-2">
               {title}
               {art}
             </h2>
-            {subtitle && <p className="text-soft mt-0.5 text-[0.78rem]">{subtitle}</p>}
+            {subtitle && <p className="text-soft mt-1 text-[0.82rem]">{subtitle}</p>}
           </div>
           {action}
         </div>

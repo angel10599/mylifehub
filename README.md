@@ -2,60 +2,65 @@
 
 **Personal Life Management System** — *Your Life. Your Goals. Your Everything. All in One Hub.*
 
-MyLifeHub brings the different parts of everyday life into one organized space — tasks, calendar, reminders, savings, bills, wishlist, goals and a journal — with a customizable "modern kawaii × liquid glass" look.
+MyLifeHub brings the different parts of everyday life into one organized space — tasks, calendar, reminders, savings, bills, wishlist, goals, and a journal — with a customizable Modern Kawaii × Liquid Glass aesthetic, backed by **Firebase Authentication** and **Cloud Firestore**.
 
-> MyLifeHub was previously called **Daydream**. Some internal identifiers still use the old name on purpose — the `localStorage` key `daydream:v1` and the `daydream:*` window event names — so existing saved data keeps loading. Backups exported under the old name can still be imported.
+> MyLifeHub was previously called **Daydream**. Legacy browser saves under the `localStorage` key `daydream:v1` are preserved non-destructively and safely migrated on first sign-in.
 
-**Phase 1 is frontend-only.** Everything runs in the browser with sample data and is saved to `localStorage`. There is no backend, login, or real notification delivery yet.
-
-## Run it
+## Run Locally
 
 ```bash
 npm install
-npm run dev        # http://localhost:5180
-npm run build      # type-check + production build into dist/
-npm run preview    # serve the production build
+cp .env.example .env.local   # Add your Firebase Web App credentials
+npm run dev                  # http://localhost:5180
+npm run build                # type-check + production build into dist/
+npm run preview              # serve the production build
 ```
 
-## How it's organized
+## Firebase Setup & Environment Variables
 
-| Page | Tabs / sections |
-|---|---|
-| Home | Configurable widgets: overview, tasks, quick add, money, savings, this week, goals, wishlist, quick capture, mood |
-| Calendar | Calendar (month / week / day) · Agenda · Reminders |
-| Tasks | Today · Upcoming · All tasks · Completed |
-| Money | Overview · Bills · Spending & budget · History |
-| Plans | Goals (+ goal detail at `/plans/goals/:id`) · Savings · Wishlist |
-| Journal | Journal entries · Notes |
-| Settings | General · Appearance (theme studio) · Layout · Notifications · Data & backup |
+### 1. Required Environment Variables
 
-Available everywhere: search (Ctrl/⌘+K), **Quick capture** (lightbulb — the brain dump), the **notification bell**, and **New** (quick add for every item type). Tabs live in the URL (`?tab=…`, `?section=…`), and old addresses such as `/bills` or `/theme` redirect to their new homes.
+Create a `.env.local` file at the project root (based on [`.env.example`](.env.example)) with your Firebase Web App SDK config:
 
-## Where things live
-
+```env
+VITE_FIREBASE_API_KEY=...
+VITE_FIREBASE_AUTH_DOMAIN=...
+VITE_FIREBASE_PROJECT_ID=...
+VITE_FIREBASE_STORAGE_BUCKET=...
+VITE_FIREBASE_MESSAGING_SENDER_ID=...
+VITE_FIREBASE_APP_ID=...
+VITE_FIREBASE_MEASUREMENT_ID=...   # Optional
 ```
+
+### 2. Firebase Console Configuration
+
+1. **Create / select a Firebase project** in the [Firebase Console](https://console.firebase.google.com/).
+2. **Register a Web App** (Project Settings → Your apps → Web) and copy the `firebaseConfig` values into `.env.local`.
+3. **Enable Authentication providers** (Authentication → Sign-in method):
+   - Enable **Email/Password**.
+   - Enable **Google** (select a support email).
+   - Keep **One account per email address** enabled (Firebase default) to prevent duplicate accounts across providers.
+4. **Configure Authorized Domains** (Authentication → Settings → Authorized domains):
+   - Ensure `localhost` is present for local development (without `http://` or port numbers) alongside your production hosting domain.
+5. **Provision Cloud Firestore** (Firestore Database → Create database):
+   - Start in **Production mode** and deploy the security rules from [`firestore.rules`](firestore.rules) (`firebase deploy --only firestore:rules` or paste them in the Rules tab).
+
+### 3. Safe `localStorage` Migration & Account Isolation
+
+- Pre-login browser data stored under `daydream:v1` is **never deleted or overwritten**.
+- When you sign in for the first time with a new Firebase account, any unclaimed `daydream:v1` data on that device is safely uploaded into `users/{uid}/appData/workspace` and your private subcollections (`tasks`, `events`, `reminders`, `savings`, `bills`, `expenses`, `wishlist`, `goals`, `notes`).
+- Subsequent accounts on the same browser start with their own isolated Firestore workspace (`users/{uid}/...`) and cache (`mylifehub:cache:{uid}`), never mixing data between accounts.
+- You can also import unclaimed pre-login browser data later from **Settings → Data & backup**.
+
+## Architecture Overview
+
+```text
 src/
-  data/
-    types.ts       all data shapes (Task, Bill, SavingsGoal, Theme, …)
-    store.ts       the single store + every create/update/delete action (+ migrations for older saves)
-    selectors.ts   derived data: bill status, money summary, notifications
-    agenda.ts      everything dated in a range (Agenda tab, Home "This week")
-    mock.ts        sample data, generated relative to today
-    meta.ts        category labels, colors and icons
-  theme/           presets, CSS-variable theming, dark mode, runtime
-  components/
-    shell/         sidebar, top bar, mobile nav, search, quick capture drawer, notification center
-    forms/         one editor per record type, opened from anywhere via useEditor()
-    ui/            modal, drawer, popover, select, page tabs, toasts, confirm, controls, progress, jar
-  pages/           one file per main page (lazy-loaded)
-  sections/        the tab contents those pages are built from
-  styles/index.css design tokens, glass levels, motion levels, keyframes
+  auth/AuthContext.tsx         Firebase Auth state, Email/Password, Google Sign-In, linking, reset, logout
+  lib/firebase.ts              Firebase App, Auth, GoogleAuthProvider, and Firestore initialization
+  data/firestoreSync.ts        User profile & workspace/subcollection hydration + diff batch sync
+  data/store.ts                External reactive store + per-UID cache + safe legacy migration
+  pages/LoginPage.tsx          Modern Kawaii Login, Sign Up, and Forgot Password screen
+  pages/...                    Protected application pages (Calendar, Tasks, Money, Plans, Journal, Settings)
+firestore.rules                Owner-only Cloud Firestore security rules
 ```
-
-## Notes for the backend phase
-
-- All reads go through `useAppState()` and all writes through the functions exported from `src/data/store.ts`. Swapping localStorage for an API means replacing those function bodies; pages don't need to change.
-- Notifications are **derived** in `deriveNotifications()` from reminders, bills, tasks, events, wishlist dates and savings targets. Read/cleared state is stored per notification id. Server-side delivery (push/email) can reuse the same rules.
-- Recurring bills roll to their next cycle once a paid cycle's due date passes (`rollover()` in `store.ts`); repeating reminders move forward the same way.
-- Uploaded images are resized client-side and stored as data URLs — move these to object storage when a backend exists.
-- **Settings → Backup & data** exports and imports the full state as JSON.

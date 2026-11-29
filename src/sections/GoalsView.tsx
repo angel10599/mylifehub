@@ -44,7 +44,7 @@ export function GoalCard({ g, i }: { g: Goal; i: number }) {
       <Link to={`/plans/goals/${g.id}`} className="block" aria-label={`Open ${g.title}`}>
         <GoalCover g={g} className="h-24 transition-[height] duration-500 group-hover:h-28" />
       </Link>
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-1 flex-col p-5">
         <div className="-mt-12 mb-2 flex items-end justify-between gap-2">
           <div className="glass-strong rounded-full p-1">
             <ProgressRing value={p} size={62} stroke={6} color={m.color} label={`${p}% complete`}>
@@ -192,9 +192,9 @@ export function GoalsView() {
           />
         </section>
       ) : (
-        <div className="grid gap-6">
+        <div className="grid gap-7">
           {activeGoals.length > 0 && (
-            <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="stagger grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
               {activeGoals.map((g, i) => (
                 <GoalCard key={g.id} g={g} i={i} />
               ))}
@@ -202,8 +202,8 @@ export function GoalsView() {
           )}
           {doneGoals.length > 0 && (
             <div>
-              <h2 className="h-section mb-3 text-base">Achieved · {doneGoals.length}</h2>
-              <div className="stagger grid gap-4 opacity-90 sm:grid-cols-2 xl:grid-cols-3">
+              <h2 className="h-section mb-4">Achieved · {doneGoals.length}</h2>
+              <div className="stagger grid gap-5 opacity-90 sm:grid-cols-2 xl:grid-cols-3">
                 {doneGoals.map((g, i) => (
                   <GoalCard key={g.id} g={g} i={i} />
                 ))}

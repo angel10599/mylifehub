@@ -1,8 +1,16 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { useAppState } from "../data/store";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { getState, useAppState } from "../data/store";
 import type { Theme } from "../data/types";
 import { applyTheme, resolveMode } from "./applyTheme";
 import { findTheme } from "./presets";
+
+/** Applies saved theme/mode immediately on load to prevent light/dark flash before first paint. */
+export function applyInitialTheme() {
+  const s = getState();
+  const theme = findTheme(s.themes.activeId, s.themes.custom);
+  applyTheme(theme, resolveMode(s.settings.mode));
+  document.documentElement.dataset.motion = resolveMotion(s.settings.motion);
+}
 
 /* Preview: a theme shown temporarily without saving it. */
 let preview: Theme | null = null;
@@ -39,7 +47,7 @@ export function ThemeRuntime() {
   const theme = pv ?? active;
   const { mode, motion } = s.settings;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const run = () => applyTheme(theme, resolveMode(mode));
     run();
     if (mode !== "system") return;

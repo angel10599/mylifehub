@@ -1,6 +1,7 @@
 import { addDays, addMonths, fromISO, toISO, todayISO } from "../lib/date";
 import { uid } from "../lib/format";
 import { DEFAULT_THEME_ID } from "../theme/presets";
+import { defaultAnnouncements } from "./announcements";
 import { DEFAULT_STARTER_STICKERS } from "./stickers";
 import type { AlarmSettings, AppState, Settings, StickerDecorConfig, WidgetId } from "./types";
 
@@ -21,7 +22,6 @@ export const DEFAULT_ALARM_SETTINGS: AlarmSettings = {
 export const DEFAULT_STICKER_DECOR: StickerDecorConfig = {
   selected: [...DEFAULT_STARTER_STICKERS],
   seed: 7,
-  scattered: true,
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +69,8 @@ export function emptyState(): AppState {
     notifRead: {},
     notifCleared: {},
     notifToasted: {},
+    announcements: [],
+    announcementRead: {},
     alarmStates: {},
     alarmHistory: [],
     settings: {
@@ -366,6 +368,7 @@ export function seedState(): AppState {
     storedNotifs: [
       { id: "seed-savings-gifts", kind: "savings", title: "Christmas gifts is 75% there", body: "Only a little more to reach your goal.", at: new Date(Date.now() - 2 * 86400000).toISOString(), link: "/plans?tab=savings" },
     ],
+    announcements: defaultAnnouncements(t),
   };
   return state;
 }

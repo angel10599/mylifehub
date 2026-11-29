@@ -1,5 +1,5 @@
 import { ArrowRight, HandCoins, Lightbulb, Minus, ReceiptText, Sparkles, Star, TrendingUp, Wallet } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle } from "../components/illustrations/Shapes";
@@ -127,6 +127,8 @@ export function BudgetDonutChart({
 
 /** Interactive SVG area + smooth curve chart with floating hover/focus tooltip. */
 export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [wrapW, setWrapW] = useState(640);
   const maxVal = Math.max(100, ...points.map((p) => p.amount));
   const niceMax = Math.ceil((maxVal * 1.18) / 500) * 500 || 500;
   const peakIdx = points.reduce((best, p, i) => (p.amount > (points[best]?.amount ?? -1) ? i : best), 0);
@@ -136,12 +138,24 @@ export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] })
     setActiveIdx(peakIdx);
   }, [peakIdx, points.length]);
 
-  const W = 540;
-  const H = 188;
-  const padL = 48;
-  const padR = 18;
-  const padT = 38;
-  const padB = 28;
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      if (el.clientWidth > 0) setWrapW(el.clientWidth);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const W = Math.max(320, Math.round(wrapW));
+  const H = 224;
+  const padL = 52;
+  const padR = 24;
+  const padT = 44;
+  const padB = 32;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -171,8 +185,8 @@ export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] })
   const ticks = [0, 0.5, 1];
 
   return (
-    <div className="relative w-full">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-[196px] w-full overflow-visible" role="img" aria-label="Monthly spending trend line chart">
+    <div ref={wrapRef} className="relative w-full pt-2">
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-[224px] w-full overflow-visible" role="img" aria-label="Monthly spending trend line chart">
         <defs>
           <linearGradient id="spendAreaGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--c-primary)" stopOpacity="0.34" />
@@ -345,13 +359,13 @@ export function MoneyOverview({
   const activeBars = f.spent === 0 ? 1 : Math.min(6, Math.max(2, Math.round((clamp(usedPct, 0, 100) / 100) * 6)));
 
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-5">
       {/* Row 1: Budget Overview (left) + Key Insights (right) */}
-      <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-[minmax(0,1.65fr)_330px]">
+      <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-[minmax(0,1.6fr)_360px]">
         <section className="glass panel-pad relative flex flex-col justify-between overflow-hidden">
-          <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="mb-5 flex items-center justify-between gap-2">
             <h2 className="h-card flex items-center gap-2">
-              <Star size={16} className="text-primary" /> Budget Overview
+              <Star size={17} className="text-primary" /> Budget Overview
             </h2>
             <span className="text-soft text-xs font-medium">{monthName}</span>
           </div>
@@ -380,7 +394,7 @@ export function MoneyOverview({
                 </div>
               </div>
 
-              <div className="glass-soft grid grid-cols-2 divide-x divide-[var(--line)] !rounded-[var(--r-sm)] px-3.5 py-2.5">
+              <div className="glass-soft grid grid-cols-2 divide-x divide-[var(--line)] !rounded-[var(--r-sm)] px-4 py-3">
                 <div className="flex items-center gap-2.5 pr-3">
                   <IconBadge icon={Wallet} color="var(--c-primary)" size={32} />
                   <div className="min-w-0">
@@ -436,9 +450,9 @@ export function MoneyOverview({
         <section className="glass panel-pad relative flex flex-col justify-between overflow-hidden">
           <div>
             <h2 className="h-card mb-4 flex items-center gap-2">
-              <Sparkles size={16} className="text-primary" /> Key Insights
+              <Sparkles size={17} className="text-primary" /> Key Insights
             </h2>
-            <ul className="grid gap-3.5">
+            <ul className="grid gap-4">
               <li className="flex items-start gap-3">
                 <IconBadge icon={TrendingUp} color="var(--c-primary)" size={34} />
                 <p className="text-[0.86rem] leading-snug">
@@ -473,11 +487,11 @@ export function MoneyOverview({
       </div>
 
       {/* Row 2: Spending Trend (left) + Recent Transactions (right) */}
-      <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
         <section className="glass panel-pad flex flex-col justify-between">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="h-card flex items-center gap-2">
-              <TrendingUp size={16} className="text-primary" /> Spending Trend
+              <TrendingUp size={17} className="text-primary" /> Spending Trend
             </h2>
             <div className="filter-select">
               <Select

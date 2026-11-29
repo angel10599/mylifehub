@@ -2,8 +2,6 @@ import { History, LayoutDashboard, Plus, ReceiptText, Wallet } from "lucide-reac
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle } from "../components/illustrations/Shapes";
-import { IconBadge } from "../components/ui/Misc";
-import { Select } from "../components/ui/Overlay";
 import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
 import { monthOptions as toMonthOptions } from "../data/options";
 import { availableFinanceMonths, billStatus } from "../data/selectors";
@@ -28,28 +26,14 @@ export default function MoneyPage() {
 
   return (
     <div>
-      {/* Money Page Header with icon, heading, tagline, subtle stars, and primary actions */}
-      <header className="relative mb-5 flex flex-wrap items-center justify-between gap-4 pt-2">
-        <div className="relative flex min-w-0 items-center gap-3.5">
-          <IconBadge icon={Wallet} color="var(--c-primary)" size={48} iconSize={24} className="shadow-sm" />
-          <div className="relative min-w-0">
-            <Sparkle size={12} className="pointer-events-none absolute -top-1 -right-4 opacity-80" color="var(--c-secondary)" />
-            <h1 className="h-page flex items-center gap-2 leading-none">Money</h1>
-            <p className="text-soft mt-1.5 text-[0.93rem]">Track your spending, set budgets, and reach your goals!</p>
-          </div>
+      {/* Money Page Header with heading, tagline, subtle sparkle, and primary actions */}
+      <header className="relative mb-6 flex flex-wrap items-end justify-between gap-5 pt-2 sm:mb-7">
+        <div className="relative min-w-0">
+          <Sparkle size={12} className="pointer-events-none absolute -top-1 -right-4 opacity-80" color="var(--c-secondary)" />
+          <h1 className="h-page">Money</h1>
+          <p className="text-soft mt-2 text-[0.96rem] leading-relaxed">Track your spending, set budgets, and reach your goals!</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {tab === "overview" && (
-            <div className="filter-select">
-              <Select
-                compact
-                value={monthKey}
-                onChange={setMonthKey}
-                ariaLabel="Overview month"
-                options={monthOptions}
-              />
-            </div>
-          )}
+        <div className="flex flex-wrap items-center gap-2.5">
           <button type="button" className="btn" onClick={() => edit("bill")}>
             <ReceiptText size={16} /> New bill
           </button>
@@ -62,7 +46,7 @@ export default function MoneyPage() {
       {/* Unified Segmented Container (Overview | Bills | Spending & Budget | History) */}
       <PageTabs
         label="Money sections"
-        className="mb-4"
+        className="mb-5"
         equalGrid
         value={tab}
         onChange={setTab}

@@ -95,8 +95,8 @@ export function SavingsGoalCard({ g, focused, onHistory }: { g: SavingsGoal; foc
   return (
     <article id={`goal-${g.id}`} className={cx("glass sheen row-enter flex flex-col overflow-hidden scroll-mt-28", focused && "halo")}>
       {g.image && <SoftImage src={g.image} alt="" className="h-28" fallback={null} />}
-      <div className="flex flex-1 gap-4 p-5 max-xs:flex-col max-xs:items-center">
-        <div className="flex-none">
+      <div className="savings-card-body flex flex-1 gap-4 p-5 max-xs:flex-col max-xs:items-center">
+        <div className="savings-jar-wrap flex-none">
           <Jar value={pct} color={g.color} size={104} label={`${g.name}: ${Math.round(pct)}% saved`} />
         </div>
         <div className="flex min-w-0 flex-1 flex-col">

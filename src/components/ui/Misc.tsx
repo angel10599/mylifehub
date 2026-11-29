@@ -1,7 +1,8 @@
 import { ImagePlus, Link2, Trash, Upload, type LucideIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../../lib/format";
-import { BagArt, CalendarArt, Cloud, EnvelopeArt, Flower, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
+import { BagArt, CalendarArt, Cloud, EnvelopeArt, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
+import { LoadingScreen } from "./LoadingScreen";
 
 const ART = {
   jar: JarArt,
@@ -31,13 +32,13 @@ export function EmptyState({ art = "cloud", title, body, action, compact }: { ar
 
 export function PageHeader({ title, subtitle, actions, art }: { title: string; subtitle?: ReactNode; actions?: ReactNode; art?: ReactNode }) {
   return (
-    <header className="relative mb-5 flex flex-wrap items-end justify-between gap-4 pt-2">
+    <header className="relative mb-6 flex flex-wrap items-end justify-between gap-5 pt-2 sm:mb-7">
       <div className="relative min-w-0">
         {art && <div className="pointer-events-none absolute -top-5 -left-4 opacity-80">{art}</div>}
         <h1 className="h-page relative">{title}</h1>
-        {subtitle && <p className="text-soft mt-1.5 text-[0.95rem]">{subtitle}</p>}
+        {subtitle && <p className="text-soft mt-2 text-[0.96rem] leading-relaxed">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
     </header>
   );
 }
@@ -69,18 +70,9 @@ export function Tag({ color, children, icon: Icon }: { color?: string; children:
   );
 }
 
-/** Themed loading animation: a slowly blooming flower. */
-export function LoadingBloom({ label = "Loading" }: { label?: string }) {
-  return (
-    <div className="grid min-h-[50vh] place-items-center" role="status" aria-label={label}>
-      <div className="flex flex-col items-center gap-3">
-        <div style={{ animation: "bloom 2.2s ease-in-out infinite" }}>
-          <Flower size={56} />
-        </div>
-        <span className="text-soft text-sm">{label}…</span>
-      </div>
-    </div>
-  );
+/** Inline MyLifeHub loading screen with walking paw prints for lazy route transitions. */
+export function LoadingBloom({ label = "Preparing your little space..." }: { label?: string }) {
+  return <LoadingScreen fullScreen={false} label={label === "Opening" ? "Preparing your little space..." : label} />;
 }
 
 /** Downscale an uploaded image so it fits comfortably in local storage. */

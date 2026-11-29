@@ -2,112 +2,120 @@ import { memo, useMemo, type CSSProperties } from "react";
 import { MAX_STICKERS, STICKERS_BY_ID, type StickerAsset } from "../../data/stickers";
 import { useAppState } from "../../data/store";
 
-function mulberry32(seed: number) {
-  return () => {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/**
+ * One fixed spot in the background. Coordinates are percentages of `.decor-stage`
+ * (the main content backdrop, right of the sidebar when present), so every page keeps
+ * the exact same balanced composition.
+ */
+interface DecorSlot {
+  /** Desktop x/y (%) */
+  x: number;
+  y: number;
+  /** Tablet x/y (%) */
+  tx: number;
+  ty: number;
+  /** Mobile x/y (%) */
+  mx: number;
+  my: number;
+  /** Desktop base size in px */
+  size: number;
+  rot: number;
+  opacity: number;
+  /** Gentle drift distance in px, and cycle duration in seconds */
+  fx: number;
+  fy: number;
+  dur: number;
+  hideMobile?: boolean;
 }
 
-interface SectorAnchor {
-  x: [number, number];
-  y: [number, number];
-}
-
-// Six distinct, well-separated spatial sectors across the viewport so moon-sized
-// stickers (~176-214 px desktop, scaled proportionally on smaller screens) frame the page evenly
-// without clustering or overflowing visible edges.
-const SCATTER_SECTORS: SectorAnchor[] = [
-  // Top-left / upper strip above hero & header gap
-  { x: [18, 28], y: [1.5, 5] },
-  // Top-right / upper-right outer zone
-  { x: [73, 81.5], y: [2, 8] },
-  // Left-lower open pocket beside/below sidebar navigation
-  { x: [1.5, 6.5], y: [46, 68] },
-  // Center horizontal gutter / mid-page air
-  { x: [47, 57], y: [34, 46] },
-  // Right outer margin / mid-lower right edge
-  { x: [79, 82], y: [42, 66] },
-  // Bottom-center / lower margin open zone
-  { x: [26, 40], y: [66, 71] },
+// 10 evenly staggered slots spanning upper, upper-middle, center, lower-middle, bottom,
+// left, and right regions. Ordered so any subset of 1–6 selected stickers forms a balanced,
+// non-clustered composition and repeated placements sit far apart across the viewport.
+const DECOR_SLOTS: DecorSlot[] = [
+  // 0: Upper-left
+  { x: 10, y: 14, tx: 12, ty: 14, mx: 16, my: 14, size: 152, rot: -9, opacity: 0.27, fx: 6, fy: -8, dur: 25 },
+  // 1: Lower-mid-right
+  { x: 91, y: 63, tx: 89, ty: 62, mx: 84, my: 59, size: 158, rot: 8, opacity: 0.25, fx: -7, fy: -9, dur: 29 },
+  // 2: Bottom-left
+  { x: 28, y: 87, tx: 22, ty: 86, mx: 20, my: 81, size: 156, rot: -7, opacity: 0.25, fx: 8, fy: -8, dur: 31 },
+  // 3: Lower-mid-left
+  { x: 9, y: 64, tx: 10, ty: 61, mx: 15, my: 59, size: 150, rot: -10, opacity: 0.25, fx: 7, fy: -10, dur: 28 },
+  // 4: Center anchor (softest opacity so foreground cards remain crisp)
+  { x: 50, y: 53, tx: 50, ty: 52, mx: 50, my: 48, size: 175, rot: -4, opacity: 0.17, fx: 5, fy: -11, dur: 34 },
+  // 5: Upper-mid-right (desktop/tablet) / Upper-right (mobile)
+  { x: 75, y: 38, tx: 76, ty: 38, mx: 84, my: 15, size: 145, rot: 7, opacity: 0.22, fx: -6, fy: -9, dur: 27 },
+  // 6: Bottom-right
+  { x: 72, y: 87, tx: 78, ty: 86, mx: 80, my: 81, size: 158, rot: 9, opacity: 0.25, fx: -8, fy: -8, dur: 30 },
+  // 7: Upper-mid-left
+  { x: 25, y: 37, tx: 24, ty: 37, mx: 17, my: 36, size: 144, rot: -6, opacity: 0.22, fx: 6, fy: -9, dur: 26 },
+  // 8: Upper-right (desktop/tablet) / Upper-mid-right (mobile)
+  { x: 90, y: 14, tx: 88, ty: 15, mx: 83, my: 37, size: 152, rot: 10, opacity: 0.27, fx: -6, fy: -8, dur: 24 },
+  // 9: Upper-middle gap (desktop/tablet only; mobile stays 9-slot zigzag without crowding)
+  { x: 50, y: 14, tx: 50, ty: 15, mx: 50, my: 18, size: 142, rot: 5, opacity: 0.26, fx: -5, fy: -7, dur: 28, hideMobile: true },
 ];
 
-interface ScatteredPiece {
+/**
+ * Picks how many balanced background slots to populate for `uniqueCount` (1–6)
+ * so the screen feels evenly decorated without excessive duplication.
+ */
+function targetSlotCount(uniqueCount: number): number {
+  if (uniqueCount <= 0) return 0;
+  if (uniqueCount === 1) return 3;
+  if (uniqueCount <= 3) return 6;
+  if (uniqueCount === 4) return 8;
+  return DECOR_SLOTS.length; // 5 or 6 selected -> full 10-zone coverage
+}
+
+interface PlacedSticker {
+  key: string;
   sticker: StickerAsset;
-  size: number;
+  hideMobile?: boolean;
   style: CSSProperties;
 }
 
-/**
- * Generates up to 6 fixed, evenly distributed moon-scaled sticker placements
- * (1 per selected sticker, max 6) with gentle scrapbook tilts and 25%-40% opacity.
- */
-function scatterStickers(selectedIds: string[], seed: number): ScatteredPiece[] {
-  if (!selectedIds.length) return [];
-  const pool = selectedIds
+function placeStickers(selectedIds: string[]): PlacedSticker[] {
+  const chosen = selectedIds
     .slice(0, MAX_STICKERS)
     .map((id) => STICKERS_BY_ID.get(id))
     .filter((s): s is StickerAsset => Boolean(s));
-  if (!pool.length) return [];
 
-  const r = mulberry32(seed * 97 + pool.length * 17 + 19);
+  const count = targetSlotCount(chosen.length);
+  if (count === 0) return [];
 
-  const shuffle = <T,>(arr: T[]) => {
-    const copy = [...arr];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(r() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy;
-  };
-
-  const orderedSectors = shuffle(SCATTER_SECTORS);
-  const shuffledPool = shuffle(pool);
-  const pieces: ScatteredPiece[] = [];
-
-  for (let i = 0; i < shuffledPool.length; i++) {
-    const z = orderedSectors[i % orderedSectors.length];
-    const left = Math.min(82, Math.max(1.2, z.x[0] + r() * (z.x[1] - z.x[0])));
-    const top = Math.min(71, Math.max(1.5, z.y[0] + r() * (z.y[1] - z.y[0])));
-    // Match moon sticker scale (~188-214px desktop, proportional on narrower screens)
-    const size = Math.round(176 + r() * 38);
-    const rot = ((r() - 0.5) * 34).toFixed(1);
-    const opacity = (0.25 + r() * 0.14).toFixed(2);
-    const floatDur = (18 + r() * 12).toFixed(1);
-    const delay = (-r() * 18).toFixed(1);
-    const fx = ((r() - 0.5) * 16).toFixed(1);
-    const fy = (-6 - r() * 10).toFixed(1);
-
-    pieces.push({
-      sticker: shuffledPool[i],
-      size,
+  const placed: PlacedSticker[] = [];
+  for (let i = 0; i < count; i++) {
+    const sticker = chosen[i % chosen.length];
+    const slot = DECOR_SLOTS[i];
+    placed.push({
+      key: `${sticker.id}-${i}`,
+      sticker,
+      hideMobile: slot.hideMobile,
       style: {
-        left: `${left.toFixed(2)}%`,
-        top: `${top.toFixed(2)}%`,
-        width: `min(${size}px, 28vw)`,
-        height: `min(${size}px, 28vw)`,
-        ["--d" as string]: `${floatDur}s`,
-        ["--delay" as string]: `${delay}s`,
-        ["--fx" as string]: `${fx}px`,
-        ["--fy" as string]: `${fy}px`,
-        ["--r0" as string]: `${rot}deg`,
-        ["--o" as string]: opacity,
+        ["--x" as string]: `${slot.x}%`,
+        ["--y" as string]: `${slot.y}%`,
+        ["--tx" as string]: `${slot.tx}%`,
+        ["--ty" as string]: `${slot.ty}%`,
+        ["--mx" as string]: `${slot.mx}%`,
+        ["--my" as string]: `${slot.my}%`,
+        ["--size" as string]: `clamp(${Math.round(slot.size * 0.6)}px, ${(slot.size / 9.2).toFixed(1)}vmin, ${Math.round(slot.size * 1.18)}px)`,
+        ["--tsize" as string]: `clamp(${Math.round(slot.size * 0.56)}px, ${(slot.size / 8.8).toFixed(1)}vmin, ${Math.round(slot.size * 0.88)}px)`,
+        ["--msize" as string]: `clamp(66px, ${(slot.size * 0.115).toFixed(1)}vw, 94px)`,
+        ["--r0" as string]: `${slot.rot}deg`,
+        ["--o" as string]: String(slot.opacity),
+        ["--fx" as string]: `${slot.fx}px`,
+        ["--fy" as string]: `${slot.fy}px`,
+        ["--d" as string]: `${slot.dur}s`,
+        ["--delay" as string]: `${-(i * 3.1)}s`,
+        ["--anim" as string]: "decor-drift",
       } as CSSProperties,
     });
   }
-
-  return pieces;
+  return placed;
 }
 
 export const Ambient = memo(function Ambient() {
-  const sd = useAppState().settings.stickerDecor;
-  const pieces = useMemo(
-    () => (sd.scattered ? scatterStickers(sd.selected, sd.seed) : []),
-    [sd.scattered, sd.selected, sd.seed],
-  );
+  const selected = useAppState().settings.stickerDecor.selected;
+  const pieces = useMemo(() => placeStickers(selected), [selected]);
 
   return (
     <div className="ambient" aria-hidden>
@@ -115,16 +123,25 @@ export const Ambient = memo(function Ambient() {
       <div className="ambient-blob b2" />
       <div className="ambient-blob b3" />
       <div className="ambient-grain" />
-      {pieces.map((p, i) => (
-        <div key={`${p.sticker.id}-${sd.seed}-${i}`} className="decor-piece" style={p.style}>
-          <img
-            src={p.sticker.src}
-            alt=""
-            draggable={false}
-            className="size-full object-contain select-none drop-shadow-[0_6px_12px_color-mix(in_srgb,var(--shadow-color)_18%,transparent)]"
-          />
+      {pieces.length > 0 && (
+        <div className="decor-stage">
+          {pieces.map((p) => (
+            <div
+              key={p.key}
+              className="decor-piece decor-sticker"
+              data-hide-mobile={p.hideMobile ? "true" : undefined}
+              style={p.style}
+            >
+              <img
+                src={p.sticker.src}
+                alt=""
+                draggable={false}
+                className="size-full object-contain select-none drop-shadow-[0_8px_18px_color-mix(in_srgb,var(--shadow-color)_16%,transparent)]"
+              />
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 });

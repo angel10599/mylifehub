@@ -189,7 +189,7 @@ export default function PlansPage() {
       />
 
       {/* Filter row: plan type, status, area, sort */}
-      <section className="glass-soft mb-4 flex flex-wrap items-center gap-2.5 !rounded-[var(--r-md)] p-3" aria-label="Plan filters">
+      <section className="glass-soft mb-5 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] p-3.5" aria-label="Plan filters">
         <div className="filter-select">
           <Select<PlanTypeFilter>
             compact
@@ -257,16 +257,16 @@ export default function PlansPage() {
           />
         </section>
       ) : (
-        <div className="grid gap-6">
+        <div className="grid gap-7">
           {activeItems.length > 0 && (
-            <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="stagger plans-grid grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {activeItems.map((item, i) => renderCard(item, i))}
             </div>
           )}
           {doneItems.length > 0 && (
             <div>
-              <h2 className="h-section mb-3 text-base">Achieved · {doneItems.length}</h2>
-              <div className="stagger grid gap-4 opacity-90 sm:grid-cols-2 xl:grid-cols-3">
+              <h2 className="h-section mb-4">Achieved · {doneItems.length}</h2>
+              <div className="stagger plans-grid grid grid-cols-1 gap-4 opacity-90 sm:grid-cols-2 xl:grid-cols-4">
                 {doneItems.map((item, i) => renderCard(item, i))}
               </div>
             </div>

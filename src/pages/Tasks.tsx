@@ -504,14 +504,14 @@ export default function Tasks() {
         }
       />
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <section className="glass panel-pad min-h-[420px]">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <section className="glass panel-pad min-h-[440px]">
           {/* Single organized filter row: Search Tasks, Status, Category, Sort By */}
-          <div className="mb-4 flex flex-wrap items-center gap-2.5">
-            <div className="relative min-w-[190px] flex-1">
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <div className="relative min-w-[200px] flex-1">
               <Search size={16} className="text-soft absolute top-1/2 left-3 -translate-y-1/2" />
               <input
-                className="input !min-h-[38px] !py-1 !pl-9 text-sm"
+                className="input !min-h-[40px] !py-1 !pl-9 text-sm"
                 placeholder="Search tasks"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -578,11 +578,11 @@ export default function Tasks() {
               }
             />
           ) : (
-            <div className="grid gap-4">
+            <div className="grid gap-5">
               {groups.map(([label, list]) => (
                 <div key={label || "list"}>
-                  {label && <p className={cx("mb-1 px-3 text-[0.8rem] font-semibold", label === "Overdue" ? "text-[#d0475a]" : "text-soft")}>{label}</p>}
-                  <ul className="-mx-1 grid gap-0.5">
+                  {label && <p className={cx("mb-2 px-3 text-[0.82rem] font-semibold", label === "Overdue" ? "text-[#d0475a]" : "text-soft")}>{label}</p>}
+                  <ul className="-mx-1 grid gap-1">
                     {list.map((e) => (
                       <UnifiedTaskRow key={e.id} e={e} today={today} />
                     ))}
@@ -593,7 +593,7 @@ export default function Tasks() {
           )}
         </section>
 
-        <aside className="grid gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        <aside className="grid gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1">
           <section className="glass panel-pad relative overflow-hidden">
             <Flower size={44} className="absolute -top-2 -right-2 opacity-50" />
             <p className="h-card mb-3">Today's progress</p>

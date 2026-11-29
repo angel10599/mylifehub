@@ -1,6 +1,15 @@
+import type { User } from "firebase/auth";
 import { useSyncExternalStore } from "react";
 import { addDays, addMonths, addYears, todayISO, type ISODate } from "../lib/date";
 import { setCurrency, uid } from "../lib/format";
+import { defaultAnnouncements } from "./announcements";
+import {
+  DOMAIN_COLLECTIONS,
+  fetchUserWorkspace,
+  syncUserProfile,
+  syncWorkspaceDiff,
+  writeFullWorkspace,
+} from "./firestoreSync";
 import { DEFAULT_WIDGETS, emptyState, seedState } from "./mock";
 import { MAX_STICKERS, STICKERS_BY_ID } from "./stickers";
 import type {
@@ -20,49 +29,103 @@ import type {
 } from "./types";
 
 /**
- * A tiny external store. Everything lives in one serialisable object that is
- * persisted to localStorage. Swapping this for API calls later only means
- * replacing the bodies of the action functions below.
+ * Central application store.
+ * - Pre-login / legacy local data lives in `localStorage` under `daydream:v1` and is NEVER deleted or overwritten.
+ * - Authenticated users sync to their own Firestore workspace (`users/{uid}/...`) with an isolated local cache (`mylifehub:cache:{uid}`).
  */
 
-const KEY = "daydream:v1";
+const LEGACY_KEY = "daydream:v1";
+const MIGRATED_OWNER_KEY = "mylifehub:migratedOwner";
+const LAST_THEME_KEY = "mylifehub:lastTheme";
+const userCacheKey = (userId: string) => `mylifehub:cache:${userId}`;
+
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
-function load(): AppState {
+function normalizeState(parsed: Partial<AppState> | null | undefined, fallback: () => AppState): AppState {
+  if (!parsed || typeof parsed !== "object") return fallback();
+  const base = emptyState();
+  const merged: AppState = {
+    ...base,
+    ...parsed,
+    settings: {
+      ...base.settings,
+      ...parsed.settings,
+      dashboard: { ...base.settings.dashboard, ...parsed.settings?.dashboard },
+    },
+    themes: { ...base.themes, ...parsed.themes },
+  };
+  merged.settings.notifPrefs = { ...base.settings.notifPrefs, ...parsed.settings?.notifPrefs };
+  merged.settings.alarms = { ...base.settings.alarms, ...parsed.settings?.alarms };
+
+  const rawDecor = { ...base.settings.stickerDecor, ...parsed.settings?.stickerDecor };
+  const cleanSelected = [
+    ...new Set(
+      (rawDecor.selected ?? []).map((id) =>
+        id
+          .replace(/^CAT\/(.+)\.jpe?g$/i, "CAT/$1.png")
+          .replace(/^chibi_stickers\//i, "CHIBI/"),
+      ),
+    ),
+  ]
+    .filter((id) => STICKERS_BY_ID.has(id))
+    .slice(0, MAX_STICKERS);
+
+  merged.settings.stickerDecor = {
+    selected: cleanSelected,
+    seed: typeof rawDecor.seed === "number" ? rawDecor.seed : base.settings.stickerDecor.seed,
+  };
+  merged.alarmStates = merged.alarmStates ?? {};
+  merged.alarmHistory = merged.alarmHistory ?? [];
+  merged.announcements =
+    Array.isArray(parsed.announcements) && parsed.announcements.length > 0
+      ? parsed.announcements
+      : defaultAnnouncements();
+  merged.announcementRead = merged.announcementRead ?? {};
+  merged.settings.dashboard = migrateLayout(merged.settings.dashboard);
+  merged.storedNotifs = (merged.storedNotifs ?? []).map((n) => ({ ...n, link: migrateLink(n.link) }));
+  return rollover(merged);
+}
+
+function readLocalJson(key: string): Partial<AppState> | null {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as AppState;
-      const base = emptyState();
-      // Merge with defaults so new fields added later never break old saves
-      const merged: AppState = {
-        ...base,
-        ...parsed,
-        settings: { ...base.settings, ...parsed.settings, dashboard: { ...base.settings.dashboard, ...parsed.settings?.dashboard } },
-        themes: { ...base.themes, ...parsed.themes },
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Partial<AppState>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadInitialUnauthenticatedState(): AppState {
+  const base = emptyState();
+  // Preserve visual theme preferences for the login screen without exposing private records.
+  try {
+    const savedTheme = localStorage.getItem(LAST_THEME_KEY);
+    if (savedTheme) {
+      const parsed = JSON.parse(savedTheme) as {
+        themes?: AppState["themes"];
+        mode?: Settings["mode"];
+        motion?: Settings["motion"];
+        stickerDecor?: Settings["stickerDecor"];
       };
-      merged.settings.notifPrefs = { ...base.settings.notifPrefs, ...parsed.settings?.notifPrefs };
-      merged.settings.alarms = { ...base.settings.alarms, ...parsed.settings?.alarms };
-      const rawDecor = { ...base.settings.stickerDecor, ...parsed.settings?.stickerDecor };
-      const cleanSelected = [...new Set((rawDecor.selected ?? []).map((id) => id.replace(/^CAT\/(.+)\.jpe?g$/i, "CAT/$1.png")))]
-        .filter((id) => STICKERS_BY_ID.has(id))
-        .slice(0, MAX_STICKERS);
-      merged.settings.stickerDecor = {
-        selected: cleanSelected,
-        seed: typeof rawDecor.seed === "number" ? rawDecor.seed : base.settings.stickerDecor.seed,
-        scattered: Boolean(rawDecor.scattered),
-      };
-      merged.alarmStates = merged.alarmStates ?? {};
-      merged.alarmHistory = merged.alarmHistory ?? [];
-      merged.settings.dashboard = migrateLayout(merged.settings.dashboard);
-      merged.storedNotifs = (merged.storedNotifs ?? []).map((n) => ({ ...n, link: migrateLink(n.link) }));
-      return merged;
+      if (parsed.themes) base.themes = parsed.themes;
+      if (parsed.mode) base.settings.mode = parsed.mode;
+      if (parsed.motion) base.settings.motion = parsed.motion;
+      if (parsed.stickerDecor) base.settings.stickerDecor = parsed.stickerDecor;
+      return normalizeState(base, emptyState);
+    }
+    const legacy = readLocalJson(LEGACY_KEY);
+    if (legacy) {
+      if (legacy.themes) base.themes = legacy.themes;
+      if (legacy.settings?.mode) base.settings.mode = legacy.settings.mode;
+      if (legacy.settings?.motion) base.settings.motion = legacy.settings.motion;
+      if (legacy.settings?.stickerDecor) base.settings.stickerDecor = legacy.settings.stickerDecor;
+      return normalizeState(base, emptyState);
     }
   } catch {
-    /* corrupted storage — fall back to sample data */
+    /* ignore storage errors */
   }
-  return seedState();
+  return base;
 }
 
 /** Widget ids renamed when Home was reorganized; keeps a user's saved order. */
@@ -89,26 +152,134 @@ export function migrateLink(link: string): string {
   return link;
 }
 
-let state: AppState = rollover(load());
+let activeUid: string | null = null;
+let state: AppState = loadInitialUnauthenticatedState();
+let lastSyncedSnapshot: AppState | null = null;
+/**
+ * True once this user's cloud workspace has been loaded or created. Until then nothing is
+ * uploaded: pushing a state that never saw the cloud copy (e.g. after a failed load) would
+ * overwrite the user's cloud settings, themes and notes with defaults.
+ */
+let cloudReady = false;
+
+/** Turns a Firestore error into a message the user can act on. */
+function describeCloudError(err: unknown): string {
+  const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+  if (code === "permission-denied") {
+    return "Cloud sync is blocked by the Firestore security rules. Your changes are saved in this browser for now.";
+  }
+  if (code === "unavailable" || code === "deadline-exceeded") {
+    return "Couldn't reach Cloud Firestore. Your changes are saved in this browser for now.";
+  }
+  return err instanceof Error && err.message ? err.message : "Could not sync changes to Cloud Firestore.";
+}
+
+/** Whether a state holds anything the user made (records or brain-dump notes). */
+function hasUserRecords(s: AppState): boolean {
+  return DOMAIN_COLLECTIONS.some((col) => s[col].length > 0) || s.captures.length > 0;
+}
 setCurrency(state.settings.currency);
 
 let saveTimer: number | undefined;
+let cloudSyncTimer: number | undefined;
 let storageError: string | null = null;
-function persist() {
+let cloudSyncError: string | null = null;
+let syncInFlight: Promise<void> | null = null;
+
+function saveThemeSnapshot(s: AppState) {
+  try {
+    localStorage.setItem(
+      LAST_THEME_KEY,
+      JSON.stringify({
+        themes: s.themes,
+        mode: s.settings.mode,
+        motion: s.settings.motion,
+        stickerDecor: s.settings.stickerDecor,
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function persistLocalCache() {
+  if (!activeUid) return;
+  const uidSnapshot = activeUid;
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(state));
+      localStorage.setItem(userCacheKey(uidSnapshot), JSON.stringify(state));
+      saveThemeSnapshot(state);
       storageError = null;
     } catch {
       storageError = "Your browser storage is full. Try removing large uploaded images.";
     }
   }, 150);
 }
-persist();
+
+async function runCloudSyncNow(uidSnapshot: string): Promise<void> {
+  if (!uidSnapshot || activeUid !== uidSnapshot || !cloudReady) return;
+  const prev = lastSyncedSnapshot;
+  const next = state;
+  try {
+    if (prev) {
+      await syncWorkspaceDiff(uidSnapshot, prev, next);
+    } else {
+      await writeFullWorkspace(uidSnapshot, next, false);
+    }
+    if (activeUid === uidSnapshot) {
+      lastSyncedSnapshot = next;
+      cloudSyncError = null;
+    }
+  } catch (err) {
+    cloudSyncError = describeCloudError(err);
+  }
+}
+
+function scheduleCloudSync() {
+  if (!activeUid || !cloudReady) return;
+  const uidSnapshot = activeUid;
+  window.clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = window.setTimeout(() => {
+    const job = runCloudSyncNow(uidSnapshot);
+    syncInFlight = job;
+    void job.finally(() => {
+      if (syncInFlight === job) syncInFlight = null;
+    });
+  }, 350);
+}
+
+/** Flushes pending Firestore edits immediately (e.g. before sign-out or page unload). */
+export async function flushCloudSync(): Promise<void> {
+  window.clearTimeout(cloudSyncTimer);
+  if (syncInFlight) {
+    try {
+      await syncInFlight;
+    } catch {
+      /* handled in runCloudSyncNow */
+    }
+  }
+  if (activeUid && cloudReady && lastSyncedSnapshot !== state) {
+    const uidSnapshot = activeUid;
+    await runCloudSyncNow(uidSnapshot);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    if (activeUid) {
+      try {
+        localStorage.setItem(userCacheKey(activeUid), JSON.stringify(state));
+      } catch {
+        /* ignore */
+      }
+      void flushCloudSync();
+    }
+  });
+}
 
 export function getStorageError() {
-  return storageError;
+  return storageError || cloudSyncError;
 }
 
 function emit() {
@@ -121,7 +292,10 @@ export function getState() {
 
 export function setState(update: (s: AppState) => AppState) {
   state = update(state);
-  persist();
+  if (activeUid) {
+    persistLocalCache();
+    scheduleCloudSync();
+  }
   emit();
 }
 
@@ -132,6 +306,156 @@ export function subscribe(l: Listener) {
 
 export function useAppState(): AppState {
   return useSyncExternalStore(subscribe, getState, getState);
+}
+
+/* ------------------------------------------------------------------ */
+/* Authenticated session hydration & safe legacy migration             */
+/* ------------------------------------------------------------------ */
+
+export function hasUnmigratedLegacyData(): boolean {
+  try {
+    const legacy = localStorage.getItem(LEGACY_KEY);
+    if (!legacy) return false;
+    const owner = localStorage.getItem(MIGRATED_OWNER_KEY);
+    return !owner;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Hydrates the store for the signed-in Firebase user:
+ * - Loads per-user local cache immediately if available for fast render.
+ * - Syncs user profile doc `users/{uid}`.
+ * - Fetches authoritative data from Firestore; if this is a brand-new cloud account,
+ *   uploads what this user already saved in this browser, or else safely migrates unclaimed
+ *   `daydream:v1` localStorage data WITHOUT deleting `daydream:v1`.
+ * - If loading fails, nothing is uploaded until a later sign-in loads the cloud copy.
+ */
+export async function bindAuthenticatedUser(user: User): Promise<void> {
+  const userId = user.uid;
+  activeUid = userId;
+  cloudReady = false;
+  cloudSyncError = null;
+
+  const cached = readLocalJson(userCacheKey(userId));
+  if (cached) {
+    state = normalizeState(cached, seedState);
+    setCurrency(state.settings.currency);
+    emit();
+  }
+
+  try {
+    await hydrateFromCloud(user, cached !== null && hasUserRecords(state));
+  } catch (err) {
+    if (activeUid === userId) cloudSyncError = describeCloudError(err);
+    throw err;
+  }
+}
+
+async function hydrateFromCloud(user: User, hasLocalWork: boolean): Promise<void> {
+  const userId = user.uid;
+  await syncUserProfile(user);
+  const remote = await fetchUserWorkspace(userId);
+  if (activeUid !== userId) return;
+
+  if (remote.exists && remote.rawState) {
+    const hydrated = normalizeState(remote.rawState, seedState);
+    if (!hydrated.settings.name && user.displayName) {
+      hydrated.settings.name = user.displayName.slice(0, 30);
+    }
+    state = hydrated;
+    lastSyncedSnapshot = hydrated;
+    cloudReady = true;
+    setCurrency(state.settings.currency);
+    try {
+      localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
+      saveThemeSnapshot(state);
+    } catch {
+      /* ignore */
+    }
+    emit();
+    return;
+  }
+
+  // Brand-new Firestore workspace. Records this user already saved in this browser (for example
+  // while cloud sync was unavailable) are uploaded as they are, never replaced. Otherwise, safely
+  // migrate unclaimed pre-login localStorage data if present, or start from the samples.
+  const legacyRaw = readLocalJson(LEGACY_KEY);
+  const claimedBy = localStorage.getItem(MIGRATED_OWNER_KEY);
+  const canMigrateLegacy = Boolean(!hasLocalWork && legacyRaw && (!claimedBy || claimedBy === userId));
+
+  let initial: AppState;
+  if (hasLocalWork) {
+    initial = { ...state, settings: { ...state.settings } };
+  } else if (canMigrateLegacy && legacyRaw) {
+    initial = normalizeState(legacyRaw, seedState);
+  } else {
+    initial = seedState();
+  }
+
+  if (!initial.settings.name && user.displayName) {
+    initial.settings.name = user.displayName.slice(0, 30);
+  }
+
+  state = initial;
+  setCurrency(state.settings.currency);
+  emit();
+
+  await writeFullWorkspace(userId, initial, canMigrateLegacy);
+  if (activeUid !== userId) return;
+
+  lastSyncedSnapshot = initial;
+  cloudReady = true;
+  if (state !== initial) scheduleCloudSync();
+  try {
+    if (canMigrateLegacy) {
+      localStorage.setItem(MIGRATED_OWNER_KEY, userId);
+    }
+    localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
+    saveThemeSnapshot(state);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Manually imports pre-login `daydream:v1` local data into an existing cloud account
+ * without deleting `daydream:v1`.
+ */
+export async function importLegacyBrowserData(): Promise<boolean> {
+  if (!activeUid) return false;
+  const legacyRaw = readLocalJson(LEGACY_KEY);
+  if (!legacyRaw) return false;
+  const next = normalizeState(legacyRaw, seedState);
+  state = next;
+  setCurrency(state.settings.currency);
+  emit();
+  await writeFullWorkspace(activeUid, next, true);
+  lastSyncedSnapshot = next;
+  cloudReady = true;
+  cloudSyncError = null;
+  try {
+    localStorage.setItem(MIGRATED_OWNER_KEY, activeUid);
+    localStorage.setItem(userCacheKey(activeUid), JSON.stringify(state));
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
+/** Clears active in-memory session state on logout while preserving `daydream:v1` intact. */
+export async function clearAuthenticatedSession(): Promise<void> {
+  await flushCloudSync();
+  window.clearTimeout(saveTimer);
+  window.clearTimeout(cloudSyncTimer);
+  cloudReady = false;
+  activeUid = null;
+  lastSyncedSnapshot = null;
+  cloudSyncError = null;
+  state = loadInitialUnauthenticatedState();
+  setCurrency(state.settings.currency);
+  emit();
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,7 +569,6 @@ export function toggleTask(id: string): { spawned?: Task } {
         }
       }
     } else {
-      // Un-completing removes the occurrence we created, if it's still untouched
       tasks = tasks
         .filter((t) => !(task.spawnedId && t.id === task.spawnedId && !t.completed))
         .map((t) => (t.id === id ? { ...t, completed: false, completedAt: undefined, spawnedId: undefined } : t));
@@ -430,8 +753,6 @@ export function clearAlarmHistory() {
 
 /**
  * Reschedules a single occurrence of a task, event, bill, or reminder.
- * For recurring tasks, splits off a one-off rescheduled task if the user asks to
- * move only this occurrence without changing future recurrences.
  */
 export function rescheduleScheduledItem(params: {
   kind: AlarmHistoryEntry["kind"];
@@ -456,7 +777,6 @@ export function rescheduleScheduledItem(params: {
       if (t) {
         title = t.title;
         if (t.recurring !== "none" && onlyThisOccurrence && t.dueDate) {
-          // Move this one-off occurrence to a detached task and advance the recurring series
           const detached: Task = {
             ...t,
             id: uid("t_"),
@@ -567,6 +887,16 @@ export function markToasted(ids: string[]) {
   });
 }
 
+/* System announcements (What's New bulletin) */
+export function markAnnouncementsRead(ids: string[]) {
+  if (!ids.length) return;
+  setState((s) => {
+    const announcementRead = { ...s.announcementRead };
+    ids.forEach((id) => (announcementRead[id] = true));
+    return { ...s, announcementRead };
+  });
+}
+
 /* Data management */
 export function resetToSample() {
   const keepThemes = state.themes;
@@ -576,7 +906,8 @@ export function resetToSample() {
 export function clearAllData() {
   const keepThemes = state.themes;
   const keepSettings = state.settings;
-  setState(() => ({ ...emptyState(), themes: keepThemes, settings: keepSettings }));
+  const keepAnnouncements = state.announcements;
+  setState(() => ({ ...emptyState(), themes: keepThemes, settings: keepSettings, announcements: keepAnnouncements }));
 }
 export function exportData() {
   return JSON.stringify(state, null, 2);
@@ -585,15 +916,7 @@ export function importData(json: string): string | null {
   try {
     const parsed = JSON.parse(json) as Partial<AppState>;
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.tasks)) return "That file doesn't look like a MyLifeHub backup.";
-    const base = emptyState();
-    setState(() =>
-      rollover({
-        ...base,
-        ...parsed,
-        settings: { ...base.settings, ...parsed.settings },
-        themes: { ...base.themes, ...parsed.themes },
-      } as AppState),
-    );
+    setState(() => normalizeState(parsed, emptyState));
     if (parsed.settings?.currency) setCurrency(parsed.settings.currency);
     return null;
   } catch {

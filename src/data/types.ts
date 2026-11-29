@@ -205,6 +205,20 @@ export interface Capture {
   createdAt: string;
 }
 
+export type AnnouncementCategory = "feature" | "improvement" | "interface" | "notice";
+
+export interface Announcement {
+  id: string;
+  title: string;
+  description: string;
+  publishedAt: ISODate;
+  category: AnnouncementCategory;
+  published: boolean;
+  important: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type NotifKind = "reminder" | "bill" | "task" | "event" | "savings" | "wishlist";
 export interface AppNotification {
   id: string;
@@ -277,9 +291,10 @@ export interface Settings {
 }
 
 export interface StickerDecorConfig {
+  /** sticker ids in slot order; slot N has a fixed spot in the background */
   selected: string[];
+  /** rotates which stickers "Surprise me" picks */
   seed: number;
-  scattered: boolean;
 }
 
 export interface Palette {
@@ -334,6 +349,8 @@ export interface AppState {
   notifRead: Record<string, true>;
   notifCleared: Record<string, true>;
   notifToasted: Record<string, true>;
+  announcements: Announcement[];
+  announcementRead: Record<string, true>;
   alarmStates: Record<string, AlarmInstanceState>;
   alarmHistory: AlarmHistoryEntry[];
   settings: Settings;

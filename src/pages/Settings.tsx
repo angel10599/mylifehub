@@ -9,8 +9,11 @@ import {
   EyeOff,
   Info,
   LayoutGrid,
+  Link2,
+  LogOut,
   Palette,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash,
   Upload,
@@ -18,7 +21,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { formatAuthError, useAuth } from "../auth/AuthContext";
 import { NOTIF_KIND_LABEL } from "../components/shell/nav";
 import { Field, MoneyInput, Range, Segmented, SwitchRow, parseMoney } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
@@ -31,7 +35,9 @@ import {
   clearAllData,
   exportData,
   getStorageError,
+  hasUnmigratedLegacyData,
   importData,
+  importLegacyBrowserData,
   resetToSample,
   setState,
   updateAlarmSettings,
@@ -79,8 +85,8 @@ function Card({ title, description, children }: { title: string; description?: s
   return (
     <section className="glass panel-pad">
       <h2 className="h-section">{title}</h2>
-      {description && <p className="text-soft mt-0.5 mb-4 text-sm">{description}</p>}
-      {!description && <div className="mb-4" />}
+      {description && <p className="text-soft mt-1 mb-5 text-sm leading-relaxed">{description}</p>}
+      {!description && <div className="mb-5" />}
       {children}
     </section>
   );
@@ -88,60 +94,125 @@ function Card({ title, description, children }: { title: string; description?: s
 
 function General() {
   const st = useAppState().settings;
+  const { user, linkGoogleAccount, logout } = useAuth();
+  const nav = useNavigate();
   const toast = useToast();
   const [name, setName] = useState(st.name);
   const [budget, setBudget] = useState(String(st.monthlyBudget));
+  const [linking, setLinking] = useState(false);
+
+  const providers = new Set(user?.providerData.map((p) => p.providerId) ?? []);
+  const hasGoogle = providers.has("google.com");
+
   return (
-    <Card title="General" description="The basics MyLifeHub uses across every page.">
-      <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Your name" hint="Used in the greeting on Home." htmlFor="set-name">
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              updateSettings({ name: name.trim() });
-              toast({ title: "Name saved" });
-            }}
-          >
-            <input id="set-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="What should we call you?" maxLength={30} />
-            <button className="btn btn-tint" disabled={name.trim() === st.name}>
-              Save
-            </button>
-          </form>
-        </Field>
-        <Field label="Currency">
-          <Select value={st.currency} onChange={(v) => (updateSettings({ currency: v }), toast({ title: "Currency updated", body: money(1234.5) }))} options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))} ariaLabel="Currency" />
-        </Field>
-        <Field label="Monthly budget" hint="Used by Money and the Home overview." htmlFor="set-budget">
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const v = parseMoney(budget);
-              if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
-              updateSettings({ monthlyBudget: v });
-              toast({ title: "Budget saved", body: money(v) });
-            }}
-          >
-            <MoneyInput id="set-budget" value={budget} onChange={setBudget} />
-            <button className="btn btn-tint" disabled={parseMoney(budget) === st.monthlyBudget}>
-              Save
-            </button>
-          </form>
-        </Field>
-        <Field label="Week starts on">
-          <Segmented
-            value={String(st.weekStart) as "0" | "1"}
-            onChange={(v) => updateSettings({ weekStart: Number(v) as 0 | 1 })}
-            className="w-full [&>button]:flex-1"
-            options={[
-              { value: "0", label: "Sunday" },
-              { value: "1", label: "Monday" },
-            ]}
-          />
-        </Field>
-      </div>
-    </Card>
+    <div className="grid gap-4">
+      <Card title="General" description="The basics MyLifeHub uses across every page.">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Your name" hint="Used in the greeting on Home." htmlFor="set-name">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateSettings({ name: name.trim() });
+                toast({ title: "Name saved" });
+              }}
+            >
+              <input id="set-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="What should we call you?" maxLength={30} />
+              <button className="btn btn-tint" disabled={name.trim() === st.name}>
+                Save
+              </button>
+            </form>
+          </Field>
+          <Field label="Currency">
+            <Select value={st.currency} onChange={(v) => (updateSettings({ currency: v }), toast({ title: "Currency updated", body: money(1234.5) }))} options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))} ariaLabel="Currency" />
+          </Field>
+          <Field label="Monthly budget" hint="Used by Money and the Home overview." htmlFor="set-budget">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const v = parseMoney(budget);
+                if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
+                updateSettings({ monthlyBudget: v });
+                toast({ title: "Budget saved", body: money(v) });
+              }}
+            >
+              <MoneyInput id="set-budget" value={budget} onChange={setBudget} />
+              <button className="btn btn-tint" disabled={parseMoney(budget) === st.monthlyBudget}>
+                Save
+              </button>
+            </form>
+          </Field>
+          <Field label="Week starts on">
+            <Segmented
+              value={String(st.weekStart) as "0" | "1"}
+              onChange={(v) => updateSettings({ weekStart: Number(v) as 0 | 1 })}
+              className="w-full [&>button]:flex-1"
+              options={[
+                { value: "0", label: "Sunday" },
+                { value: "1", label: "Monday" },
+              ]}
+            />
+          </Field>
+        </div>
+      </Card>
+
+      {user && (
+        <Card title="Account & security" description="Manage your MyLifeHub sign-in methods and cloud session.">
+          <div className="glass-soft flex flex-wrap items-center justify-between gap-4 !rounded-[var(--r-md)] p-4">
+            <div className="flex min-w-0 items-center gap-3">
+              {user.photoURL ? (
+                <img src={user.photoURL} alt="" className="size-11 flex-none rounded-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="grid size-11 flex-none place-items-center rounded-full bg-[var(--tint)] text-primary">
+                  <ShieldCheck size={20} />
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{user.displayName || st.name || "MyLifeHub Account"}</p>
+                <p className="text-soft truncate text-xs">{user.email}</p>
+                <p className="text-soft mt-1 text-xs">
+                  Connected: {[providers.has("password") ? "Email & password" : null, hasGoogle ? "Google" : null].filter(Boolean).join(" · ") || "Firebase Auth"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!hasGoogle && (
+                <button
+                  type="button"
+                  className="btn btn-tint btn-sm"
+                  disabled={linking}
+                  onClick={async () => {
+                    setLinking(true);
+                    try {
+                      await linkGoogleAccount();
+                      toast({ title: "Google account linked", body: "You can now sign in with either method." });
+                    } catch (err) {
+                      toast({ title: "Couldn't link Google", body: formatAuthError(err), tone: "error" });
+                    } finally {
+                      setLinking(false);
+                    }
+                  }}
+                >
+                  <Link2 size={14} /> {linking ? "Linking..." : "Link Google"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  await logout();
+                  nav("/login", { replace: true });
+                }}
+              >
+                <LogOut size={14} /> Log out
+              </button>
+            </div>
+          </div>
+        </Card>
+      )}
+    </div>
   );
 }
 
@@ -416,9 +487,50 @@ function Data() {
   const confirm = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
   const storageKB = Math.round(new Blob([exportData()]).size / 1024);
+  const legacyAvailable = hasUnmigratedLegacyData();
+  const [importingLegacy, setImportingLegacy] = useState(false);
+
   return (
-    <Card title="Data & backup" description={`Everything you add is saved in this browser on this device (${storageKB} KB so far). Nothing is uploaded.`}>
+    <Card title="Data & backup" description={`Synced privately with your Cloud Firestore account and cached locally (${storageKB} KB).`}>
       {getStorageError() && <p className="field-error mb-3">{getStorageError()}</p>}
+      {legacyAvailable && (
+        <div className="glass-soft mb-4 flex flex-wrap items-center justify-between gap-3 !rounded-[var(--r-md)] p-4">
+          <div>
+            <p className="font-medium">Pre-login browser data detected</p>
+            <p className="text-soft text-xs">
+              Import data saved in this browser before accounts were enabled without deleting your original local copy.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-tint btn-sm"
+            disabled={importingLegacy}
+            onClick={async () => {
+              if (
+                !(await confirm({
+                  title: "Import pre-login browser data?",
+                  body: "This replaces your current cloud workspace with the local data found in this browser while keeping the original local copy intact.",
+                  confirmLabel: "Import data",
+                  tone: "default",
+                }))
+              ) {
+                return;
+              }
+              setImportingLegacy(true);
+              try {
+                const ok = await importLegacyBrowserData();
+                toast(ok ? { title: "Local data imported to your account" } : { title: "Nothing to import", tone: "info" });
+              } catch {
+                toast({ title: "Could not import local data", tone: "error" });
+              } finally {
+                setImportingLegacy(false);
+              }
+            }}
+          >
+            <Upload size={14} /> {importingLegacy ? "Importing..." : "Import local data"}
+          </button>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="glass-soft !rounded-[var(--r-md)] p-4">
           <p className="font-medium">Back up</p>
@@ -493,9 +605,9 @@ export default function Settings() {
   return (
     <div>
       <PageHeader title="Settings" subtitle="Preferences, appearance and your data — all in one place." />
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
         {/* Side menu on wide screens, tabs on smaller ones */}
-        <nav className="glass-soft sticky top-24 hidden gap-1 !rounded-[var(--r-md)] p-2 lg:grid" aria-label="Settings sections">
+        <nav className="glass-soft sticky top-24 hidden gap-1.5 !rounded-[var(--r-md)] p-2.5 lg:grid" aria-label="Settings sections">
           {SECTIONS.map((k) => {
             const m = SECTION_META[k];
             const on = section === k;
