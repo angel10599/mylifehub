@@ -1,0 +1,80 @@
+import { lazy, useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { EditorProvider } from "./components/forms/EditorContext";
+import { AppShell, OPEN_NOTIFICATIONS } from "./components/shell/AppShell";
+import { useCapture } from "./components/shell/QuickCapture";
+import { ConfirmProvider, ToastProvider } from "./components/ui/Feedback";
+import { ThemeRuntime } from "./theme/runtime";
+
+// Each page is its own chunk; the themed loader shows while one downloads.
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const CalendarPage = lazy(() => import("./pages/CalendarPage"));
+const Tasks = lazy(() => import("./pages/Tasks"));
+const MoneyPage = lazy(() => import("./pages/MoneyPage"));
+const PlansPage = lazy(() => import("./pages/PlansPage"));
+const GoalDetail = lazy(() => import("./pages/GoalDetail"));
+const Journal = lazy(() => import("./pages/Journal"));
+const Settings = lazy(() => import("./pages/Settings"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+
+/* Old addresses from before the navigation was consolidated keep working. */
+function Redirect({ to }: { to: string }) {
+  const [params] = useSearchParams();
+  const extra = new URLSearchParams(params);
+  const [path, query = ""] = to.split("?");
+  new URLSearchParams(query).forEach((v, k) => extra.set(k, v));
+  const qs = extra.toString();
+  return <Navigate to={qs ? `${path}?${qs}` : path} replace />;
+}
+function OldGoal() {
+  const { id } = useParams();
+  return <Navigate to={`/plans/goals/${id}`} replace />;
+}
+function OpenOnHome({ panel }: { panel: "capture" | "notifications" }) {
+  const nav = useNavigate();
+  const capture = useCapture();
+  useEffect(() => {
+    nav("/", { replace: true });
+    window.setTimeout(() => (panel === "capture" ? capture.open() : window.dispatchEvent(new Event(OPEN_NOTIFICATIONS))), 300);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ThemeRuntime />
+      <ToastProvider>
+        <ConfirmProvider>
+          <EditorProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route index element={<Dashboard />} />
+                <Route path="calendar" element={<CalendarPage />} />
+                <Route path="tasks" element={<Tasks />} />
+                <Route path="money" element={<MoneyPage />} />
+                <Route path="plans" element={<PlansPage />} />
+                <Route path="plans/goals/:id" element={<GoalDetail />} />
+                <Route path="journal" element={<Journal />} />
+                <Route path="settings" element={<Settings />} />
+
+                <Route path="reminders" element={<Redirect to="/calendar?view=reminders" />} />
+                <Route path="agenda" element={<Redirect to="/tasks" />} />
+                <Route path="bills" element={<Redirect to="/money?tab=bills" />} />
+                <Route path="savings" element={<Redirect to="/plans?tab=savings" />} />
+                <Route path="wishlist" element={<Redirect to="/plans?tab=wishlist" />} />
+                <Route path="goals" element={<Redirect to="/plans?tab=goals" />} />
+                <Route path="goals/:id" element={<OldGoal />} />
+                <Route path="theme" element={<Redirect to="/settings?section=appearance" />} />
+                <Route path="inbox" element={<OpenOnHome panel="capture" />} />
+                <Route path="notifications" element={<OpenOnHome panel="notifications" />} />
+
+                <Route path="*" element={<NotFound />} />
+              </Route>
+            </Routes>
+          </EditorProvider>
+        </ConfirmProvider>
+      </ToastProvider>
+    </BrowserRouter>
+  );
+}

@@ -1,0 +1,167 @@
+import { ArrowRightLeft, BellRing, CalendarDays, Heart, Inbox, Lightbulb, ListTodo, NotebookPen, ReceiptText, Target, Trash, type LucideIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { remove, setState, upsert, useAppState } from "../../data/store";
+import type { Capture } from "../../data/types";
+import { uid } from "../../lib/format";
+import { useEditor, type EditorKind } from "../forms/EditorContext";
+import { Sparkle } from "../illustrations/Shapes";
+import { useConfirm, useToast } from "../ui/Feedback";
+import { EmptyState } from "../ui/Misc";
+import { Drawer, Menu } from "../ui/Overlay";
+
+const TARGETS: { kind: EditorKind; label: string; icon: LucideIcon; field: string }[] = [
+  { kind: "task", label: "Task", icon: ListTodo, field: "title" },
+  { kind: "reminder", label: "Reminder", icon: BellRing, field: "title" },
+  { kind: "event", label: "Event", icon: CalendarDays, field: "title" },
+  { kind: "wish", label: "Wishlist item", icon: Heart, field: "name" },
+  { kind: "bill", label: "Bill", icon: ReceiptText, field: "name" },
+  { kind: "goal", label: "Goal", icon: Target, field: "title" },
+  { kind: "note", label: "Note", icon: NotebookPen, field: "body" },
+];
+
+/** A light guess at where a thought belongs, from the words in it. */
+function suggest(text: string) {
+  const t = text.toLowerCase();
+  if (/\b(pay|bill|due|rent|subscription|installment)\b/.test(t)) return TARGETS[4];
+  if (/\b(birthday|anniversary|sale|remind|renew|deadline|expires?)\b/.test(t)) return TARGETS[1];
+  if (/\b(meet|meeting|appointment|dinner|party|class|check-?up|concert)\b/.test(t)) return TARGETS[2];
+  if (/\b(want|wish|gadget|shoes|dress|earbuds)\b/.test(t)) return TARGETS[3];
+  if (/\b(idea|thought|recipe|list|remember that)\b/.test(t)) return TARGETS[6];
+  if (/\b(learn|someday|goal|start a|get better)\b/.test(t)) return TARGETS[5];
+  return TARGETS[0];
+}
+
+export function addCaptures(lines: string[]) {
+  const now = new Date().toISOString();
+  setState((st) => ({ ...st, captures: [...lines.map((l) => ({ id: uid("c_"), text: l, createdAt: now })), ...st.captures] }));
+}
+
+function CaptureRow({ c }: { c: Capture }) {
+  const edit = useEditor();
+  const toast = useToast();
+  const s = suggest(c.text);
+  const move = (target: (typeof TARGETS)[number]) =>
+    edit(target.kind, {
+      defaults: { [target.field]: c.text } as never,
+      // The editor confirms the save with its own message
+      onSaved: () => remove("captures", c.id),
+    });
+  return (
+    <li className="glass-soft row-enter !rounded-[var(--r-md)] p-3">
+      <p className="flex items-start gap-2 text-[0.93rem]">
+        <Sparkle size={12} color="var(--c-secondary)" className="mt-1.5 flex-none" />
+        <span className="min-w-0 flex-1">{c.text}</span>
+      </p>
+      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
+        <button className="btn btn-tint btn-sm" onClick={() => move(s)} title={`Suggested: ${s.label}`}>
+          <s.icon size={14} /> Make it a {s.label.toLowerCase()}
+        </button>
+        <Menu
+          label="Move to"
+          trigger={(p) => (
+            <button {...p} className="btn btn-sm">
+              <ArrowRightLeft size={14} /> Move to
+            </button>
+          )}
+          items={TARGETS.map((t) => ({ label: t.label, icon: t.icon, onSelect: () => move(t) }))}
+        />
+        <button
+          className="btn btn-ghost btn-icon btn-sm"
+          aria-label={`Delete "${c.text}"`}
+          onClick={() => {
+            remove("captures", c.id);
+            toast({ title: "Deleted", tone: "info", action: { label: "Undo", onClick: () => upsert("captures", c) } });
+          }}
+        >
+          <Trash size={14} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+const Ctx = createContext<{ open: () => void }>({ open: () => {} });
+export const useCapture = () => useContext(Ctx);
+
+/** Brain dump as a panel that opens over any page. */
+export function CaptureProvider({ children }: { children: ReactNode }) {
+  const s = useAppState();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const close = useCallback(() => setOpen(false), []);
+  const save = () => {
+    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return;
+    addCaptures(lines);
+    setText("");
+    toast({ title: lines.length === 1 ? "Caught it" : `Caught ${lines.length} things` });
+  };
+
+  return (
+    <Ctx.Provider value={{ open: useCallback(() => setOpen(true), []) }}>
+      {children}
+      <Drawer
+        open={open}
+        onClose={close}
+        icon={Lightbulb}
+        title="Quick capture"
+        description="Empty your head here. Sort things into the right place whenever you're ready."
+        footer={
+          s.captures.length > 0 ? (
+            <>
+              <span className="text-soft flex-1 text-sm">{s.captures.length} waiting to be sorted</span>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={async () => {
+                  if (await confirm({ title: "Clear everything you've captured?", body: `All ${s.captures.length} items will be deleted without being moved anywhere.`, confirmLabel: "Clear all" })) {
+                    setState((st) => ({ ...st, captures: [] }));
+                    toast({ title: "Quick capture cleared", tone: "info" });
+                  }
+                }}
+              >
+                <Trash size={14} /> Clear all
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        <div className="mb-5">
+          <label htmlFor="capture-text" className="sr-only">
+            What's on your mind?
+          </label>
+          <textarea
+            id="capture-text"
+            data-autofocus
+            className="input !min-h-[96px]"
+            placeholder={"One thing per line, for example:\nbuy batteries\npay the water bill on Friday"}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                save();
+              }
+            }}
+          />
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="text-soft text-xs">Ctrl + Enter saves. Each line becomes its own item.</span>
+            <button className="btn btn-primary btn-sm" onClick={save} disabled={!text.trim()}>
+              <Inbox size={15} /> Save
+            </button>
+          </div>
+        </div>
+        {s.captures.length === 0 ? (
+          <EmptyState art="cloud" compact title="All sorted" body="Nothing's waiting. Your head is lighter already." />
+        ) : (
+          <ul className="grid gap-2">
+            {s.captures.map((c) => (
+              <CaptureRow key={c.id} c={c} />
+            ))}
+          </ul>
+        )}
+      </Drawer>
+    </Ctx.Provider>
+  );
+}

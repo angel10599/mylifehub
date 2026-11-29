@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "MyLifeHub",
+  "short_name": "MyLifeHub",
+  "description": "Personal Life Management System. Your Life. Your Goals. Your Everything. All in One Hub.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4eff9",
+  "theme_color": "#f4eff9",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

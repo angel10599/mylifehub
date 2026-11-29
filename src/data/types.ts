@@ -1,0 +1,342 @@
+import type { ISODate } from "../lib/date";
+
+export type Priority = "low" | "medium" | "high";
+export type Recurrence = "none" | "daily" | "weekly" | "monthly" | "yearly";
+
+export type AlarmPreset = "gentle" | "standard" | "persistent";
+export type AlarmTone = "chime" | "musicbox" | "bells" | "droplet" | "sunbeam";
+export type AlarmEventStatus = "upcoming" | "active" | "snoozed" | "missed" | "dismissed" | "completed" | "rescheduled";
+
+export interface ReminderConfig {
+  enabled: boolean;
+  /** Advance reminders in minutes before the scheduled date/time (e.g. 7200 = 5d, 1440 = 1d, 60 = 1h, 2 = 2m). */
+  minutesBefore: number[];
+  /** Whether to trigger the prominent active alarm modal before the scheduled time. */
+  alarmEnabled: boolean;
+  /** Minutes before scheduled time to trigger the active alarm (default 2). */
+  alarmLeadMinutes: number;
+  preset: AlarmPreset;
+  soundEnabled: boolean;
+  sound: AlarmTone;
+  volume: number; // 0..1
+  snoozeMinutes: number;
+  repeatAlarm: boolean;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  priority: Priority;
+  dueDate?: ISODate;
+  dueTime?: string; // "HH:MM"
+  category: TaskCategory;
+  recurring: Recurrence;
+  completed: boolean;
+  completedAt?: string;
+  createdAt: string;
+  /** id of the next occurrence created when this recurring task was completed */
+  spawnedId?: string;
+  reminder?: ReminderConfig;
+}
+export type TaskCategory = "personal" | "school" | "work" | "home" | "errands" | "health" | "other";
+
+export type EventCategory = "personal" | "school" | "work" | "family" | "financial" | "shopping" | "appointment" | "other";
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  date: ISODate;
+  allDay: boolean;
+  startTime?: string;
+  endTime?: string;
+  category: EventCategory;
+  location?: string;
+  notes?: string;
+  reminder?: ReminderConfig;
+}
+
+export type ReminderCategory =
+  | "bill"
+  | "sale"
+  | "birthday"
+  | "appointment"
+  | "deadline"
+  | "important"
+  | "purchase"
+  | "personal"
+  | "savings";
+export interface Reminder {
+  id: string;
+  title: string;
+  date: ISODate;
+  time?: string;
+  category: ReminderCategory;
+  /** days before `date` to show a heads-up (0 = on the day) */
+  offsets: number[];
+  customDates: ISODate[];
+  repeat: "none" | "monthly" | "yearly";
+  notes?: string;
+  done: boolean;
+  reminder?: ReminderConfig;
+}
+
+export interface SavingsEntry {
+  id: string;
+  date: ISODate;
+  amount: number; // negative = withdrawal / correction
+  note?: string;
+}
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  target: number;
+  targetDate?: ISODate;
+  description?: string;
+  image?: string;
+  color: string;
+  icon: string;
+  history: SavingsEntry[];
+  achieved: boolean;
+  createdAt: string;
+}
+
+export type BillCategory =
+  | "electricity"
+  | "water"
+  | "internet"
+  | "phone"
+  | "rent"
+  | "tuition"
+  | "subscription"
+  | "installment"
+  | "other";
+export interface BillPayment {
+  id: string;
+  paidOn: ISODate;
+  amount: number;
+  forDue: ISODate;
+}
+export interface Bill {
+  id: string;
+  name: string;
+  amount: number;
+  dueDate: ISODate;
+  dueTime?: string;
+  category: BillCategory;
+  frequency: "once" | "weekly" | "monthly" | "quarterly" | "yearly";
+  offsets: number[];
+  notes?: string;
+  paidAt?: ISODate;
+  history: BillPayment[];
+  reminder?: ReminderConfig;
+}
+
+export type ExpenseCategory = "food" | "transport" | "shopping" | "health" | "fun" | "home" | "school" | "other";
+export interface Expense {
+  id: string;
+  title: string;
+  amount: number;
+  category: ExpenseCategory;
+  date: ISODate;
+  note?: string;
+}
+
+export type WishCategory = "electronics" | "clothing" | "beauty" | "home" | "school" | "hobbies" | "gifts" | "other";
+export interface WishItem {
+  id: string;
+  name: string;
+  image?: string;
+  price: number;
+  previousPrice?: number;
+  link?: string;
+  category: WishCategory;
+  priority: Priority;
+  plannedDate?: ISODate;
+  savingsGoalId?: string;
+  notes?: string;
+  purchased: boolean;
+  purchasedOn?: ISODate;
+  createdAt: string;
+}
+
+export type GoalCategory = "personal" | "education" | "career" | "financial" | "health" | "travel" | "project";
+export type GoalStatus = "planned" | "active" | "paused" | "archived" | "done";
+export interface Milestone {
+  id: string;
+  title: string;
+  done: boolean;
+  doneOn?: ISODate;
+  due?: ISODate;
+}
+export interface Goal {
+  id: string;
+  title: string;
+  description?: string;
+  category: GoalCategory;
+  startDate: ISODate;
+  targetDate?: ISODate;
+  milestones: Milestone[];
+  /** used only when there are no milestones */
+  manualProgress: number;
+  status: GoalStatus;
+  image?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type Mood = "radiant" | "happy" | "calm" | "tired" | "low" | "stressed";
+export interface Note {
+  id: string;
+  kind: "note" | "journal";
+  title: string;
+  body: string;
+  tags: string[];
+  pinned: boolean;
+  color: "lilac" | "mint" | "peach" | "sky" | "butter" | "rose";
+  mood?: Mood;
+  date: ISODate;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Capture {
+  id: string;
+  text: string;
+  createdAt: string;
+}
+
+export type NotifKind = "reminder" | "bill" | "task" | "event" | "savings" | "wishlist";
+export interface AppNotification {
+  id: string;
+  kind: NotifKind;
+  title: string;
+  body: string;
+  /** ISO datetime used for sorting */
+  at: string;
+  link: string;
+  urgent?: boolean;
+  statusTag?: AlarmEventStatus;
+  occKey?: string;
+}
+
+export interface AlarmInstanceState {
+  key: string;
+  status: AlarmEventStatus;
+  snoozedUntil?: string;
+  snoozeCount: number;
+  firedTriggers: Record<string, true>;
+  missedShown?: boolean;
+  actedAt?: string;
+}
+
+export interface AlarmHistoryEntry {
+  id: string;
+  occKey: string;
+  kind: "task" | "event" | "bill" | "reminder";
+  refId: string;
+  title: string;
+  scheduledAt: string;
+  status: AlarmEventStatus;
+  message: string;
+  at: string;
+  link: string;
+}
+
+export interface AlarmSettings {
+  enabled: boolean;
+  soundEnabled: boolean;
+  defaultTone: AlarmTone;
+  volume: number;
+  defaultPreset: AlarmPreset;
+  defaultSnoozeMinutes: number;
+  maxSnoozes: number; // 0 = unlimited
+  autoDismissSeconds: number; // 0 = never auto-dismiss
+  browserNotifications: boolean;
+}
+
+export type WidgetId = "greeting" | "tasks" | "money" | "savings" | "week" | "goals" | "wishlist" | "mood";
+
+export interface Settings {
+  name: string;
+  currency: string;
+  monthlyBudget: number;
+  weekStart: 0 | 1;
+  dueSoonDays: number;
+  motion: "system" | "lively" | "calm" | "off";
+  mode: "light" | "dark" | "system";
+  sidebarCompact: boolean;
+  dashboard: { order: WidgetId[]; hidden: WidgetId[] };
+  quoteOffset: number;
+  showCalendarExtras: boolean;
+  /** which kinds of in-app notifications to show */
+  notifPrefs: Record<NotifKind, boolean>;
+  /** show a message on opening the app when new heads-ups arrived */
+  arrivalToasts: boolean;
+  alarms: AlarmSettings;
+  stickerDecor: StickerDecorConfig;
+}
+
+export interface StickerDecorConfig {
+  selected: string[];
+  seed: number;
+  scattered: boolean;
+}
+
+export interface Palette {
+  bg1: string;
+  bg2: string;
+  primary: string;
+  secondary: string;
+  glass: string;
+  text: string;
+  button: string;
+  border: string;
+  glow: string;
+  grad1: string;
+  grad2: string;
+  grad3: string;
+}
+
+export type BackgroundStyle = "aurora" | "sky" | "mesh" | "petals" | "solid";
+export type FontStyle = "dreamy" | "rounded" | "storybook" | "clean";
+
+export interface ThemeStyle {
+  glass: number; // 0.15 – 0.9 opacity of glass surfaces
+  blur: number; // px
+  radius: number; // px, base radius
+  background: BackgroundStyle;
+  font: FontStyle;
+  ambient: number; // 0 – 1 strength of ambient glow
+}
+
+export interface Theme {
+  id: string;
+  name: string;
+  palette: Palette;
+  style: ThemeStyle;
+  preset?: boolean;
+}
+
+export interface AppState {
+  version: number;
+  tasks: Task[];
+  events: CalendarEvent[];
+  reminders: Reminder[];
+  savings: SavingsGoal[];
+  bills: Bill[];
+  expenses: Expense[];
+  wishlist: WishItem[];
+  goals: Goal[];
+  notes: Note[];
+  captures: Capture[];
+  /** notifications created by user actions (e.g. savings milestones) */
+  storedNotifs: AppNotification[];
+  notifRead: Record<string, true>;
+  notifCleared: Record<string, true>;
+  notifToasted: Record<string, true>;
+  alarmStates: Record<string, AlarmInstanceState>;
+  alarmHistory: AlarmHistoryEntry[];
+  settings: Settings;
+  themes: { activeId: string; custom: Theme[] };
+  lastOpened: string;
+}

@@ -1,0 +1,524 @@
+import {
+  AlarmClock,
+  ArrowDown,
+  ArrowUp,
+  BellRing,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  Info,
+  LayoutGrid,
+  Palette,
+  RotateCcw,
+  SlidersHorizontal,
+  Trash,
+  Upload,
+  Volume2,
+  type LucideIcon,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { NOTIF_KIND_LABEL } from "../components/shell/nav";
+import { Field, MoneyInput, Range, Segmented, SwitchRow, parseMoney } from "../components/ui/Controls";
+import { useConfirm, useToast } from "../components/ui/Feedback";
+import { PageHeader } from "../components/ui/Misc";
+import { Select } from "../components/ui/Overlay";
+import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
+import { REMINDER_PRESETS } from "../data/alarms";
+import { DEFAULT_WIDGETS } from "../data/mock";
+import {
+  clearAllData,
+  exportData,
+  getStorageError,
+  importData,
+  resetToSample,
+  setState,
+  updateAlarmSettings,
+  updateSettings,
+  useAppState,
+} from "../data/store";
+import type { AlarmPreset, AlarmTone, NotifKind, WidgetId } from "../data/types";
+import { ALARM_TONES, playToneOnce } from "../lib/alarmAudio";
+import { todayISO } from "../lib/date";
+import { CURRENCIES, cx, money } from "../lib/format";
+import { AppearanceSettings } from "../sections/AppearanceSettings";
+
+const SECTIONS = ["general", "appearance", "layout", "notifications", "data"] as const;
+type Section = (typeof SECTIONS)[number];
+
+const SECTION_META: Record<Section, { label: string; icon: LucideIcon; hint: string }> = {
+  general: { label: "General", icon: SlidersHorizontal, hint: "Name, currency, budget" },
+  appearance: { label: "Appearance", icon: Palette, hint: "Themes, colors, motion" },
+  layout: { label: "Layout", icon: LayoutGrid, hint: "Home widgets, sidebar" },
+  notifications: { label: "Notifications", icon: BellRing, hint: "What you're told about" },
+  data: { label: "Data & backup", icon: Database, hint: "Export, restore, reset" },
+};
+
+const WIDGET_NAMES: Record<WidgetId, { name: string; hint: string }> = {
+  greeting: { name: "Today's overview", hint: "Greeting, quote and today at a glance" },
+  tasks: { name: "Today's tasks", hint: "Tick off what's due" },
+  money: { name: "Money", hint: "Budget and upcoming bills" },
+  savings: { name: "Savings jars", hint: "Your closest goals" },
+  week: { name: "This week", hint: "Calendar preview and what's coming" },
+  goals: { name: "Goals", hint: "Progress and next steps" },
+  wishlist: { name: "Wishlist", hint: "Things you're planning to buy" },
+  mood: { name: "Mood check-in", hint: "Start a journal entry" },
+};
+
+const NOTIF_HINTS: Record<NotifKind, string> = {
+  reminder: "Heads-ups on the days you chose for each reminder",
+  bill: "Bills due soon and bills that are overdue",
+  task: "Tasks due today and tasks past their date",
+  event: "Events happening today or tomorrow",
+  savings: "Milestones reached and target dates coming up",
+  wishlist: "Purchases planned in the next three days",
+};
+
+function Card({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <section className="glass panel-pad">
+      <h2 className="h-section">{title}</h2>
+      {description && <p className="text-soft mt-0.5 mb-4 text-sm">{description}</p>}
+      {!description && <div className="mb-4" />}
+      {children}
+    </section>
+  );
+}
+
+function General() {
+  const st = useAppState().settings;
+  const toast = useToast();
+  const [name, setName] = useState(st.name);
+  const [budget, setBudget] = useState(String(st.monthlyBudget));
+  return (
+    <Card title="General" description="The basics MyLifeHub uses across every page.">
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field label="Your name" hint="Used in the greeting on Home." htmlFor="set-name">
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateSettings({ name: name.trim() });
+              toast({ title: "Name saved" });
+            }}
+          >
+            <input id="set-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="What should we call you?" maxLength={30} />
+            <button className="btn btn-tint" disabled={name.trim() === st.name}>
+              Save
+            </button>
+          </form>
+        </Field>
+        <Field label="Currency">
+          <Select value={st.currency} onChange={(v) => (updateSettings({ currency: v }), toast({ title: "Currency updated", body: money(1234.5) }))} options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))} ariaLabel="Currency" />
+        </Field>
+        <Field label="Monthly budget" hint="Used by Money and the Home overview." htmlFor="set-budget">
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const v = parseMoney(budget);
+              if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
+              updateSettings({ monthlyBudget: v });
+              toast({ title: "Budget saved", body: money(v) });
+            }}
+          >
+            <MoneyInput id="set-budget" value={budget} onChange={setBudget} />
+            <button className="btn btn-tint" disabled={parseMoney(budget) === st.monthlyBudget}>
+              Save
+            </button>
+          </form>
+        </Field>
+        <Field label="Week starts on">
+          <Segmented
+            value={String(st.weekStart) as "0" | "1"}
+            onChange={(v) => updateSettings({ weekStart: Number(v) as 0 | 1 })}
+            className="w-full [&>button]:flex-1"
+            options={[
+              { value: "0", label: "Sunday" },
+              { value: "1", label: "Monday" },
+            ]}
+          />
+        </Field>
+      </div>
+    </Card>
+  );
+}
+
+function Layout() {
+  const st = useAppState().settings;
+  const toast = useToast();
+  const { order, hidden } = st.dashboard;
+  const save = (o: WidgetId[], h: WidgetId[]) => updateSettings({ dashboard: { order: o, hidden: h } });
+  const move = (i: number, d: number) => {
+    const o = [...order];
+    const j = i + d;
+    if (j < 0 || j >= o.length) return;
+    [o[i], o[j]] = [o[j], o[i]];
+    save(o, hidden);
+  };
+  return (
+    <div className="grid gap-4">
+      <Card title="Home widgets" description="Choose what appears on Home and in what order. You can also drag widgets with Arrange on the Home page.">
+        <ul className="grid gap-1.5">
+          {order.map((w, i) => {
+            const off = hidden.includes(w);
+            return (
+              <li key={w} className={cx("glass-soft flex min-w-0 items-center gap-2 !rounded-[var(--r-sm)] px-3 py-2 sm:gap-3", off && "opacity-60")}>
+                <span className="num text-soft w-5 text-center text-sm max-sm:hidden">{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[0.92rem] font-medium">{WIDGET_NAMES[w].name}</span>
+                  <span className="text-soft block truncate text-[0.76rem]">{WIDGET_NAMES[w].hint}</span>
+                </span>
+                <button className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${WIDGET_NAMES[w].name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                  <ArrowUp size={15} />
+                </button>
+                <button className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${WIDGET_NAMES[w].name} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>
+                  <ArrowDown size={15} />
+                </button>
+                <button className="btn btn-sm sm:min-w-[86px]" aria-label={`${off ? "Show" : "Hide"} ${WIDGET_NAMES[w].name}`} aria-pressed={!off} onClick={() => save(order, off ? hidden.filter((x) => x !== w) : [...hidden, w])}>
+                  {off ? <EyeOff size={14} /> : <Eye size={14} />} <span className="max-sm:hidden">{off ? "Hidden" : "Shown"}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button className="btn btn-ghost btn-sm" onClick={() => (save([...DEFAULT_WIDGETS], []), toast({ title: "Home layout reset" }))}>
+            <RotateCcw size={14} /> Reset layout
+          </button>
+          <Link to="/" className="btn btn-tint btn-sm">
+            <LayoutGrid size={14} /> Arrange on Home
+          </Link>
+        </div>
+      </Card>
+      <Card title="Navigation & calendar">
+        <SwitchRow checked={!st.sidebarCompact} onChange={(v) => updateSettings({ sidebarCompact: !v })} label="Show labels in the sidebar" hint="Turn off for a compact, icon-only sidebar on wide screens." />
+        <SwitchRow checked={st.showCalendarExtras} onChange={(v) => updateSettings({ showCalendarExtras: v })} label="Show bills, tasks and reminders on the calendar" hint="They appear as dashed entries next to your events." />
+      </Card>
+    </div>
+  );
+}
+
+function Notifications() {
+  const s = useAppState();
+  const st = s.settings;
+  const al = st.alarms;
+  const toast = useToast();
+  const cleared = Object.keys(s.notifCleared).length;
+  const [perm, setPerm] = useState<NotificationPermission | "unsupported">(() =>
+    typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
+  );
+
+  const requestBrowserPerm = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const res = await Notification.requestPermission();
+    setPerm(res);
+    if (res === "granted") {
+      updateAlarmSettings({ browserNotifications: true });
+      toast({ title: "Browser notifications enabled", body: "MyLifeHub can show system alerts while open in your browser." });
+    } else {
+      updateAlarmSettings({ browserNotifications: false });
+      toast({ title: "Permission not granted", body: "In-app alarms and sounds still work whenever MyLifeHub is open.", tone: "info" });
+    }
+  };
+
+  return (
+    <div className="grid gap-4">
+      <Card title="Task alarms & sounds" description="Timed tasks trigger a persistent alarm 2 minutes before their start time by default, with optional sounds and snooze.">
+        <SwitchRow
+          checked={al.enabled}
+          onChange={(v) => updateAlarmSettings({ enabled: v })}
+          label="Enable active alarms & advance reminders"
+          hint="Turn off to pause floating alarm modals across MyLifeHub."
+        />
+        <SwitchRow
+          checked={al.soundEnabled}
+          onChange={(v) => updateAlarmSettings({ soundEnabled: v })}
+          label="Play alarm sounds"
+          hint="Gentle synthesized chimes subject to browser audio permissions."
+        />
+
+        <div className="mt-3 grid gap-4 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
+          <Field label="Default alarm tone">
+            <div className="flex items-center gap-2">
+              <Select<AlarmTone>
+                value={al.defaultTone}
+                onChange={(v) => updateAlarmSettings({ defaultTone: v })}
+                className="flex-1"
+                ariaLabel="Default alarm tone"
+                options={ALARM_TONES.map((t) => ({ value: t.id, label: t.label, hint: t.hint }))}
+              />
+              <button
+                type="button"
+                className="btn btn-tint"
+                onClick={() => void playToneOnce(al.defaultTone, al.volume)}
+                aria-label="Preview default alarm tone"
+              >
+                <Volume2 size={15} /> Preview
+              </button>
+            </div>
+          </Field>
+
+          <Range
+            label="Default volume"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={al.volume}
+            onChange={(v) => updateAlarmSettings({ volume: v })}
+            format={(v) => `${Math.round(v * 100)}%`}
+          />
+
+          <Field label="Default alert style" hint={REMINDER_PRESETS[al.defaultPreset].hint}>
+            <Segmented<AlarmPreset>
+              value={al.defaultPreset}
+              onChange={(v) => updateAlarmSettings({ defaultPreset: v })}
+              className="w-full [&>button]:flex-1"
+              ariaLabel="Default alert style"
+              options={[
+                { value: "gentle", label: "Gentle" },
+                { value: "standard", label: "Standard" },
+                { value: "persistent", label: "Persistent" },
+              ]}
+            />
+          </Field>
+
+          <Field label="Default snooze duration">
+            <Segmented
+              value={String(al.defaultSnoozeMinutes) as "5" | "10" | "15"}
+              onChange={(v) => updateAlarmSettings({ defaultSnoozeMinutes: Number(v) })}
+              className="w-full [&>button]:flex-1"
+              ariaLabel="Default snooze duration"
+              options={[
+                { value: "5", label: "5 min" },
+                { value: "10", label: "10 min" },
+                { value: "15", label: "15 min" },
+              ]}
+            />
+          </Field>
+
+          <Field label="Snooze limit" hint="Allow repeated snoozing or set a cap per occurrence.">
+            <Segmented
+              value={String(al.maxSnoozes) as "0" | "1" | "2" | "3"}
+              onChange={(v) => updateAlarmSettings({ maxSnoozes: Number(v) })}
+              className="w-full [&>button]:flex-1"
+              ariaLabel="Snooze limit"
+              options={[
+                { value: "0", label: "Unlimited" },
+                { value: "1", label: "1×" },
+                { value: "2", label: "2×" },
+                { value: "3", label: "3×" },
+              ]}
+            />
+          </Field>
+
+          <Field label="Auto-dismiss active alarms" hint="Kept visible until you act unless you opt into auto-dismiss.">
+            <Segmented
+              value={String(al.autoDismissSeconds) as "0" | "30" | "60"}
+              onChange={(v) => updateAlarmSettings({ autoDismissSeconds: Number(v) })}
+              className="w-full [&>button]:flex-1"
+              ariaLabel="Auto-dismiss active alarms"
+              options={[
+                { value: "0", label: "Never" },
+                { value: "30", label: "30s" },
+                { value: "60", label: "60s" },
+              ]}
+            />
+          </Field>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-4">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => window.dispatchEvent(new CustomEvent("daydream:test-alarm", { detail: { mode: "active" } }))}
+          >
+            <AlarmClock size={15} /> Test active alarm
+          </button>
+          <button
+            type="button"
+            className="btn btn-tint btn-sm"
+            onClick={() => window.dispatchEvent(new CustomEvent("daydream:test-alarm", { detail: { mode: "missed" } }))}
+          >
+            <BellRing size={15} /> Test missed alert
+          </button>
+        </div>
+
+        <div className="glass-soft mt-4 flex flex-wrap items-start justify-between gap-3 !rounded-[var(--r-md)] p-3.5 text-sm">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Info size={16} className="mt-0.5 flex-none text-primary" />
+            <div>
+              <p className="font-medium">Browser notifications & background limits</p>
+              <p className="text-soft mt-0.5 text-xs leading-relaxed">
+                Optional browser notifications can pop desktop banners for upcoming reminders and alarms while MyLifeHub is open in a tab. Because MyLifeHub currently runs locally in your browser without a backend push server, alarms and sounds cannot ring when the browser is closed or your device is asleep—missed reminders are detected automatically when you return.
+              </p>
+            </div>
+          </div>
+          {perm === "unsupported" ? (
+            <span className="text-soft text-xs">Not supported here</span>
+          ) : perm === "granted" ? (
+            <SwitchRow
+              checked={al.browserNotifications}
+              onChange={(v) => updateAlarmSettings({ browserNotifications: v })}
+              label="Desktop banners"
+            />
+          ) : (
+            <button type="button" className="btn btn-tint btn-sm" onClick={() => void requestBrowserPerm()}>
+              <BellRing size={14} /> Enable browser alerts
+            </button>
+          )}
+        </div>
+      </Card>
+
+      <Card title="What to notify you about" description="Notifications appear in the bell at the top of every page. They're worked out from your own reminders, bills and plans, and stay inside MyLifeHub.">
+        {(Object.keys(NOTIF_KIND_LABEL) as NotifKind[]).map((k) => (
+          <SwitchRow key={k} checked={st.notifPrefs[k] !== false} onChange={(v) => updateSettings({ notifPrefs: { ...st.notifPrefs, [k]: v } })} label={NOTIF_KIND_LABEL[k]} hint={NOTIF_HINTS[k]} />
+        ))}
+      </Card>
+      <Card title="Timing & messages">
+        <Field label="Bills count as due soon" hint="How many days before the due date a bill is flagged.">
+          <Segmented
+            value={String(st.dueSoonDays) as "1" | "3" | "5" | "7"}
+            onChange={(v) => updateSettings({ dueSoonDays: Number(v) })}
+            className="w-full max-w-[420px] [&>button]:flex-1"
+            options={[
+              { value: "1", label: "1 day" },
+              { value: "3", label: "3 days" },
+              { value: "5", label: "5 days" },
+              { value: "7", label: "1 week" },
+            ]}
+          />
+        </Field>
+        <div className="mt-3">
+          <SwitchRow checked={st.arrivalToasts} onChange={(v) => updateSettings({ arrivalToasts: v })} label="Show a message when I open MyLifeHub" hint="A short note listing heads-ups that arrived since your last visit." />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+          <p className="text-soft text-sm">{cleared ? `${cleared} cleared ${cleared === 1 ? "notification is" : "notifications are"} hidden.` : "You haven't cleared any notifications."}</p>
+          <button
+            className="btn btn-sm"
+            disabled={!cleared}
+            onClick={() => {
+              setState((x) => ({ ...x, notifCleared: {} }));
+              toast({ title: "Cleared notifications restored", body: "Any that still apply are back in the bell." });
+            }}
+          >
+            <RotateCcw size={14} /> Bring back cleared ones
+          </button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function Data() {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const storageKB = Math.round(new Blob([exportData()]).size / 1024);
+  return (
+    <Card title="Data & backup" description={`Everything you add is saved in this browser on this device (${storageKB} KB so far). Nothing is uploaded.`}>
+      {getStorageError() && <p className="field-error mb-3">{getStorageError()}</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="glass-soft !rounded-[var(--r-md)] p-4">
+          <p className="font-medium">Back up</p>
+          <p className="text-soft mb-3 text-sm">Download a copy you can keep or move to another browser.</p>
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              const blob = new Blob([exportData()], { type: "application/json" });
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(blob);
+              a.download = `mylifehub-backup-${todayISO()}.json`;
+              a.click();
+              URL.revokeObjectURL(a.href);
+              toast({ title: "Backup downloaded" });
+            }}
+          >
+            <Download size={16} /> Download backup
+          </button>
+        </div>
+        <div className="glass-soft !rounded-[var(--r-md)] p-4">
+          <p className="font-medium">Restore</p>
+          <p className="text-soft mb-3 text-sm">Replace everything here with a backup file.</p>
+          <button className="btn" onClick={() => fileRef.current?.click()}>
+            <Upload size={16} /> Restore from backup
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              if (!(await confirm({ title: "Replace everything with this backup?", body: "Your current tasks, savings, notes and settings will be replaced by the ones in the file.", confirmLabel: "Restore backup", tone: "default" }))) return;
+              const err = importData(await f.text());
+              toast(err ? { title: "Couldn't restore", body: err, tone: "error" } : { title: "Backup restored" });
+            }}
+          />
+        </div>
+      </div>
+      <div className="mt-5 grid gap-2 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
+        <button
+          className="btn"
+          onClick={async () => {
+            if (await confirm({ title: "Load the sample data?", body: "Your current items will be replaced with the example tasks, bills and savings. Your theme and settings stay.", confirmLabel: "Load sample data", tone: "default" })) {
+              resetToSample();
+              toast({ title: "Sample data loaded" });
+            }
+          }}
+        >
+          <RotateCcw size={16} /> Load sample data
+        </button>
+        <button
+          className="btn btn-danger"
+          onClick={async () => {
+            if (await confirm({ title: "Start fresh?", body: "Every task, event, reminder, bill, savings goal, wishlist item, goal and note will be deleted. Your theme and settings stay. Download a backup first if you might want them back.", confirmLabel: "Delete everything" })) {
+              clearAllData();
+              toast({ title: "Everything cleared", body: "A clean slate.", tone: "info" });
+            }
+          }}
+        >
+          <Trash size={16} /> Start fresh
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+export default function Settings() {
+  const [section, setSection] = useTabParam<Section>(SECTIONS, "general", "section");
+  return (
+    <div>
+      <PageHeader title="Settings" subtitle="Preferences, appearance and your data — all in one place." />
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
+        {/* Side menu on wide screens, tabs on smaller ones */}
+        <nav className="glass-soft sticky top-24 hidden gap-1 !rounded-[var(--r-md)] p-2 lg:grid" aria-label="Settings sections">
+          {SECTIONS.map((k) => {
+            const m = SECTION_META[k];
+            const on = section === k;
+            return (
+              <button key={k} className={cx("flex items-center gap-3 rounded-[var(--r-sm)] px-3 py-2.5 text-left transition-colors", on ? "bg-[var(--tint)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--c-primary)_22%,transparent)]" : "hover:bg-[var(--tint)]")} aria-current={on ? "page" : undefined} onClick={() => setSection(k)}>
+                <m.icon size={18} className={on ? "text-primary" : "text-soft"} />
+                <span className="min-w-0">
+                  <span className={cx("block text-[0.92rem]", on ? "font-semibold" : "font-medium")}>{m.label}</span>
+                  <span className="text-soft block truncate text-[0.72rem]">{m.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="min-w-0 lg:hidden">
+          <PageTabs label="Settings sections" value={section} onChange={setSection} tabs={SECTIONS.map((k) => ({ value: k, label: SECTION_META[k].label, icon: SECTION_META[k].icon }))} />
+        </div>
+        <div className="min-w-0">
+          <TabPanel id={section}>
+            {section === "general" ? <General /> : section === "appearance" ? <AppearanceSettings /> : section === "layout" ? <Layout /> : section === "notifications" ? <Notifications /> : <Data />}
+          </TabPanel>
+        </div>
+      </div>
+    </div>
+  );
+}
