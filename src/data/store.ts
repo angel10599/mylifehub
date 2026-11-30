@@ -6,11 +6,19 @@ import { defaultAnnouncements } from "./announcements";
 import {
   DOMAIN_COLLECTIONS,
   fetchUserWorkspace,
+  saveUserOnboarding,
   syncUserProfile,
   syncWorkspaceDiff,
   writeFullWorkspace,
 } from "./firestoreSync";
 import { DEFAULT_WIDGETS, emptyState, seedState } from "./mock";
+import {
+  buildSettingsFromOnboarding,
+  createInitialOnboardingProfile,
+  loadOnboardingDraft,
+  mergeOnboardingProfiles,
+  saveOnboardingDraft,
+} from "./onboarding";
 import { MAX_STICKERS, STICKERS_BY_ID } from "./stickers";
 import type {
   AlarmEventStatus,
@@ -20,6 +28,7 @@ import type {
   AppNotification,
   AppState,
   Bill,
+  OnboardingProfile,
   Recurrence,
   SavingsGoal,
   Settings,
@@ -56,6 +65,7 @@ function normalizeState(parsed: Partial<AppState> | null | undefined, fallback: 
     themes: { ...base.themes, ...parsed.themes },
   };
   merged.settings.notifPrefs = { ...base.settings.notifPrefs, ...parsed.settings?.notifPrefs };
+  merged.settings.budgetAlerts = parsed.settings?.budgetAlerts ?? base.settings.budgetAlerts ?? true;
   merged.settings.alarms = { ...base.settings.alarms, ...parsed.settings?.alarms };
 
   const rawDecor = { ...base.settings.stickerDecor, ...parsed.settings?.stickerDecor };
@@ -332,7 +342,12 @@ export function hasUnmigratedLegacyData(): boolean {
  *   `daydream:v1` localStorage data WITHOUT deleting `daydream:v1`.
  * - If loading fails, nothing is uploaded until a later sign-in loads the cloud copy.
  */
-export async function bindAuthenticatedUser(user: User): Promise<void> {
+export interface AuthenticatedBindResult {
+  onboarding: OnboardingProfile;
+  hadExistingWorkspace: boolean;
+}
+
+export async function bindAuthenticatedUser(user: User): Promise<AuthenticatedBindResult> {
   const userId = user.uid;
   activeUid = userId;
   cloudReady = false;
@@ -346,36 +361,48 @@ export async function bindAuthenticatedUser(user: User): Promise<void> {
   }
 
   try {
-    await hydrateFromCloud(user, cached !== null && hasUserRecords(state));
+    return await hydrateFromCloud(user, cached !== null && hasUserRecords(state));
   } catch (err) {
     if (activeUid === userId) cloudSyncError = describeCloudError(err);
     throw err;
   }
 }
 
-async function hydrateFromCloud(user: User, hasLocalWork: boolean): Promise<void> {
+async function hydrateFromCloud(user: User, hasLocalWork: boolean): Promise<AuthenticatedBindResult> {
   const userId = user.uid;
-  await syncUserProfile(user);
-  const remote = await fetchUserWorkspace(userId);
-  if (activeUid !== userId) return;
+  const [profileRes, remote] = await Promise.all([syncUserProfile(user), fetchUserWorkspace(userId)]);
+  const localDraft = loadOnboardingDraft(userId);
 
   if (remote.exists && remote.rawState) {
     const hydrated = normalizeState(remote.rawState, seedState);
     if (!hydrated.settings.name && user.displayName) {
       hydrated.settings.name = user.displayName.slice(0, 30);
     }
-    state = hydrated;
-    lastSyncedSnapshot = hydrated;
-    cloudReady = true;
-    setCurrency(state.settings.currency);
-    try {
-      localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
-      saveThemeSnapshot(state);
-    } catch {
-      /* ignore */
+    if (activeUid === userId) {
+      state = hydrated;
+      lastSyncedSnapshot = hydrated;
+      cloudReady = true;
+      setCurrency(state.settings.currency);
+      try {
+        localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
+        saveThemeSnapshot(state);
+      } catch {
+        /* ignore */
+      }
+      emit();
     }
-    emit();
-    return;
+    const mergedOnboarding =
+      mergeOnboardingProfiles(profileRes.onboarding, localDraft) ??
+      createInitialOnboardingProfile(hydrated.settings.currency || null);
+    saveOnboardingDraft(userId, mergedOnboarding);
+    if (
+      !profileRes.onboarding ||
+      mergedOnboarding.updatedAt > profileRes.onboarding.updatedAt ||
+      (mergedOnboarding.completed && !profileRes.onboarding.completed)
+    ) {
+      void saveUserOnboarding(user, mergedOnboarding).catch(() => {});
+    }
+    return { onboarding: mergedOnboarding, hadExistingWorkspace: true };
   }
 
   // Brand-new Firestore workspace. Records this user already saved in this browser (for example
@@ -398,25 +425,36 @@ async function hydrateFromCloud(user: User, hasLocalWork: boolean): Promise<void
     initial.settings.name = user.displayName.slice(0, 30);
   }
 
-  state = initial;
-  setCurrency(state.settings.currency);
-  emit();
+  if (activeUid === userId) {
+    state = initial;
+    setCurrency(state.settings.currency);
+    emit();
+  }
 
   await writeFullWorkspace(userId, initial, canMigrateLegacy);
-  if (activeUid !== userId) return;
-
-  lastSyncedSnapshot = initial;
-  cloudReady = true;
-  if (state !== initial) scheduleCloudSync();
-  try {
-    if (canMigrateLegacy) {
-      localStorage.setItem(MIGRATED_OWNER_KEY, userId);
+  if (activeUid === userId) {
+    lastSyncedSnapshot = initial;
+    cloudReady = true;
+    if (state !== initial) scheduleCloudSync();
+    try {
+      if (canMigrateLegacy) {
+        localStorage.setItem(MIGRATED_OWNER_KEY, userId);
+      }
+      localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
+      saveThemeSnapshot(state);
+    } catch {
+      /* ignore */
     }
-    localStorage.setItem(userCacheKey(userId), JSON.stringify(state));
-    saveThemeSnapshot(state);
-  } catch {
-    /* ignore */
   }
+
+  const mergedOnboarding =
+    mergeOnboardingProfiles(profileRes.onboarding, localDraft) ??
+    createInitialOnboardingProfile(initial.settings.currency || null);
+  saveOnboardingDraft(userId, mergedOnboarding);
+  if (!profileRes.onboarding || mergedOnboarding.updatedAt > profileRes.onboarding.updatedAt) {
+    void saveUserOnboarding(user, mergedOnboarding).catch(() => {});
+  }
+  return { onboarding: mergedOnboarding, hadExistingWorkspace: hasLocalWork || canMigrateLegacy };
 }
 
 /**
@@ -679,6 +717,16 @@ export function runRollover() {
 export function updateSettings(changes: Partial<Settings>) {
   if (changes.currency) setCurrency(changes.currency);
   setState((s) => ({ ...s, settings: { ...s.settings, ...changes } }));
+}
+
+export function applyOnboardingPreferences(
+  onboarding: OnboardingProfile,
+  options: { preserveExistingFinancial?: boolean } = {},
+) {
+  const changes = buildSettingsFromOnboarding(state.settings, onboarding, options);
+  if (Object.keys(changes).length > 0) {
+    updateSettings(changes);
+  }
 }
 
 export function updateAlarmSettings(changes: Partial<AlarmSettings>) {

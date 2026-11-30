@@ -270,6 +270,39 @@ export interface AlarmSettings {
 
 export type WidgetId = "greeting" | "tasks" | "money" | "savings" | "week" | "goals" | "wishlist" | "mood";
 
+export type OnboardingReason = "budget" | "expenses-bills" | "savings" | "tasks" | "all";
+export type OnboardingActivity =
+  | "monthly-budget"
+  | "daily-expenses"
+  | "bills"
+  | "savings-goals"
+  | "subscriptions"
+  | "all";
+export type OnboardingReminderPref =
+  | "bills-due"
+  | "budget-limit"
+  | "savings-contributions"
+  | "tasks-deadlines"
+  | "all"
+  | "later";
+
+export interface OnboardingProfile {
+  completed: boolean;
+  status: "in_progress" | "completed" | "skipped";
+  currentStep: number;
+  primaryGoal: OnboardingReason | null;
+  monthlyIncome: number | null;
+  incomeStatus: "entered" | "none" | "skipped" | null;
+  monthlyBudget: number | null;
+  budgetStatus: "entered" | "decide-later" | "skipped" | null;
+  currency: string | null;
+  trackedActivities: OnboardingActivity[];
+  reminderPrefs: OnboardingReminderPref[];
+  startedAt: string;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
 export interface Settings {
   name: string;
   currency: string;
@@ -284,6 +317,8 @@ export interface Settings {
   showCalendarExtras: boolean;
   /** which kinds of in-app notifications to show */
   notifPrefs: Record<NotifKind, boolean>;
+  /** whether approaching/exceeded monthly budget limit alerts are enabled */
+  budgetAlerts?: boolean;
   /** show a message on opening the app when new heads-ups arrived */
   arrivalToasts: boolean;
   alarms: AlarmSettings;

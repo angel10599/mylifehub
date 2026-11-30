@@ -10,7 +10,8 @@ import {
   type WriteBatch,
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
-import type { AppState } from "./types";
+import { normalizeOnboardingProfile } from "./onboarding";
+import type { AppState, OnboardingProfile } from "./types";
 
 export const DOMAIN_COLLECTIONS = [
   "tasks",
@@ -26,12 +27,23 @@ export const DOMAIN_COLLECTIONS = [
 
 export type DomainCollectionKey = (typeof DOMAIN_COLLECTIONS)[number];
 
-/** Remove undefined values recursively so Firestore writes stay clean across SDK versions. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Remove undefined values recursively so Firestore writes stay clean across SDK versions.
+ * Only plain objects and arrays are copied. Firestore values such as serverTimestamp() are
+ * class instances: copying one into a plain object would store a meaningless map instead
+ * of the server time.
+ */
 function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefined(item)) as unknown as T;
   }
-  if (value && typeof value === "object") {
+  if (isPlainObject(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v !== undefined) out[k] = stripUndefined(v);
@@ -92,15 +104,11 @@ async function commitOpsInChunks(
   }
 }
 
-/** Creates or updates the user's private profile document under `users/{uid}`. */
-export async function syncUserProfile(user: User): Promise<void> {
-  if (!db) return;
-  const ref = doc(db, "users", user.uid);
-  const snap = await getDoc(ref);
+function buildBaseProfile(user: User) {
   const providers = [...new Set(user.providerData.map((p) => p.providerId).filter(Boolean))];
   if (providers.length === 0) providers.push("password");
 
-  const baseProfile = stripUndefined({
+  return stripUndefined({
     uid: user.uid,
     email: user.email ?? "",
     displayName: user.displayName ?? user.email?.split("@")[0] ?? "MyLifeHub User",
@@ -108,11 +116,37 @@ export async function syncUserProfile(user: User): Promise<void> {
     providers,
     updatedAt: serverTimestamp(),
   });
+}
+
+/** Creates or updates the user's private profile document under `users/{uid}` and returns saved onboarding state. */
+export async function syncUserProfile(user: User): Promise<{ onboarding: OnboardingProfile | null }> {
+  if (!db) return { onboarding: null };
+  const ref = doc(db, "users", user.uid);
+  const snap = await getDoc(ref);
+  const baseProfile = buildBaseProfile(user);
 
   if (!snap.exists()) {
     await setDoc(ref, { ...baseProfile, createdAt: serverTimestamp() });
+    return { onboarding: null };
+  }
+
+  const existing = snap.data() as Record<string, unknown> | undefined;
+  await setDoc(ref, baseProfile, { merge: true });
+  return { onboarding: normalizeOnboardingProfile(existing?.onboarding) };
+}
+
+/** Persists the authenticated user's onboarding answers and completion status on `users/{uid}`. */
+export async function saveUserOnboarding(user: User, onboarding: OnboardingProfile): Promise<void> {
+  if (!db) return;
+  const ref = doc(db, "users", user.uid);
+  const snap = await getDoc(ref);
+  const baseProfile = buildBaseProfile(user);
+  const payload = stripUndefined({ ...baseProfile, onboarding: stripUndefined(onboarding) });
+
+  if (!snap.exists()) {
+    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
   } else {
-    await setDoc(ref, baseProfile, { merge: true });
+    await setDoc(ref, payload, { merge: true });
   }
 }
 
@@ -156,8 +190,17 @@ export async function fetchUserWorkspace(uid: string): Promise<RemoteLoadResult>
   DOMAIN_COLLECTIONS.forEach((col, index) => {
     rawState[col] = subSnapshots[index].docs.map((d) => {
       const data = { ...d.data() } as Record<string, unknown>;
+      // Sync bookkeeping, not part of the record itself
       delete data.uid;
-      delete data.updatedAt;
+      delete data.syncedAt;
+      // `updatedAt` belongs to the record (notes keep their own edit time as an ISO string).
+      // An older upload may have stored the server time there instead: keep it as a string
+      // for notes, and drop it from other records, which have no such field.
+      const stamp = data.updatedAt as { toDate?: () => Date } | string | undefined;
+      if (stamp !== undefined && typeof stamp !== "string") {
+        if (col === "notes" && typeof stamp?.toDate === "function") data.updatedAt = stamp.toDate().toISOString();
+        else delete data.updatedAt;
+      }
       return { ...data, id: typeof data.id === "string" ? data.id : d.id };
     });
   });
@@ -182,7 +225,7 @@ export async function writeFullWorkspace(
     const items = state[col] as Array<{ id: string }>;
     for (const item of items) {
       const ref = doc(db, "users", uid, col, item.id);
-      const payload = stripUndefined({ ...item, uid, updatedAt: serverTimestamp() });
+      const payload = stripUndefined({ ...item, uid, syncedAt: serverTimestamp() });
       ops.push((b) => b.set(ref, payload));
     }
   }
@@ -216,7 +259,7 @@ export async function syncWorkspaceDiff(
       const serialized = JSON.stringify(item);
       if (prevMap.get(item.id) !== serialized) {
         const ref = doc(db, "users", uid, col, item.id);
-        const payload = stripUndefined({ ...item, uid, updatedAt: serverTimestamp() });
+        const payload = stripUndefined({ ...item, uid, syncedAt: serverTimestamp() });
         ops.push((b) => b.set(ref, payload));
       }
     }

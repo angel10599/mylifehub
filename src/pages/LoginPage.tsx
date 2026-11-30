@@ -38,6 +38,8 @@ export default function LoginPage() {
   const {
     user,
     loading,
+    hydrating,
+    onboarding,
     isConfigured,
     missingEnvKeys,
     hasPendingGoogleLink,
@@ -65,8 +67,9 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  if (!loading && user) {
-    return <Navigate to={redirectTo} replace />;
+  if (!loading && !hydrating && user) {
+    const destination = onboarding && !onboarding.completed ? "/onboarding" : redirectTo;
+    return <Navigate to={destination} replace />;
   }
 
   const switchMode = (next: AuthMode) => {

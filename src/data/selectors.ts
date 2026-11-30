@@ -312,6 +312,32 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
       out.push({ id: `save-date:${g.id}:${g.targetDate}`, kind: "savings", title: `${g.name} target is ${relativeDay(g.targetDate, today).toLowerCase()}`, body: `${money(Math.max(0, g.target - savedAmount(g)))} left to reach it.`, at: at(addDays(g.targetDate, -14)), link: "/plans?tab=savings" });
   });
 
+  if (s.settings.budgetAlerts !== false && s.settings.monthlyBudget > 0) {
+    const f = financeSummary(s, today);
+    const ratio = f.spent / s.settings.monthlyBudget;
+    const monthKey = today.slice(0, 7);
+    if (ratio > 1) {
+      out.push({
+        id: `budget-limit:${monthKey}:100`,
+        kind: "bill",
+        title: "Monthly budget exceeded",
+        body: `You've spent ${money(f.spent, { decimals: false })} against your ${money(s.settings.monthlyBudget, { decimals: false })} target.`,
+        at: at(today, "08:30"),
+        link: "/money?tab=spending",
+        urgent: true,
+      });
+    } else if (ratio >= 0.8) {
+      out.push({
+        id: `budget-limit:${monthKey}:80`,
+        kind: "bill",
+        title: `Approaching monthly budget (${Math.round(ratio * 100)}%)`,
+        body: `${money(Math.max(0, f.remaining), { decimals: false })} left for the rest of the month.`,
+        at: at(today, "08:30"),
+        link: "/money?tab=spending",
+      });
+    }
+  }
+
   const historyNotifs: AppNotification[] = (s.alarmHistory ?? []).map((h) => ({
     id: `ah:${h.id}`,
     kind: h.kind,
@@ -326,6 +352,10 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
 
   const prefs = s.settings.notifPrefs;
   return [...historyNotifs, ...out, ...s.storedNotifs]
-    .filter((n) => !s.notifCleared[n.id] && prefs?.[n.kind] !== false)
+    .filter((n) => {
+      if (s.notifCleared[n.id]) return false;
+      if (n.id.startsWith("budget-limit:")) return s.settings.budgetAlerts !== false;
+      return prefs?.[n.kind] !== false;
+    })
     .sort((a, b) => (a.at < b.at ? 1 : -1));
 }

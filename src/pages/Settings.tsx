@@ -31,6 +31,7 @@ import { Select } from "../components/ui/Overlay";
 import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
 import { REMINDER_PRESETS } from "../data/alarms";
 import { DEFAULT_WIDGETS } from "../data/mock";
+import { activityLabels, reasonLabel, reminderLabels } from "../data/onboarding";
 import {
   clearAllData,
   exportData,
@@ -94,15 +95,22 @@ function Card({ title, description, children }: { title: string; description?: s
 
 function General() {
   const st = useAppState().settings;
-  const { user, linkGoogleAccount, logout } = useAuth();
+  const { user, onboarding, linkGoogleAccount, logout } = useAuth();
   const nav = useNavigate();
   const toast = useToast();
   const [name, setName] = useState(st.name);
-  const [budget, setBudget] = useState(String(st.monthlyBudget));
+  const [budget, setBudget] = useState(st.monthlyBudget > 0 ? String(st.monthlyBudget) : "");
   const [linking, setLinking] = useState(false);
 
   const providers = new Set(user?.providerData.map((p) => p.providerId) ?? []);
   const hasGoogle = providers.has("google.com");
+
+  const incomeSummary =
+    onboarding?.incomeStatus === "entered" && onboarding.monthlyIncome !== null
+      ? money(onboarding.monthlyIncome, { decimals: false })
+      : onboarding?.incomeStatus === "none"
+        ? "No regular monthly income"
+        : "Not specified";
 
   return (
     <div className="grid gap-4">
@@ -126,7 +134,7 @@ function General() {
           <Field label="Currency">
             <Select value={st.currency} onChange={(v) => (updateSettings({ currency: v }), toast({ title: "Currency updated", body: money(1234.5) }))} options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))} ariaLabel="Currency" />
           </Field>
-          <Field label="Monthly budget" hint="Used by Money and the Home overview." htmlFor="set-budget">
+          <Field label="Monthly budget" hint={st.monthlyBudget > 0 ? "Used by Money and the Home overview." : "Not set yet — enter a target anytime."} htmlFor="set-budget">
             <form
               className="flex gap-2"
               onSubmit={(e) => {
@@ -156,6 +164,39 @@ function General() {
           </Field>
         </div>
       </Card>
+
+      {user && (
+        <Card title="Personalization & goals" description="Your planning focus, income context, and financial tracking preferences.">
+          <div className="glass-soft grid gap-3.5 !rounded-[var(--r-md)] p-4 sm:grid-cols-2">
+            <div>
+              <p className="text-soft text-xs">Main focus</p>
+              <p className="mt-0.5 text-sm font-semibold">{reasonLabel(onboarding?.primaryGoal ?? null)}</p>
+            </div>
+            <div>
+              <p className="text-soft text-xs">Monthly income / allowance</p>
+              <p className="num mt-0.5 text-sm font-semibold">{incomeSummary}</p>
+            </div>
+            <div>
+              <p className="text-soft text-xs">Tracked activities</p>
+              <p className="mt-0.5 text-sm font-medium">
+                {onboarding?.trackedActivities?.length ? activityLabels(onboarding.trackedActivities).join(", ") : "Not specified"}
+              </p>
+            </div>
+            <div>
+              <p className="text-soft text-xs">Reminder focus</p>
+              <p className="mt-0.5 text-sm font-medium">
+                {onboarding?.reminderPrefs?.length ? reminderLabels(onboarding.reminderPrefs).join(", ") : "Standard defaults"}
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-soft text-xs">Updating preferences personalizes your dashboard and reminders without erasing existing data.</p>
+            <Link to="/onboarding?edit=1" className="btn btn-tint btn-sm">
+              Update onboarding answers
+            </Link>
+          </div>
+        </Card>
+      )}
 
       {user && (
         <Card title="Account & security" description="Manage your MyLifeHub sign-in methods and cloud session.">
@@ -446,6 +487,12 @@ function Notifications() {
         {(Object.keys(NOTIF_KIND_LABEL) as NotifKind[]).map((k) => (
           <SwitchRow key={k} checked={st.notifPrefs[k] !== false} onChange={(v) => updateSettings({ notifPrefs: { ...st.notifPrefs, [k]: v } })} label={NOTIF_KIND_LABEL[k]} hint={NOTIF_HINTS[k]} />
         ))}
+        <SwitchRow
+          checked={st.budgetAlerts !== false}
+          onChange={(v) => updateSettings({ budgetAlerts: v })}
+          label="Monthly budget limit"
+          hint="Gentle alerts when monthly spending reaches 80% or exceeds your budget"
+        />
       </Card>
       <Card title="Timing & messages">
         <Field label="Bills count as due soon" hint="How many days before the due date a bill is flagged.">

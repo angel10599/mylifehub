@@ -16,8 +16,15 @@ import {
   type User,
 } from "firebase/auth";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { syncUserProfile } from "../data/firestoreSync";
-import { bindAuthenticatedUser, clearAuthenticatedSession } from "../data/store";
+import { saveUserOnboarding, syncUserProfile } from "../data/firestoreSync";
+import { loadOnboardingDraft, saveOnboardingDraft } from "../data/onboarding";
+import {
+  applyOnboardingPreferences,
+  bindAuthenticatedUser,
+  clearAuthenticatedSession,
+  flushCloudSync,
+} from "../data/store";
+import type { OnboardingProfile } from "../data/types";
 import { auth, googleProvider, isFirebaseConfigured, missingFirebaseEnvKeys } from "../lib/firebase";
 
 const REMEMBERED_EMAIL_KEY = "mylifehub:rememberedEmail";
@@ -85,6 +92,8 @@ interface AuthContextValue {
   loading: boolean;
   hydrating: boolean;
   syncError: string | null;
+  onboarding: OnboardingProfile | null;
+  hadExistingWorkspace: boolean;
   isConfigured: boolean;
   missingEnvKeys: string[];
   hasPendingGoogleLink: boolean;
@@ -93,6 +102,8 @@ interface AuthContextValue {
   loginWithGoogle: (rememberMe: boolean) => Promise<void>;
   linkGoogleAccount: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  saveOnboardingProgress: (profile: OnboardingProfile) => void;
+  completeOnboarding: (profile: OnboardingProfile, options?: { preserveExistingFinancial?: boolean }) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -103,6 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isFirebaseConfigured);
   const [hydrating, setHydrating] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingProfile | null>(null);
+  const [hadExistingWorkspace, setHadExistingWorkspace] = useState<boolean>(false);
   const [hasPendingGoogleLink, setHasPendingGoogleLink] = useState(false);
   const pendingCredentialRef = useRef<AuthCredential | null>(null);
 
@@ -119,6 +132,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!nextUser) {
         setUser(null);
+        setOnboarding(null);
+        setHadExistingWorkspace(false);
         setHydrating(false);
         setLoading(false);
         await clearAuthenticatedSession();
@@ -128,9 +143,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setHydrating(true);
       try {
-        await bindAuthenticatedUser(nextUser);
+        const res = await bindAuthenticatedUser(nextUser);
+        if (active) {
+          setOnboarding(res.onboarding);
+          setHadExistingWorkspace(res.hadExistingWorkspace);
+        }
       } catch (err) {
         if (active) {
+          const fallbackDraft = loadOnboardingDraft(nextUser.uid);
+          if (fallbackDraft) setOnboarding(fallbackDraft);
           setSyncError(err instanceof Error ? err.message : "Could not load your Cloud Firestore data.");
         }
       } finally {
@@ -237,8 +258,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [ensureConfigured],
   );
 
+  const saveOnboardingProgress = useCallback(
+    (profile: OnboardingProfile) => {
+      const currentUser = auth?.currentUser ?? user;
+      if (!currentUser) return;
+      const stamped: OnboardingProfile = {
+        ...profile,
+        updatedAt: new Date().toISOString(),
+      };
+      setOnboarding(stamped);
+      saveOnboardingDraft(currentUser.uid, stamped);
+      void saveUserOnboarding(currentUser, stamped).catch(() => {});
+    },
+    [user],
+  );
+
+  const completeOnboarding = useCallback(
+    async (profile: OnboardingProfile, options?: { preserveExistingFinancial?: boolean }) => {
+      const currentUser = auth?.currentUser ?? user;
+      if (!currentUser) return;
+      const now = new Date().toISOString();
+      const finalized: OnboardingProfile = {
+        ...profile,
+        completed: true,
+        status: profile.status === "skipped" ? "skipped" : "completed",
+        completedAt: profile.completedAt ?? now,
+        updatedAt: now,
+      };
+      applyOnboardingPreferences(finalized, {
+        preserveExistingFinancial: options?.preserveExistingFinancial ?? hadExistingWorkspace,
+      });
+      saveOnboardingDraft(currentUser.uid, finalized);
+      setOnboarding(finalized);
+      await Promise.all([saveUserOnboarding(currentUser, finalized), flushCloudSync()]);
+    },
+    [user, hadExistingWorkspace],
+  );
+
   const logout = useCallback(async () => {
     const firebaseAuth = ensureConfigured();
+    setOnboarding(null);
+    setHadExistingWorkspace(false);
     await clearAuthenticatedSession();
     await signOut(firebaseAuth);
   }, [ensureConfigured]);
@@ -249,6 +309,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       hydrating,
       syncError,
+      onboarding,
+      hadExistingWorkspace,
       isConfigured: isFirebaseConfigured,
       missingEnvKeys: missingFirebaseEnvKeys,
       hasPendingGoogleLink,
@@ -257,6 +319,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithGoogle,
       linkGoogleAccount,
       sendPasswordReset,
+      saveOnboardingProgress,
+      completeOnboarding,
       logout,
     }),
     [
@@ -264,12 +328,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       hydrating,
       syncError,
+      onboarding,
+      hadExistingWorkspace,
       hasPendingGoogleLink,
       loginWithEmail,
       signupWithEmail,
       loginWithGoogle,
       linkGoogleAccount,
       sendPasswordReset,
+      saveOnboardingProgress,
+      completeOnboarding,
       logout,
     ],
   );

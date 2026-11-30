@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quoteOffset: 0,
   showCalendarExtras: true,
   notifPrefs: { reminder: true, bill: true, task: true, event: true, savings: true, wishlist: true },
+  budgetAlerts: true,
   arrivalToasts: true,
   alarms: { ...DEFAULT_ALARM_SETTINGS },
   stickerDecor: { ...DEFAULT_STICKER_DECOR, selected: [...DEFAULT_STICKER_DECOR.selected] },

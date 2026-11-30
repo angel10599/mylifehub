@@ -354,7 +354,7 @@ export function SpendingView() {
   const toast = useToast();
   const today = todayISO();
   const [month, setMonth] = useState(today.slice(0, 8) + "01");
-  const [budget, setBudget] = useState(String(s.settings.monthlyBudget));
+  const [budget, setBudget] = useState(s.settings.monthlyBudget > 0 ? String(s.settings.monthlyBudget) : "");
   const key = month.slice(0, 7);
   const f = useMemo(
     () => financeSummary(s, key === today.slice(0, 7) ? today : addDays(addMonths(month, 1), -1)),
@@ -363,11 +363,12 @@ export function SpendingView() {
   const trendSeries = useMemo(() => spendingSeriesForMonth(s, key), [s, key]);
 
   const spent = f.spent;
-  const pct = s.settings.monthlyBudget ? (spent / s.settings.monthlyBudget) * 100 : 0;
+  const hasBudget = s.settings.monthlyBudget > 0;
+  const pct = hasBudget ? (spent / s.settings.monthlyBudget) * 100 : 0;
   const remaining = s.settings.monthlyBudget - spent;
   const cats = Object.entries(f.byCategory).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...cats.map(([, v]) => v));
-  const over = spent > s.settings.monthlyBudget;
+  const over = hasBudget && spent > s.settings.monthlyBudget;
 
   return (
     <div className="grid gap-5">
@@ -378,7 +379,9 @@ export function SpendingView() {
             <IconBadge icon={Wallet} color="var(--c-primary)" size={26} />
             Total budget
           </p>
-          <p className="num mt-1.5 text-[1.55rem] leading-tight font-[560]">{money(s.settings.monthlyBudget, { decimals: false })}</p>
+          <p className="num mt-1.5 text-[1.55rem] leading-tight font-[560]">
+            {hasBudget ? money(s.settings.monthlyBudget, { decimals: false }) : "Not set"}
+          </p>
           <p className="text-soft text-[0.76rem]">{monthLabel(month)}</p>
         </div>
         <div className="glass p-5">
@@ -389,15 +392,19 @@ export function SpendingView() {
           </p>
         </div>
         <div className="glass p-5">
-          <p className="text-soft text-xs font-medium">{over ? "Over budget" : "Remaining"}</p>
+          <p className="text-soft text-xs font-medium">{!hasBudget ? "Monthly target" : over ? "Over budget" : "Remaining"}</p>
           <p className={cx("num mt-2 text-[1.6rem] leading-tight font-[560]", over ? "text-[#e5687e]" : "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
-            {money(Math.abs(remaining), { decimals: false })}
+            {hasBudget ? money(Math.abs(remaining), { decimals: false }) : "Flexible"}
           </p>
-          <p className="text-soft mt-0.5 text-[0.78rem]">{over ? "Reduce spending or update target" : "Available to spend"}</p>
+          <p className="text-soft mt-0.5 text-[0.78rem]">
+            {!hasBudget ? "Set a target below anytime" : over ? "Reduce spending or update target" : "Available to spend"}
+          </p>
         </div>
         <div className="glass p-5">
           <p className="text-soft text-xs font-medium">Budget used</p>
-          <p className={cx("num mt-2 text-[1.6rem] leading-tight font-[560]", over && "text-[#e5687e]")}>{Math.round(pct)}%</p>
+          <p className={cx("num mt-2 text-[1.6rem] leading-tight font-[560]", over && "text-[#e5687e]")}>
+            {hasBudget ? `${Math.round(pct)}%` : "—"}
+          </p>
           <p className="text-soft mt-0.5 text-[0.78rem]">{cats.length} active {cats.length === 1 ? "category" : "categories"}</p>
         </div>
       </div>
@@ -426,11 +433,15 @@ export function SpendingView() {
           <div>
             <div className="mb-1.5 flex justify-between text-sm">
               <span className="font-medium">Budget usage</span>
-              <span className="num text-soft">{Math.round(pct)}%</span>
+              <span className="num text-soft">{hasBudget ? `${Math.round(pct)}%` : "Not set"}</span>
             </div>
             <ProgressBar value={pct} color={over ? "#e5687e" : pct > 80 ? "#e9a312" : "var(--c-primary)"} label="Budget used" />
             <p className={cx("mt-1.5 text-[0.8rem]", over ? "font-medium text-[#c0444b]" : "text-soft")}>
-              {over ? `${money(spent - s.settings.monthlyBudget, { decimals: false })} over your budget` : `${money(s.settings.monthlyBudget - spent, { decimals: false })} left`}
+              {!hasBudget
+                ? "No monthly spending target set yet."
+                : over
+                  ? `${money(spent - s.settings.monthlyBudget, { decimals: false })} over your budget`
+                  : `${money(s.settings.monthlyBudget - spent, { decimals: false })} left`}
             </p>
           </div>
 

@@ -1,718 +1,474 @@
 rules_version = '2';
+
+// =====================================================================
+// MyLifeHub · Cloud Firestore security rules
+// =====================================================================
+//
+// Data layout (read and written only by src/data/firestoreSync.ts):
+//
+//   users/{uid}                     Profile: uid, email, displayName, photoURL,
+//                                   providers, createdAt, updatedAt, and optional
+//                                   onboarding answers
+//   users/{uid}/appData/workspace   Settings and single values: uid, version, settings,
+//                                   themes, captures, storedNotifs, notifRead, notifCleared,
+//                                   notifToasted, announcementRead, alarmStates,
+//                                   alarmHistory, lastOpened, migratedFromLocal, updatedAt
+//   users/{uid}/{collection}/{id}   One document per record in tasks, events, reminders,
+//                                   savings, bills, expenses, wishlist, goals and notes:
+//                                   the record's own fields plus uid and syncedAt
+//                                   (server time of the last upload).
+//
+// Access: a signed-in user can read and write only documents under users/{their uid}.
+// Every document must carry uid equal to that path id, so no one can plant data in,
+// or attribute data to, another account. Every other path is denied.
+//
+// Field limits are generous on purpose. The app's forms don't cap text length, and one
+// rejected document fails the whole upload batch, so the limits only stop absurd values.
+// Firestore's own 1 MiB per-document limit still applies.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // This security rules file assumes the following data structures:
-    //
-    // Collection: users
-    // Document ID: {userId} (must equal request.auth.uid)
-    // Fields:
-    //   - uid: string (required, immutable, == userId) - owner Firebase UID
-    //   - email: string (required, max 254, "" or valid email) - user email (PII)
-    //   - displayName: string (required, max 120) - display name
-    //   - photoURL: string (required, max 2048, "" or http(s) URL) - avatar URL
-    //   - providers: list<string> (required, 1..10 items) - auth provider IDs
-    //   - createdAt: timestamp (required, immutable, recent on create)
-    //   - updatedAt: timestamp (required, recent server timestamp)
-    //
-    // Collection: users/{userId}/appData
-    // Document ID: workspace
-    // Fields:
-    //   - uid: string (required, immutable, == userId)
-    //   - version: int (required, 1..100)
-    //   - settings: map (required, strict keys: name, currency, monthlyBudget,
-    //       weekStart, dueSoonDays, motion, mode, sidebarCompact, dashboard,
-    //       quoteOffset, showCalendarExtras, notifPrefs, arrivalToasts, alarms,
-    //       stickerDecor)
-    //   - themes: map (required, strict keys: activeId, custom <= 50 items)
-    //   - captures: list (required, <= 500 items)
-    //   - storedNotifs: list (required, <= 100 items)
-    //   - notifRead: map (required, <= 1000 entries)
-    //   - notifCleared: map (required, <= 1000 entries)
-    //   - notifToasted: map (required, <= 1000 entries)
-    //   - announcementRead: map (required, <= 500 entries)
-    //   - alarmStates: map (required, <= 1000 entries)
-    //   - alarmHistory: list (required, <= 200 items)
-    //   - lastOpened: string (required, max 32, "" or YYYY-MM-DD...)
-    //   - migratedFromLocal: bool (required)
-    //   - updatedAt: timestamp (required, recent server timestamp)
-    //
-    // Subcollections under users/{userId}/{collection}/{docId}
-    // (all share required immutable uid == userId, required immutable id == docId,
-    //  and required recent server timestamp updatedAt):
-    //
-    // 1. tasks/{docId}
-    //    - title (string 1..300), description (opt string <= 5000),
-    //      priority (low|medium|high), dueDate (opt YYYY-MM-DD),
-    //      dueTime (opt HH:MM), category (personal|school|work|home|errands|health|other),
-    //      recurring (none|daily|weekly|monthly|yearly), completed (bool),
-    //      completedAt (opt ISO string <= 40), createdAt (immutable ISO string 1..40),
-    //      spawnedId (opt string <= 64), reminder (opt ReminderConfig)
-    //
-    // 2. events/{docId}
-    //    - title (string 1..300), date (YYYY-MM-DD), allDay (bool),
-    //      startTime (opt HH:MM), endTime (opt HH:MM),
-    //      category (personal|school|work|family|financial|shopping|appointment|other),
-    //      location (opt string <= 300), notes (opt string <= 5000),
-    //      reminder (opt ReminderConfig)
-    //
-    // 3. reminders/{docId}
-    //    - title (string 1..300), date (YYYY-MM-DD), time (opt HH:MM),
-    //      category (bill|sale|birthday|appointment|deadline|important|purchase|personal|savings),
-    //      offsets (list <= 20), customDates (list <= 20),
-    //      repeat (none|monthly|yearly), notes (opt string <= 5000),
-    //      done (bool), reminder (opt ReminderConfig)
-    //
-    // 4. savings/{docId}
-    //    - name (string 1..200), target (number > 0), targetDate (opt YYYY-MM-DD),
-    //      description (opt string <= 5000), image (opt http(s) URL or base64 image <= 750KB),
-    //      color (string 1..32), icon (string 1..32), history (list <= 500),
-    //      achieved (bool), createdAt (immutable ISO string 1..40)
-    //
-    // 5. bills/{docId}
-    //    - name (string 1..200), amount (number > 0), dueDate (YYYY-MM-DD),
-    //      dueTime (opt HH:MM), category (electricity|water|internet|phone|rent|tuition|subscription|installment|other),
-    //      frequency (once|weekly|monthly|quarterly|yearly), offsets (list <= 20),
-    //      notes (opt string <= 5000), paidAt (opt YYYY-MM-DD),
-    //      history (list <= 500), reminder (opt ReminderConfig)
-    //
-    // 6. expenses/{docId}
-    //    - title (string 1..200), amount (number > 0),
-    //      category (food|transport|shopping|health|fun|home|school|other),
-    //      date (YYYY-MM-DD), note (opt string <= 1000)
-    //
-    // 7. wishlist/{docId}
-    //    - name (string 1..200), image (opt http(s) URL or base64 image <= 750KB),
-    //      price (number >= 0), previousPrice (opt number >= 0),
-    //      link (opt http(s) URL <= 2048),
-    //      category (electronics|clothing|beauty|home|school|hobbies|gifts|other),
-    //      priority (low|medium|high), plannedDate (opt YYYY-MM-DD),
-    //      savingsGoalId (opt string <= 64), notes (opt string <= 5000),
-    //      purchased (bool), purchasedOn (opt YYYY-MM-DD),
-    //      createdAt (immutable ISO string 1..40)
-    //
-    // 8. goals/{docId}
-    //    - title (string 1..300), description (opt string <= 5000),
-    //      category (personal|education|career|financial|health|travel|project),
-    //      startDate (YYYY-MM-DD), targetDate (opt YYYY-MM-DD),
-    //      milestones (list <= 100), manualProgress (number 0..100),
-    //      status (planned|active|paused|archived|done),
-    //      image (opt http(s) URL or base64 image <= 750KB),
-    //      notes (opt string <= 5000), createdAt (immutable ISO string 1..40)
-    //
-    // 9. notes/{docId}
-    //    - kind (note|journal), title (string 1..300), body (string 0..50000),
-    //      tags (list <= 30), pinned (bool),
-    //      color (lilac|mint|peach|sky|butter|rose),
-    //      mood (opt radiant|happy|calm|tired|low|stressed),
-    //      date (YYYY-MM-DD), createdAt (immutable ISO string 1..40)
-    //
-    // ===============================================================
+    // ---------------------------------------------------------------
+    // Who is asking
+    // ---------------------------------------------------------------
 
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
-
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
+    // The request comes from the signed-in owner of users/{userId}.
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return request.auth != null && request.auth.uid == userId;
     }
 
-    function isDocOwner() {
-      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    // A server timestamp set by this very write (serverTimestamp() in the app),
+    // so clients can't backdate or forge sync times.
+    function isServerTime(v) {
+      return v == request.time;
     }
 
-    function uidUnchanged() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == request.auth.uid;
+    // ---------------------------------------------------------------
+    // Value checks
+    // ---------------------------------------------------------------
+
+    function isText(v, maxLen) { return v is string && v.size() <= maxLen; }
+    // Titles, names, places
+    function isShortText(v) { return isText(v, 2000); }
+    // Descriptions and notes
+    function isLongText(v) { return isText(v, 100000); }
+    function isTitle(v) { return isShortText(v) && v.size() > 0; }
+    function isOptShort(d, f) { return !(f in d) || isShortText(d[f]); }
+    function isOptLong(d, f) { return !(f in d) || isLongText(d[f]); }
+
+    // Money up to 10^15, enough for large-denomination currencies such as VND or IDR
+    function isMoney(v) { return v is number && v >= 0 && v <= 1000000000000000; }
+    function isPositiveMoney(v) { return isMoney(v) && v > 0; }
+
+    function isNum(v, lo, hi) { return v is number && v >= lo && v <= hi; }
+    function isList(v, maxLen) { return v is list && v.size() <= maxLen; }
+
+    // "YYYY-MM-DD"
+    function isDate(v) { return v is string && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'); }
+    function isOptDate(d, f) { return !(f in d) || d[f] == '' || isDate(d[f]); }
+    // "HH:MM", or "HH:MM:SS"
+    function isOptTime(d, f) {
+      return !(f in d) || d[f] == '' || (d[f] is string && d[f].matches('[0-9]{2}:[0-9]{2}(:[0-9]{2})?'));
+    }
+    // ISO date-time string such as 2026-11-29T14:05:00.000Z
+    function isDateTime(v) {
+      return v is string && v.size() <= 40 && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.*');
+    }
+    function isUrl(v) { return v is string && v.size() <= 8192 && v.matches('https?://.+'); }
+    function isOptUrl(d, f) { return !(f in d) || d[f] == '' || isUrl(d[f]); }
+    // A web link, or a photo resized by the app and stored as a data URL
+    function isOptImage(d, f) {
+      return !(f in d) || d[f] == '' || isUrl(d[f])
+        || (d[f] is string && d[f].size() <= 750000 && d[f].matches('data:image/(jpeg|jpg|png|webp|gif);base64,.+'));
     }
 
-    function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == resource.data.uid;
+    function isPriority(v) { return v in ['low', 'medium', 'high']; }
+    function isAlarmPreset(v) { return v in ['gentle', 'standard', 'persistent']; }
+    function isAlarmTone(v) { return v in ['chime', 'musicbox', 'bells', 'droplet', 'sunbeam']; }
+
+    // Per-item reminder and alarm options (ReminderConfig)
+    function isReminderConfig(c) {
+      let keys = ['enabled', 'minutesBefore', 'alarmEnabled', 'alarmLeadMinutes', 'preset',
+                  'soundEnabled', 'sound', 'volume', 'snoozeMinutes', 'repeatAlarm'];
+      return c is map && c.keys().hasOnly(keys) && c.keys().hasAll(keys)
+        && c.enabled is bool && isList(c.minutesBefore, 100)
+        && c.alarmEnabled is bool && isNum(c.alarmLeadMinutes, 0, 10080)
+        && isAlarmPreset(c.preset) && c.soundEnabled is bool && isAlarmTone(c.sound)
+        && isNum(c.volume, 0, 1) && isNum(c.snoozeMinutes, 1, 1440) && c.repeatAlarm is bool;
+    }
+    function isOptReminder(d) { return !('reminder' in d) || isReminderConfig(d.reminder); }
+
+    // ---------------------------------------------------------------
+    // Records: users/{uid}/{collection}/{id}
+    // ---------------------------------------------------------------
+
+    // Every record holds only its own fields plus id, uid (owner) and syncedAt
+    // (upload time). id must match the document id and uid the path owner, on every
+    // write, so a record can never be moved to or claimed for another account.
+    function isRecord(d, userId, docId, allowed, required) {
+      return d.keys().hasOnly(allowed.concat(['id', 'uid', 'syncedAt']))
+        && d.keys().hasAll(required.concat(['id', 'uid', 'syncedAt']))
+        && d.uid == userId
+        && d.id == docId
+        && isServerTime(d.syncedAt);
     }
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    function isTask(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['title', 'description', 'priority', 'dueDate', 'dueTime', 'category', 'recurring',
+           'completed', 'completedAt', 'createdAt', 'spawnedId', 'reminder'],
+          ['title', 'priority', 'category', 'recurring', 'completed', 'createdAt'])
+        && isTitle(d.title)
+        && isOptLong(d, 'description')
+        && isPriority(d.priority)
+        && isOptDate(d, 'dueDate')
+        && isOptTime(d, 'dueTime')
+        && d.category in ['personal', 'school', 'work', 'home', 'errands', 'health', 'other']
+        && d.recurring in ['none', 'daily', 'weekly', 'monthly', 'yearly']
+        && d.completed is bool
+        && (!('completedAt' in d) || isDateTime(d.completedAt))
+        && isDateTime(d.createdAt)
+        && isOptShort(d, 'spawnedId')
+        && isOptReminder(d);
     }
 
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+    function isEvent(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['title', 'date', 'allDay', 'startTime', 'endTime', 'category', 'location', 'notes', 'reminder'],
+          ['title', 'date', 'allDay', 'category'])
+        && isTitle(d.title)
+        && isDate(d.date)
+        && d.allDay is bool
+        && isOptTime(d, 'startTime')
+        && isOptTime(d, 'endTime')
+        && d.category in ['personal', 'school', 'work', 'family', 'financial', 'shopping', 'appointment', 'other']
+        && isOptShort(d, 'location')
+        && isOptLong(d, 'notes')
+        && isOptReminder(d);
     }
 
-    function areImmutableFieldsUnchanged(fields) {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    function isReminder(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['title', 'date', 'time', 'category', 'offsets', 'customDates', 'repeat', 'notes', 'done', 'reminder'],
+          ['title', 'date', 'category', 'offsets', 'customDates', 'repeat', 'done'])
+        && isTitle(d.title)
+        && isDate(d.date)
+        && isOptTime(d, 'time')
+        && d.category in ['bill', 'sale', 'birthday', 'appointment', 'deadline', 'important', 'purchase', 'personal', 'savings']
+        && isList(d.offsets, 100)
+        && isList(d.customDates, 1000)
+        && d.repeat in ['none', 'monthly', 'yearly']
+        && isOptLong(d, 'notes')
+        && d.done is bool
+        && isOptReminder(d);
     }
 
-    function isStrLen(val, minLen, maxLen) {
-      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    function isSavingsGoal(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['name', 'target', 'targetDate', 'description', 'image', 'color', 'icon', 'history', 'achieved', 'createdAt'],
+          ['name', 'target', 'color', 'icon', 'history', 'achieved', 'createdAt'])
+        && isTitle(d.name)
+        && isPositiveMoney(d.target)
+        && isOptDate(d, 'targetDate')
+        && isOptLong(d, 'description')
+        && isOptImage(d, 'image')
+        && isText(d.color, 64) && d.color.size() > 0
+        && isText(d.icon, 64) && d.icon.size() > 0
+        && isList(d.history, 10000)
+        && d.achieved is bool
+        && isDateTime(d.createdAt);
     }
 
-    function validStringLength(field, minLen, maxLen) {
-      return isStrLen(request.resource.data[field], minLen, maxLen);
+    function isBill(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['name', 'amount', 'dueDate', 'dueTime', 'category', 'frequency', 'offsets', 'notes', 'paidAt', 'history', 'reminder'],
+          ['name', 'amount', 'dueDate', 'category', 'frequency', 'offsets', 'history'])
+        && isTitle(d.name)
+        && isPositiveMoney(d.amount)
+        && isDate(d.dueDate)
+        && isOptTime(d, 'dueTime')
+        && d.category in ['electricity', 'water', 'internet', 'phone', 'rent', 'tuition', 'subscription', 'installment', 'other']
+        && d.frequency in ['once', 'weekly', 'monthly', 'quarterly', 'yearly']
+        && isList(d.offsets, 100)
+        && isOptLong(d, 'notes')
+        && isOptDate(d, 'paidAt')
+        && isList(d.history, 10000)
+        && isOptReminder(d);
     }
 
-    function isValidOptionalString(field, minLen, maxLen) {
-      return !(field in request.resource.data) ||
-        isStrLen(request.resource.data[field], minLen, maxLen);
+    function isExpense(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['title', 'amount', 'category', 'date', 'note'],
+          ['title', 'amount', 'category', 'date'])
+        && isTitle(d.title)
+        && isPositiveMoney(d.amount)
+        && d.category in ['food', 'transport', 'shopping', 'health', 'fun', 'home', 'school', 'other']
+        && isDate(d.date)
+        && isOptLong(d, 'note');
     }
 
-    function isValidUrl(url) {
-      return url is string &&
-        url.size() <= 2048 &&
-        (url.matches("^https://.*") || url.matches("^http://.*"));
+    function isWishItem(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['name', 'image', 'price', 'previousPrice', 'link', 'category', 'priority', 'plannedDate',
+           'savingsGoalId', 'notes', 'purchased', 'purchasedOn', 'createdAt'],
+          ['name', 'price', 'category', 'priority', 'purchased', 'createdAt'])
+        && isTitle(d.name)
+        && isOptImage(d, 'image')
+        && isMoney(d.price)
+        && (!('previousPrice' in d) || isMoney(d.previousPrice))
+        && isOptUrl(d, 'link')
+        && d.category in ['electronics', 'clothing', 'beauty', 'home', 'school', 'hobbies', 'gifts', 'other']
+        && isPriority(d.priority)
+        && isOptDate(d, 'plannedDate')
+        && isOptShort(d, 'savingsGoalId')
+        && isOptLong(d, 'notes')
+        && d.purchased is bool
+        && isOptDate(d, 'purchasedOn')
+        && isDateTime(d.createdAt);
     }
 
-    function isValidOptionalUrl(data, field) {
-      return !(field in data) ||
-        (data[field] is string && (data[field] == "" || isValidUrl(data[field])));
+    function isGoal(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['title', 'description', 'category', 'startDate', 'targetDate', 'milestones', 'manualProgress',
+           'status', 'image', 'notes', 'createdAt'],
+          ['title', 'category', 'startDate', 'milestones', 'manualProgress', 'status', 'createdAt'])
+        && isTitle(d.title)
+        && isOptLong(d, 'description')
+        && d.category in ['personal', 'education', 'career', 'financial', 'health', 'travel', 'project']
+        && isDate(d.startDate)
+        && isOptDate(d, 'targetDate')
+        && isList(d.milestones, 1000)
+        && isNum(d.manualProgress, 0, 100)
+        && d.status in ['planned', 'active', 'paused', 'archived', 'done']
+        && isOptImage(d, 'image')
+        && isOptLong(d, 'notes')
+        && isDateTime(d.createdAt);
     }
 
-    function isValidEmail(email) {
-      return email is string &&
-        email.size() <= 254 &&
-        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    // updatedAt here is the note's own edit time (an ISO string the Journal sorts by),
+    // not the upload time, which is kept separately in syncedAt.
+    function isNote(d, userId, docId) {
+      return isRecord(d, userId, docId,
+          ['kind', 'title', 'body', 'tags', 'pinned', 'color', 'mood', 'date', 'createdAt', 'updatedAt'],
+          ['kind', 'title', 'body', 'tags', 'pinned', 'color', 'date', 'createdAt'])
+        && d.kind in ['note', 'journal']
+        && isShortText(d.title)
+        && isText(d.body, 500000)
+        && (d.title.size() > 0 || d.body.size() > 0)
+        && isList(d.tags, 500)
+        && d.pinned is bool
+        && d.color in ['lilac', 'mint', 'peach', 'sky', 'butter', 'rose']
+        && (!('mood' in d) || d.mood in ['radiant', 'happy', 'calm', 'tired', 'low', 'stressed'])
+        && isDate(d.date)
+        && isDateTime(d.createdAt)
+        && (!('updatedAt' in d) || isDateTime(d.updatedAt));
     }
 
-    function isValidDateString(dateStr) {
-      return dateStr is string &&
-        dateStr.size() >= 19 &&
-        dateStr.size() <= 40 &&
-        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    // ---------------------------------------------------------------
+    // Workspace: users/{uid}/appData/workspace
+    // ---------------------------------------------------------------
+
+    function isDashboard(v) {
+      let widgets = ['greeting', 'tasks', 'money', 'savings', 'week', 'goals', 'wishlist', 'mood'];
+      return v is map && v.keys().hasOnly(['order', 'hidden']) && v.keys().hasAll(['order', 'hidden'])
+        && isList(v.order, 50) && v.order.hasOnly(widgets)
+        && isList(v.hidden, 50) && v.hidden.hasOnly(widgets);
     }
 
-    function isValidISODate(dateStr) {
-      return dateStr is string &&
-        dateStr.size() == 10 &&
-        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    function isNotifPrefs(v) {
+      let kinds = ['reminder', 'bill', 'task', 'event', 'savings', 'wishlist'];
+      return v is map && v.keys().hasOnly(kinds) && v.keys().hasAll(kinds)
+        && v.reminder is bool && v.bill is bool && v.task is bool
+        && v.event is bool && v.savings is bool && v.wishlist is bool;
     }
 
-    function isValidOptionalISODate(data, field) {
-      return !(field in data) ||
-        (data[field] is string && (data[field] == "" || isValidISODate(data[field])));
+    function isAlarmSettings(v) {
+      let keys = ['enabled', 'soundEnabled', 'defaultTone', 'volume', 'defaultPreset',
+                  'defaultSnoozeMinutes', 'maxSnoozes', 'autoDismissSeconds', 'browserNotifications'];
+      return v is map && v.keys().hasOnly(keys) && v.keys().hasAll(keys)
+        && v.enabled is bool && v.soundEnabled is bool && isAlarmTone(v.defaultTone)
+        && isNum(v.volume, 0, 1) && isAlarmPreset(v.defaultPreset)
+        && isNum(v.defaultSnoozeMinutes, 1, 1440) && isNum(v.maxSnoozes, 0, 1000)
+        && isNum(v.autoDismissSeconds, 0, 86400) && v.browserNotifications is bool;
     }
 
-    function isValidOptionalTime(data, field) {
-      return !(field in data) ||
-        (data[field] is string &&
-         (data[field] == "" || (data[field].size() == 5 && data[field].matches("^\\d{2}:\\d{2}$"))));
+    // 'scattered' appears only in saves from older app versions
+    function isStickerDecor(v) {
+      return v is map && v.keys().hasOnly(['selected', 'seed', 'scattered']) && v.keys().hasAll(['selected', 'seed'])
+        && isList(v.selected, 50) && isNum(v.seed, 0, 1000000000000)
+        && (!('scattered' in v) || v.scattered is bool);
     }
 
-    // Allows http(s) image links (<= 2048 chars) or resized base64 data URLs (~500 KB image / <= 750,000 chars)
-    function isValidImage(val) {
-      return val is string && (
-        val == "" ||
-        isValidUrl(val) ||
-        (val.size() <= 750000 && val.matches("^data:image/(jpeg|jpg|png|webp|gif);base64,.*"))
-      );
+    // 'budgetAlerts' is optional: saves from before it existed don't have it.
+    function isSettings(v) {
+      let keys = ['name', 'currency', 'monthlyBudget', 'weekStart', 'dueSoonDays', 'motion', 'mode',
+                  'sidebarCompact', 'dashboard', 'quoteOffset', 'showCalendarExtras', 'notifPrefs',
+                  'arrivalToasts', 'alarms', 'stickerDecor'];
+      return v is map && v.keys().hasOnly(keys.concat(['budgetAlerts'])) && v.keys().hasAll(keys)
+        && (!('budgetAlerts' in v) || v.budgetAlerts is bool)
+        && isShortText(v.name)
+        && isText(v.currency, 10) && v.currency.size() > 0
+        && isMoney(v.monthlyBudget)
+        && v.weekStart in [0, 1]
+        && isNum(v.dueSoonDays, 0, 365)
+        && v.motion in ['system', 'lively', 'calm', 'off']
+        && v.mode in ['light', 'dark', 'system']
+        && v.sidebarCompact is bool
+        && isDashboard(v.dashboard)
+        && isNum(v.quoteOffset, 0, 1000000000)
+        && v.showCalendarExtras is bool
+        && isNotifPrefs(v.notifPrefs)
+        && v.arrivalToasts is bool
+        && isAlarmSettings(v.alarms)
+        && isStickerDecor(v.stickerDecor);
     }
 
-    function isValidOptionalImage(data, field) {
-      return !(field in data) || isValidImage(data[field]);
+    function isThemes(v) {
+      return v is map && v.keys().hasOnly(['activeId', 'custom']) && v.keys().hasAll(['activeId', 'custom'])
+        && isText(v.activeId, 200) && v.activeId.size() > 0
+        && isList(v.custom, 500);
     }
 
-    function isValidList(listVal, maxSize) {
-      return listVal is list && listVal.size() <= maxSize;
+    // The read/cleared/shown flags and alarm states gain an entry for every notification
+    // and the app never trims them, so their size is bounded only by Firestore's 1 MiB
+    // document limit, not by an entry count.
+    function isWorkspace(d, userId) {
+      let keys = ['uid', 'version', 'settings', 'themes', 'captures', 'storedNotifs', 'notifRead',
+                  'notifCleared', 'notifToasted', 'announcementRead', 'alarmStates', 'alarmHistory',
+                  'lastOpened', 'migratedFromLocal', 'updatedAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.uid == userId
+        && isNum(d.version, 1, 1000)
+        && isSettings(d.settings)
+        && isThemes(d.themes)
+        && isList(d.captures, 10000)
+        && isList(d.storedNotifs, 1000)
+        && isList(d.alarmHistory, 1000)
+        && d.notifRead is map && d.notifCleared is map && d.notifToasted is map
+        && d.announcementRead is map && d.alarmStates is map
+        && isText(d.lastOpened, 40)
+        && d.migratedFromLocal is bool
+        && isServerTime(d.updatedAt);
     }
 
-    function isValidMap(mapData, allowedKeys) {
-      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    // ---------------------------------------------------------------
+    // Profile: users/{uid}
+    // ---------------------------------------------------------------
+
+    // First-run onboarding answers, as produced by normalizeOnboardingProfile()
+    // in src/data/onboarding.ts. null means "not answered".
+    function isOnboarding(o) {
+      let keys = ['completed', 'status', 'currentStep', 'primaryGoal', 'monthlyIncome', 'incomeStatus',
+                  'monthlyBudget', 'budgetStatus', 'currency', 'trackedActivities', 'reminderPrefs',
+                  'startedAt', 'completedAt', 'updatedAt'];
+      return o is map && o.keys().hasOnly(keys) && o.keys().hasAll(keys)
+        && o.completed is bool
+        && o.status in ['in_progress', 'completed', 'skipped']
+        && o.currentStep is int && o.currentStep >= 0 && o.currentStep <= 4
+        && (o.primaryGoal == null || o.primaryGoal in ['budget', 'expenses-bills', 'savings', 'tasks', 'all'])
+        && (o.monthlyIncome == null || isNum(o.monthlyIncome, 0, 1000000000))
+        && (o.incomeStatus == null || o.incomeStatus in ['entered', 'none', 'skipped'])
+        && (o.monthlyBudget == null || isNum(o.monthlyBudget, 0, 1000000000))
+        && (o.budgetStatus == null || o.budgetStatus in ['entered', 'decide-later', 'skipped'])
+        && (o.currency == null || (isText(o.currency, 10) && o.currency.size() > 0))
+        && isList(o.trackedActivities, 6)
+        && o.trackedActivities.hasOnly(['monthly-budget', 'daily-expenses', 'bills', 'savings-goals', 'subscriptions', 'all'])
+        && isList(o.reminderPrefs, 6)
+        && o.reminderPrefs.hasOnly(['bills-due', 'budget-limit', 'savings-contributions', 'tasks-deadlines', 'all', 'later'])
+        && isDateTime(o.startedAt)
+        && (o.completedAt == null || isDateTime(o.completedAt))
+        && isDateTime(o.updatedAt);
     }
 
-    function isRecent(time) {
-      return time is timestamp &&
-        time > request.time - duration.value(5, 'm') &&
-        time <= request.time;
+    // 'onboarding' is optional: profiles created before onboarding existed don't have it.
+    function isProfile(d, userId) {
+      let keys = ['uid', 'email', 'displayName', 'photoURL', 'providers', 'createdAt', 'updatedAt'];
+      return d.keys().hasOnly(keys.concat(['onboarding'])) && d.keys().hasAll(keys)
+        && (!('onboarding' in d) || isOnboarding(d.onboarding))
+        && d.uid == userId
+        && isText(d.email, 320)
+        && isShortText(d.displayName)
+        && (d.photoURL == '' || isUrl(d.photoURL))
+        && isList(d.providers, 20) && d.providers.size() > 0
+        && d.createdAt is timestamp
+        && isServerTime(d.updatedAt);
     }
 
-    function isValidCommonDomainMeta(data, userId, docId) {
-      return data.uid is string && data.uid == userId &&
-        data.id is string && data.id == docId && isStrLen(data.id, 1, 64) &&
-        isRecent(data.updatedAt);
-    }
+    // ---------------------------------------------------------------
+    // Access rules
+    // ---------------------------------------------------------------
 
-    function isValidReminderConfig(cfg) {
-      return cfg is map &&
-        cfg.keys().hasOnly([
-          'enabled', 'minutesBefore', 'alarmEnabled', 'alarmLeadMinutes',
-          'preset', 'soundEnabled', 'sound', 'volume', 'snoozeMinutes', 'repeatAlarm'
-        ]) &&
-        cfg.keys().hasAll([
-          'enabled', 'minutesBefore', 'alarmEnabled', 'alarmLeadMinutes',
-          'preset', 'soundEnabled', 'sound', 'volume', 'snoozeMinutes', 'repeatAlarm'
-        ]) &&
-        cfg.enabled is bool &&
-        isValidList(cfg.minutesBefore, 20) &&
-        cfg.alarmEnabled is bool &&
-        cfg.alarmLeadMinutes is number && cfg.alarmLeadMinutes >= 0 && cfg.alarmLeadMinutes <= 1440 &&
-        cfg.preset in ['gentle', 'standard', 'persistent'] &&
-        cfg.soundEnabled is bool &&
-        cfg.sound in ['chime', 'musicbox', 'bells', 'droplet', 'sunbeam'] &&
-        cfg.volume is number && cfg.volume >= 0 && cfg.volume <= 1 &&
-        cfg.snoozeMinutes is number && cfg.snoozeMinutes >= 1 && cfg.snoozeMinutes <= 240 &&
-        cfg.repeatAlarm is bool;
-    }
-
-    // ===============================================================
-    // Domain Validators
-    // ===============================================================
-
-    function isValidUserProfile(data, userId) {
-      return hasOnlyAllowedFields([
-          'uid', 'email', 'displayName', 'photoURL', 'providers', 'createdAt', 'updatedAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'email', 'displayName', 'photoURL', 'providers', 'createdAt', 'updatedAt'
-        ]) &&
-        data.uid is string && data.uid == userId &&
-        data.email is string && (data.email == "" || isValidEmail(data.email)) &&
-        isStrLen(data.displayName, 0, 120) &&
-        data.photoURL is string && (data.photoURL == "" || isValidUrl(data.photoURL)) &&
-        data.providers is list && data.providers.size() >= 1 && data.providers.size() <= 10 &&
-        data.createdAt is timestamp &&
-        isRecent(data.updatedAt);
-    }
-
-    function isValidDashboard(d) {
-      let widgetIds = ['greeting', 'tasks', 'money', 'savings', 'week', 'goals', 'wishlist', 'mood'];
-      return d is map &&
-        d.keys().hasOnly(['order', 'hidden']) &&
-        d.keys().hasAll(['order', 'hidden']) &&
-        isValidList(d.order, 16) && d.order.hasOnly(widgetIds) &&
-        isValidList(d.hidden, 16) && d.hidden.hasOnly(widgetIds);
-    }
-
-    function isValidNotifPrefs(np) {
-      return np is map &&
-        np.keys().hasOnly(['reminder', 'bill', 'task', 'event', 'savings', 'wishlist']) &&
-        np.keys().hasAll(['reminder', 'bill', 'task', 'event', 'savings', 'wishlist']) &&
-        np.reminder is bool &&
-        np.bill is bool &&
-        np.task is bool &&
-        np.event is bool &&
-        np.savings is bool &&
-        np.wishlist is bool;
-    }
-
-    function isValidAlarmSettings(a) {
-      return a is map &&
-        a.keys().hasOnly([
-          'enabled', 'soundEnabled', 'defaultTone', 'volume', 'defaultPreset',
-          'defaultSnoozeMinutes', 'maxSnoozes', 'autoDismissSeconds', 'browserNotifications'
-        ]) &&
-        a.keys().hasAll([
-          'enabled', 'soundEnabled', 'defaultTone', 'volume', 'defaultPreset',
-          'defaultSnoozeMinutes', 'maxSnoozes', 'autoDismissSeconds', 'browserNotifications'
-        ]) &&
-        a.enabled is bool &&
-        a.soundEnabled is bool &&
-        a.defaultTone in ['chime', 'musicbox', 'bells', 'droplet', 'sunbeam'] &&
-        a.volume is number && a.volume >= 0 && a.volume <= 1 &&
-        a.defaultPreset in ['gentle', 'standard', 'persistent'] &&
-        a.defaultSnoozeMinutes is int && a.defaultSnoozeMinutes >= 1 && a.defaultSnoozeMinutes <= 240 &&
-        a.maxSnoozes is int && a.maxSnoozes >= 0 && a.maxSnoozes <= 100 &&
-        a.autoDismissSeconds is int && a.autoDismissSeconds >= 0 && a.autoDismissSeconds <= 3600 &&
-        a.browserNotifications is bool;
-    }
-
-    function isValidStickerDecor(sd) {
-      return sd is map &&
-        sd.keys().hasOnly(['selected', 'seed', 'scattered']) &&
-        sd.keys().hasAll(['selected', 'seed']) &&
-        isValidList(sd.selected, 12) &&
-        sd.seed is number && sd.seed >= 0 && sd.seed <= 1000000000 &&
-        (!('scattered' in sd) || sd.scattered is bool);
-    }
-
-    function isValidSettings(s) {
-      return s is map &&
-        s.keys().hasOnly([
-          'name', 'currency', 'monthlyBudget', 'weekStart', 'dueSoonDays',
-          'motion', 'mode', 'sidebarCompact', 'dashboard', 'quoteOffset',
-          'showCalendarExtras', 'notifPrefs', 'arrivalToasts', 'alarms', 'stickerDecor'
-        ]) &&
-        s.keys().hasAll([
-          'name', 'currency', 'monthlyBudget', 'weekStart', 'dueSoonDays',
-          'motion', 'mode', 'sidebarCompact', 'dashboard', 'quoteOffset',
-          'showCalendarExtras', 'notifPrefs', 'arrivalToasts', 'alarms', 'stickerDecor'
-        ]) &&
-        isStrLen(s.name, 0, 100) &&
-        isStrLen(s.currency, 1, 10) &&
-        s.monthlyBudget is number && s.monthlyBudget >= 0 && s.monthlyBudget <= 1000000000 &&
-        s.weekStart in [0, 1] &&
-        s.dueSoonDays is int && s.dueSoonDays >= 0 && s.dueSoonDays <= 90 &&
-        s.motion in ['system', 'lively', 'calm', 'off'] &&
-        s.mode in ['light', 'dark', 'system'] &&
-        s.sidebarCompact is bool &&
-        isValidDashboard(s.dashboard) &&
-        s.quoteOffset is int && s.quoteOffset >= 0 && s.quoteOffset <= 1000000 &&
-        s.showCalendarExtras is bool &&
-        isValidNotifPrefs(s.notifPrefs) &&
-        s.arrivalToasts is bool &&
-        isValidAlarmSettings(s.alarms) &&
-        isValidStickerDecor(s.stickerDecor);
-    }
-
-    function isValidThemes(t) {
-      return t is map &&
-        t.keys().hasOnly(['activeId', 'custom']) &&
-        t.keys().hasAll(['activeId', 'custom']) &&
-        isStrLen(t.activeId, 1, 80) &&
-        isValidList(t.custom, 50);
-    }
-
-    function isValidWorkspace(data, userId) {
-      return hasOnlyAllowedFields([
-          'uid', 'version', 'settings', 'themes', 'captures', 'storedNotifs',
-          'notifRead', 'notifCleared', 'notifToasted', 'announcementRead',
-          'alarmStates', 'alarmHistory', 'lastOpened', 'migratedFromLocal', 'updatedAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'version', 'settings', 'themes', 'captures', 'storedNotifs',
-          'notifRead', 'notifCleared', 'notifToasted', 'announcementRead',
-          'alarmStates', 'alarmHistory', 'lastOpened', 'migratedFromLocal', 'updatedAt'
-        ]) &&
-        data.uid is string && data.uid == userId &&
-        data.version is int && data.version >= 1 && data.version <= 100 &&
-        isValidSettings(data.settings) &&
-        isValidThemes(data.themes) &&
-        isValidList(data.captures, 500) &&
-        isValidList(data.storedNotifs, 100) &&
-        data.notifRead is map && data.notifRead.size() <= 1000 &&
-        data.notifCleared is map && data.notifCleared.size() <= 1000 &&
-        data.notifToasted is map && data.notifToasted.size() <= 1000 &&
-        data.announcementRead is map && data.announcementRead.size() <= 500 &&
-        data.alarmStates is map && data.alarmStates.size() <= 1000 &&
-        isValidList(data.alarmHistory, 200) &&
-        isStrLen(data.lastOpened, 0, 32) &&
-        data.migratedFromLocal is bool &&
-        isRecent(data.updatedAt);
-    }
-
-    function isValidTask(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'title', 'description', 'priority',
-          'dueDate', 'dueTime', 'category', 'recurring', 'completed',
-          'completedAt', 'createdAt', 'spawnedId', 'reminder'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'title', 'priority',
-          'category', 'recurring', 'completed', 'createdAt'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.title, 1, 300) &&
-        isValidOptionalString('description', 0, 5000) &&
-        data.priority in ['low', 'medium', 'high'] &&
-        isValidOptionalISODate(data, 'dueDate') &&
-        isValidOptionalTime(data, 'dueTime') &&
-        data.category in ['personal', 'school', 'work', 'home', 'errands', 'health', 'other'] &&
-        data.recurring in ['none', 'daily', 'weekly', 'monthly', 'yearly'] &&
-        data.completed is bool &&
-        (!('completedAt' in data) || isValidDateString(data.completedAt)) &&
-        isValidDateString(data.createdAt) &&
-        isValidOptionalString('spawnedId', 0, 64) &&
-        (!('reminder' in data) || isValidReminderConfig(data.reminder));
-    }
-
-    function isValidCalendarEvent(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'title', 'date', 'allDay',
-          'startTime', 'endTime', 'category', 'location', 'notes', 'reminder'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'title', 'date', 'allDay', 'category'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.title, 1, 300) &&
-        isValidISODate(data.date) &&
-        data.allDay is bool &&
-        isValidOptionalTime(data, 'startTime') &&
-        isValidOptionalTime(data, 'endTime') &&
-        data.category in ['personal', 'school', 'work', 'family', 'financial', 'shopping', 'appointment', 'other'] &&
-        isValidOptionalString('location', 0, 300) &&
-        isValidOptionalString('notes', 0, 5000) &&
-        (!('reminder' in data) || isValidReminderConfig(data.reminder));
-    }
-
-    function isValidReminder(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'title', 'date', 'time', 'category',
-          'offsets', 'customDates', 'repeat', 'notes', 'done', 'reminder'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'title', 'date', 'category',
-          'offsets', 'customDates', 'repeat', 'done'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.title, 1, 300) &&
-        isValidISODate(data.date) &&
-        isValidOptionalTime(data, 'time') &&
-        data.category in ['bill', 'sale', 'birthday', 'appointment', 'deadline', 'important', 'purchase', 'personal', 'savings'] &&
-        isValidList(data.offsets, 20) &&
-        isValidList(data.customDates, 20) &&
-        data.repeat in ['none', 'monthly', 'yearly'] &&
-        isValidOptionalString('notes', 0, 5000) &&
-        data.done is bool &&
-        (!('reminder' in data) || isValidReminderConfig(data.reminder));
-    }
-
-    function isValidSavingsGoal(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'name', 'target', 'targetDate',
-          'description', 'image', 'color', 'icon', 'history', 'achieved', 'createdAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'name', 'target',
-          'color', 'icon', 'history', 'achieved', 'createdAt'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.name, 1, 200) &&
-        data.target is number && data.target > 0 && data.target <= 1000000000 &&
-        isValidOptionalISODate(data, 'targetDate') &&
-        isValidOptionalString('description', 0, 5000) &&
-        isValidOptionalImage(data, 'image') &&
-        isStrLen(data.color, 1, 32) &&
-        isStrLen(data.icon, 1, 32) &&
-        isValidList(data.history, 500) &&
-        data.achieved is bool &&
-        isValidDateString(data.createdAt);
-    }
-
-    function isValidBill(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'name', 'amount', 'dueDate', 'dueTime',
-          'category', 'frequency', 'offsets', 'notes', 'paidAt', 'history', 'reminder'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'name', 'amount', 'dueDate',
-          'category', 'frequency', 'offsets', 'history'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.name, 1, 200) &&
-        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
-        isValidISODate(data.dueDate) &&
-        isValidOptionalTime(data, 'dueTime') &&
-        data.category in ['electricity', 'water', 'internet', 'phone', 'rent', 'tuition', 'subscription', 'installment', 'other'] &&
-        data.frequency in ['once', 'weekly', 'monthly', 'quarterly', 'yearly'] &&
-        isValidList(data.offsets, 20) &&
-        isValidOptionalString('notes', 0, 5000) &&
-        isValidOptionalISODate(data, 'paidAt') &&
-        isValidList(data.history, 500) &&
-        (!('reminder' in data) || isValidReminderConfig(data.reminder));
-    }
-
-    function isValidExpense(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'title', 'amount', 'category', 'date', 'note'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'title', 'amount', 'category', 'date'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.title, 1, 200) &&
-        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
-        data.category in ['food', 'transport', 'shopping', 'health', 'fun', 'home', 'school', 'other'] &&
-        isValidISODate(data.date) &&
-        isValidOptionalString('note', 0, 1000);
-    }
-
-    function isValidWishItem(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'name', 'image', 'price', 'previousPrice',
-          'link', 'category', 'priority', 'plannedDate', 'savingsGoalId',
-          'notes', 'purchased', 'purchasedOn', 'createdAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'name', 'price',
-          'category', 'priority', 'purchased', 'createdAt'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.name, 1, 200) &&
-        isValidOptionalImage(data, 'image') &&
-        data.price is number && data.price >= 0 && data.price <= 1000000000 &&
-        (!('previousPrice' in data) || (data.previousPrice is number && data.previousPrice >= 0 && data.previousPrice <= 1000000000)) &&
-        isValidOptionalUrl(data, 'link') &&
-        data.category in ['electronics', 'clothing', 'beauty', 'home', 'school', 'hobbies', 'gifts', 'other'] &&
-        data.priority in ['low', 'medium', 'high'] &&
-        isValidOptionalISODate(data, 'plannedDate') &&
-        isValidOptionalString('savingsGoalId', 0, 64) &&
-        isValidOptionalString('notes', 0, 5000) &&
-        data.purchased is bool &&
-        isValidOptionalISODate(data, 'purchasedOn') &&
-        isValidDateString(data.createdAt);
-    }
-
-    function isValidGoal(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'title', 'description', 'category',
-          'startDate', 'targetDate', 'milestones', 'manualProgress',
-          'status', 'image', 'notes', 'createdAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'title', 'category',
-          'startDate', 'milestones', 'manualProgress', 'status', 'createdAt'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        isStrLen(data.title, 1, 300) &&
-        isValidOptionalString('description', 0, 5000) &&
-        data.category in ['personal', 'education', 'career', 'financial', 'health', 'travel', 'project'] &&
-        isValidISODate(data.startDate) &&
-        isValidOptionalISODate(data, 'targetDate') &&
-        isValidList(data.milestones, 100) &&
-        data.manualProgress is number && data.manualProgress >= 0 && data.manualProgress <= 100 &&
-        data.status in ['planned', 'active', 'paused', 'archived', 'done'] &&
-        isValidOptionalImage(data, 'image') &&
-        isValidOptionalString('notes', 0, 5000) &&
-        isValidDateString(data.createdAt);
-    }
-
-    function isValidNote(data, userId, docId) {
-      return hasOnlyAllowedFields([
-          'uid', 'id', 'updatedAt', 'kind', 'title', 'body',
-          'tags', 'pinned', 'color', 'mood', 'date', 'createdAt'
-        ]) &&
-        hasRequiredFields([
-          'uid', 'id', 'updatedAt', 'kind', 'title', 'body',
-          'tags', 'pinned', 'color', 'date', 'createdAt'
-        ]) &&
-        isValidCommonDomainMeta(data, userId, docId) &&
-        data.kind in ['note', 'journal'] &&
-        isStrLen(data.title, 0, 300) &&
-        (data.title.size() > 0 || data.body.size() > 0) &&
-        isStrLen(data.body, 0, 50000) &&
-        isValidList(data.tags, 30) &&
-        data.pinned is bool &&
-        data.color in ['lilac', 'mint', 'peach', 'sky', 'butter', 'rose'] &&
-        (!('mood' in data) || data.mood in ['radiant', 'happy', 'calm', 'tired', 'low', 'stressed']) &&
-        isValidISODate(data.date) &&
-        isValidDateString(data.createdAt);
-    }
-
-    // ===============================================================
-    // Collection Rules
-    // ===============================================================
-
-    // Private user profile document (contains PII: email, displayName, photoURL)
     match /users/{userId} {
+      // Written on every sign-in: created the first time, merged afterwards.
       allow read: if isOwner(userId);
-      allow create: if isOwner(userId) &&
-        uidUnchanged() &&
-        isValidUserProfile(request.resource.data, userId) &&
-        isRecent(request.resource.data.createdAt);
-      allow update: if isOwner(userId) &&
-        isDocOwner() &&
-        uidNotModified() &&
-        isValidUserProfile(request.resource.data, userId) &&
-        areImmutableFieldsUnchanged(['uid', 'createdAt']);
+      allow create: if isOwner(userId) && isProfile(request.resource.data, userId)
+                    && isServerTime(request.resource.data.createdAt);
+      allow update: if isOwner(userId) && isProfile(request.resource.data, userId)
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'createdAt']);
+      // The app never deletes profiles.
       allow delete: if false;
 
-      // Single workspace state document
       match /appData/{docId} {
         allow read: if isOwner(userId) && docId == 'workspace';
-        allow create: if isOwner(userId) &&
-          docId == 'workspace' &&
-          uidUnchanged() &&
-          isValidWorkspace(request.resource.data, userId);
-        allow update: if isOwner(userId) &&
-          docId == 'workspace' &&
-          isDocOwner() &&
-          uidNotModified() &&
-          isValidWorkspace(request.resource.data, userId) &&
-          areImmutableFieldsUnchanged(['uid']);
+        allow create, update: if isOwner(userId) && docId == 'workspace'
+                              && isWorkspace(request.resource.data, userId);
+        // The app never deletes the workspace.
         allow delete: if false;
       }
 
-      // Domain subcollections
+      // Records. Deleting needs only ownership of the path, so removing a record that
+      // never reached the server (nothing to inspect) doesn't fail the upload batch.
       match /tasks/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidTask(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidTask(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id', 'createdAt']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isTask(request.resource.data, userId, docId);
+        allow update: if isOwner(userId) && isTask(request.resource.data, userId, docId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
-
       match /events/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidCalendarEvent(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidCalendarEvent(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isEvent(request.resource.data, userId, docId);
       }
-
       match /reminders/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidReminder(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidReminder(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isReminder(request.resource.data, userId, docId);
       }
-
       match /savings/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidSavingsGoal(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidSavingsGoal(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id', 'createdAt']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isSavingsGoal(request.resource.data, userId, docId);
+        allow update: if isOwner(userId) && isSavingsGoal(request.resource.data, userId, docId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
-
       match /bills/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidBill(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidBill(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isBill(request.resource.data, userId, docId);
       }
-
       match /expenses/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidExpense(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidExpense(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isExpense(request.resource.data, userId, docId);
       }
-
       match /wishlist/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidWishItem(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidWishItem(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id', 'createdAt']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isWishItem(request.resource.data, userId, docId);
+        allow update: if isOwner(userId) && isWishItem(request.resource.data, userId, docId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
-
       match /goals/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidGoal(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidGoal(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id', 'createdAt']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isGoal(request.resource.data, userId, docId);
+        allow update: if isOwner(userId) && isGoal(request.resource.data, userId, docId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
-
       match /notes/{docId} {
-        allow read: if isOwner(userId);
-        allow create: if isOwner(userId) && uidUnchanged() && isValidNote(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isDocOwner() && uidNotModified() &&
-          isValidNote(request.resource.data, userId, docId) &&
-          areImmutableFieldsUnchanged(['uid', 'id', 'createdAt']);
-        allow delete: if isOwner(userId) && isDocOwner();
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isNote(request.resource.data, userId, docId);
+        allow update: if isOwner(userId) && isNote(request.resource.data, userId, docId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
     }
 
-    // Default deny everything else
+    // Everything else is denied, including any other collection under users/{uid}.
+    // (Rules only add access: this block can't take away access granted above.)
     match /{document=**} {
       allow read, write: if false;
     }

@@ -16,19 +16,30 @@ import { clamp, cx, money } from "../lib/format";
 type GoTab = (t: "bills" | "spending" | "history") => void;
 
 export function BudgetMeter({ spent, budget, compact }: { spent: number; budget: number; compact?: boolean }) {
-  const pct = budget ? (spent / budget) * 100 : 0;
-  const over = spent > budget;
+  const hasBudget = budget > 0;
+  const pct = hasBudget ? (spent / budget) * 100 : 0;
+  const over = hasBudget && spent > budget;
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between text-sm">
         <span className="font-medium">Monthly budget</span>
         <span className="text-soft">
-          <span className="num font-semibold text-ink">{money(spent, { decimals: false })}</span> of {money(budget, { decimals: false })}
+          {hasBudget ? (
+            <>
+              <span className="num font-semibold text-ink">{money(spent, { decimals: false })}</span> of {money(budget, { decimals: false })}
+            </>
+          ) : (
+            <span className="num font-semibold text-ink">Not set yet</span>
+          )}
         </span>
       </div>
       <ProgressBar value={pct} color={over ? "#e5687e" : pct > 80 ? "#e9a312" : "var(--c-primary)"} thin={compact} label="Budget used" />
       <p className={cx("mt-1.5 flex items-center gap-1.5 text-[0.8rem]", over ? "font-medium text-[#c0444b]" : "text-soft")}>
-        {over ? `${money(spent - budget, { decimals: false })} over budget` : `${money(budget - spent, { decimals: false })} left to spend`}
+        {!hasBudget
+          ? `${money(spent, { decimals: false })} spent this month · set a budget anytime`
+          : over
+            ? `${money(spent - budget, { decimals: false })} over budget`
+            : `${money(budget - spent, { decimals: false })} left to spend`}
       </p>
     </div>
   );
@@ -285,8 +296,9 @@ export function MoneyOverview({
   const f = useMemo(() => financeSummary(s, monthRefDate), [s, monthRefDate]);
   const trendSeries = useMemo(() => spendingSeriesForMonth(s, activeMonth), [s, activeMonth]);
 
-  const usedPct = f.budget > 0 ? (f.spent / f.budget) * 100 : 0;
-  const overBudget = f.spent > f.budget;
+  const hasBudget = f.budget > 0;
+  const usedPct = hasBudget ? (f.spent / f.budget) * 100 : 0;
+  const overBudget = hasBudget && f.spent > f.budget;
 
   const sortedCats = useMemo(
     () =>
@@ -316,8 +328,9 @@ export function MoneyOverview({
   const dailyAllowance = f.remaining > 0 ? f.remaining / daysLeft : 0;
   const monthName = fromISO(activeMonth + "-01").toLocaleDateString(undefined, { month: "long" });
 
-  const statusPillText =
-    f.spent === 0
+  const statusPillText = !hasBudget
+    ? "Flexible budget"
+    : f.spent === 0
       ? "Ready to track!"
       : overBudget
         ? "Over budget"
@@ -399,13 +412,17 @@ export function MoneyOverview({
                   <IconBadge icon={Wallet} color="var(--c-primary)" size={32} />
                   <div className="min-w-0">
                     <p className="text-soft text-[0.72rem]">Total Budget</p>
-                    <p className="num truncate text-[1.05rem] font-semibold">{money(f.budget, { decimals: false })}</p>
+                    <p className="num truncate text-[1.05rem] font-semibold">
+                      {hasBudget ? money(f.budget, { decimals: false }) : "Not set"}
+                    </p>
                   </div>
                 </div>
                 <div className="pl-3.5">
-                  <p className="text-soft text-[0.72rem]">{overBudget ? "Over Budget" : "Remaining"}</p>
+                  <p className="text-soft text-[0.72rem]">
+                    {!hasBudget ? "Status" : overBudget ? "Over Budget" : "Remaining"}
+                  </p>
                   <p className={cx("num truncate text-[1.05rem] font-semibold", overBudget ? "text-[#e5687e]" : "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
-                    {money(Math.abs(f.remaining), { decimals: false })}
+                    {hasBudget ? money(Math.abs(f.remaining), { decimals: false }) : "No limit set"}
                   </p>
                 </div>
               </div>
@@ -456,9 +473,11 @@ export function MoneyOverview({
               <li className="flex items-start gap-3">
                 <IconBadge icon={TrendingUp} color="var(--c-primary)" size={34} />
                 <p className="text-[0.86rem] leading-snug">
-                  {overBudget
-                    ? `You exceeded your ${monthName} budget by ${money(Math.abs(f.remaining), { decimals: false })} (${Math.round(usedPct)}%).`
-                    : `You spent ${Math.round(usedPct)}% of your budget in ${monthName}.`}
+                  {!hasBudget
+                    ? `You've spent ${money(f.spent, { decimals: false })} in ${monthName}.`
+                    : overBudget
+                      ? `You exceeded your ${monthName} budget by ${money(Math.abs(f.remaining), { decimals: false })} (${Math.round(usedPct)}%).`
+                      : `You spent ${Math.round(usedPct)}% of your budget in ${monthName}.`}
                 </p>
               </li>
               <li className="flex items-start gap-3">

@@ -10,6 +10,7 @@ import { ThemeRuntime } from "./theme/runtime";
 
 // Each page is its own chunk; the themed loader shows while one downloads.
 const LoginPage = lazy(() => import("./pages/LoginPage"));
+const OnboardingPage = lazy(() => import("./pages/OnboardingPage"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const CalendarPage = lazy(() => import("./pages/CalendarPage"));
 const Tasks = lazy(() => import("./pages/Tasks"));
@@ -43,14 +44,17 @@ function OpenOnHome({ panel }: { panel: "capture" | "notifications" }) {
   return null;
 }
 
-function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading, hydrating } = useAuth();
+function RequireAuth({ children, allowOnboarding = false }: { children: ReactNode; allowOnboarding?: boolean }) {
+  const { user, loading, hydrating, onboarding } = useAuth();
   const loc = useLocation();
   if (loading || (user && hydrating)) {
     return <LoadingScreen fullScreen label="Preparing your little space..." />;
   }
   if (!user) {
     return <Navigate to="/login" state={{ from: loc }} replace />;
+  }
+  if (!allowOnboarding && onboarding && !onboarding.completed) {
+    return <Navigate to="/onboarding" replace />;
   }
   return <>{children}</>;
 }
@@ -68,6 +72,14 @@ export default function App() {
                 <Routes>
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/signup" element={<Navigate to="/login" replace />} />
+                  <Route
+                    path="/onboarding"
+                    element={
+                      <RequireAuth allowOnboarding>
+                        <OnboardingPage />
+                      </RequireAuth>
+                    }
+                  />
                   <Route
                     element={
                       <RequireAuth>
