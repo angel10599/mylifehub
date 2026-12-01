@@ -16,6 +16,8 @@ import {
   isFileRef,
   isStorableImage,
   migrationFileId,
+  payloadFingerprint,
+  storedDataFingerprint,
   toFileRef,
   validateBackupImages,
 } from "../src/data/storageQuota";
@@ -34,20 +36,29 @@ import {
 } from "../src/data/store";
 import type { Goal, SavingsGoal, WishItem } from "../src/data/types";
 
+/** File signatures ("magic bytes") of the supported image types. */
+const IMAGE_SIGNATURES: Record<"jpeg" | "png" | "gif" | "webp", number[]> = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  gif: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+};
 /** A data URL whose image is exactly `bytes` bytes (all sizes are actual image bytes). */
-function makeBase64Image(bytes: number, mime: "jpeg" | "png" | "webp" = "jpeg"): string {
-  const r = bytes % 3;
-  return `data:image/${mime};base64,` + "A".repeat(Math.floor(bytes / 3) * 4) + (r === 1 ? "AA==" : r === 2 ? "AAA=" : "");
+function makeBase64Image(bytes: number, mime: "jpeg" | "png" | "gif" | "webp" = "jpeg"): string {
+  const buf = Buffer.alloc(bytes, 0x41);
+  Buffer.from(IMAGE_SIGNATURES[mime]).copy(buf, 0, 0, Math.min(bytes, IMAGE_SIGNATURES[mime].length));
+  return `data:image/${mime};base64,` + buf.toString("base64");
 }
 
 export async function runAllStorageQuotaTests() {
   // 1. Formatting and byte calculation
-  assert.equal(formatQuotaSummary(0), "0 MB / 5 MB");
-  assert.equal(formatQuotaSummary(Math.round(2.4 * 1024 * 1024)), "2.4 MB / 5 MB");
-  assert.equal(formatQuotaSummary(MAX_USER_STORAGE_BYTES), "5 MB / 5 MB");
+  assert.equal(formatQuotaSummary(0), "0 MiB / 5 MiB");
+  assert.equal(formatQuotaSummary(Math.round(2.4 * 1024 * 1024)), "2.4 MiB / 5 MiB");
+  assert.equal(formatQuotaSummary(MAX_USER_STORAGE_BYTES), "5 MiB / 5 MiB");
   assert.equal(formatFileSize(500), "500 B");
-  assert.equal(formatFileSize(15 * 1024), "15 KB");
-  assert.equal(formatFileSize(2 * 1024 * 1024), "2.00 MB");
+  assert.equal(formatFileSize(15 * 1024), "15 KiB");
+  assert.equal(formatFileSize(MAX_SINGLE_FILE_BYTES), "732 KiB");
+  assert.equal(formatFileSize(2 * 1024 * 1024), "2.00 MiB");
 
   const sampleImg = makeBase64Image(1024, "png");
   // Sizes are actual image bytes, not the length of the base64 text (about 4/3 of it).
@@ -61,6 +72,34 @@ export async function runAllStorageQuotaTests() {
   assert.equal(isStorableImage(sampleImg), true);
   assert.equal(isStorableImage("data:image/png;base64,AAA"), false); // not padded to a multiple of 4
   assert.equal(isStorableImage("data:image/png;base64,AA=A"), false); // padding in the middle
+  // The content must be an image of the declared type (file signature / "magic bytes").
+  for (const mime of ["jpeg", "png", "gif", "webp"] as const) {
+    assert.equal(isStorableImage(makeBase64Image(2_000, mime)), true, `valid ${mime}`);
+  }
+  const textPayload = Buffer.from("plain text, not an image at all".padEnd(300, ".")).toString("base64");
+  assert.equal(isStorableImage(`data:image/png;base64,${textPayload}`), false, "text labelled PNG");
+  assert.equal(isStorableImage(`data:image/jpeg;base64,${textPayload}`), false, "text labelled JPEG");
+  const swapMime = (dataUrl: string, mime: string) => dataUrl.replace(/^data:image\/[a-z]+;/, `data:image/${mime};`);
+  assert.equal(isStorableImage(swapMime(makeBase64Image(2_000, "png"), "jpeg")), false, "PNG labelled JPEG");
+  assert.equal(isStorableImage(swapMime(makeBase64Image(2_000, "jpeg"), "png")), false, "JPEG labelled PNG");
+  assert.equal(isStorableImage(swapMime(makeBase64Image(2_000, "gif"), "webp")), false, "GIF labelled WebP");
+  assert.equal(isStorableImage(swapMime(makeBase64Image(2_000, "webp"), "gif")), false, "WebP labelled GIF");
+  const wave = Buffer.alloc(300, 0);
+  wave.write("RIFF\0\0\0\0WAVEfmt ", "latin1");
+  assert.equal(isStorableImage(`data:image/webp;base64,${wave.toString("base64")}`), false, "RIFF audio labelled WebP");
+  assert.equal(isStorableImage(swapMime(makeBase64Image(2_000, "jpeg"), "jpg")), true, "image/jpg is read as JPEG");
+  // Fingerprints notice any change of a stored image's content, and match for both stored forms.
+  const fpImg = makeBase64Image(3_000, "png");
+  const fpPayload = fpImg.split(",")[1];
+  assert.equal(payloadFingerprint(fpPayload), payloadFingerprint(fpPayload));
+  assert.equal(storedDataFingerprint(fpImg), payloadFingerprint(fpPayload));
+  assert.equal(storedDataFingerprint(fpPayload), payloadFingerprint(fpPayload));
+  const oneCharChanged = fpPayload.slice(0, 100) + (fpPayload[100] === "A" ? "B" : "A") + fpPayload.slice(101);
+  assert.notEqual(payloadFingerprint(oneCharChanged), payloadFingerprint(fpPayload));
+  assert.notEqual(payloadFingerprint(makeBase64Image(3_000, "jpeg").split(",")[1]), payloadFingerprint(fpPayload));
+  // A backup holding a mislabelled or non-image picture is refused before anything changes.
+  const badBackup = validateBackupImages({ savings: [{ image: `data:image/png;base64,${textPayload}` }], wishlist: [], goals: [] } as never);
+  assert.equal(badBackup.ok, false);
   // Migration file ids are stable per record (so an interrupted migration reuses its file) and valid.
   assert.equal(migrationFileId("savings", "s 1/x"), migrationFileId("savings", "s 1/x"));
   assert.notEqual(migrationFileId("savings", "s1"), migrationFileId("goals", "s1"));

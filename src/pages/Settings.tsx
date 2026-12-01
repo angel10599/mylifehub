@@ -40,6 +40,7 @@ import { MANUAL_CLEANUP_GRACE_MS, formatFileSize, formatQuotaSummary, toFileRef 
 import {
   clearAllData,
   deleteUploadedFile,
+  exportBackup,
   exportData,
   getStorageError,
   hasUnmigratedLegacyData,
@@ -608,7 +609,7 @@ function Data() {
     <div className="grid gap-5">
       <Card
         title="Cloud storage"
-        description="Every registered account shares a 5 MB cloud allowance across uploaded images in Savings, Wishlist, and Goals."
+        description="Each account has its own 5 MiB cloud image storage allowance. It covers images uploaded in Savings, Wishlist, and Goals."
       >
         <div className="glass-soft mb-4 !rounded-[var(--r-md)] p-4">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -623,7 +624,7 @@ function Data() {
               {formatFileSize(remainingBytes)} available · {fileList.length} {fileList.length === 1 ? "file" : "files"}
             </span>
           </div>
-          <ProgressBar value={pct} color={barColor} label="Cloud storage allowance" />
+          <ProgressBar value={pct} color={barColor} label="Your account's cloud image storage" />
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
             {(["savings", "wishlist", "goals"] as const).map((kind) => (
               <span key={kind} className="chip">
@@ -668,7 +669,7 @@ function Data() {
           <div className="glass-soft mb-4 flex items-start gap-2.5 !rounded-[var(--r-md)] border border-amber-400/40 p-3.5 text-sm">
             <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-500" />
             <div>
-              <p className="font-medium">Existing images exceed 5 MB ({formatFileSize(quota.legacyOverflowBytes)} still inline)</p>
+              <p className="font-medium">Existing images exceed your 5 MiB allowance ({formatFileSize(quota.legacyOverflowBytes)} still inline)</p>
               <p className="text-soft text-xs leading-relaxed">
                 None of your existing images were deleted. Remove unused images from Savings, Wishlist, or Goals to free space before uploading new files.
               </p>
@@ -678,7 +679,7 @@ function Data() {
 
         {fileList.length === 0 ? (
           <p className="text-soft text-sm">
-            0 MB / 5 MB used. No uploaded images yet — pictures added in Savings, Wishlist, or Goals will appear here so you can manage your space anytime.
+            0 MiB of your 5 MiB used. No uploaded images yet — pictures added in Savings, Wishlist, or Goals will appear here so you can manage your space anytime.
           </p>
         ) : (
           <ul className="grid gap-2">
@@ -719,11 +720,17 @@ function Data() {
                       }
                       setDeletingFileId(file.id);
                       try {
-                        const done = await deleteUploadedFile(file.id);
+                        const outcome = await deleteUploadedFile(file.id);
                         toast(
-                          done
+                          outcome === "deleted"
                             ? { title: "Image deleted", body: `Freed ${formatFileSize(file.sizeBytes)}.`, tone: "info" }
-                            : { title: "Image removed from its item", body: "It will be deleted from cloud storage as soon as the connection allows.", tone: "info" },
+                            : outcome === "in-use"
+                              ? {
+                                  title: "Image kept",
+                                  body: "An item saved on another device still uses this image, so it wasn't deleted. Reload the page to see that item.",
+                                  tone: "info",
+                                }
+                              : { title: "Image removed from its item", body: "It will be deleted from cloud storage as soon as the connection allows.", tone: "info" },
                         );
                       } catch {
                         toast({ title: "Couldn't delete image", tone: "error" });
@@ -741,7 +748,7 @@ function Data() {
         )}
       </Card>
 
-      <Card title="Data & backup" description={`Synced privately with your Cloud Firestore account and cached locally (${storageKB} KB).`}>
+      <Card title="Data & backup" description={`Synced privately with your Cloud Firestore account and cached locally (${storageKB} KiB).`}>
         {getStorageError() && <p className="field-error mb-3">{getStorageError()}</p>}
         {legacyAvailable && (
           <div className="glass-soft mb-4 flex flex-wrap items-center justify-between gap-3 !rounded-[var(--r-md)] p-4">
@@ -792,14 +799,30 @@ function Data() {
             <button
               className="btn btn-primary"
               disabled={busyAction}
-              onClick={() => {
-                const blob = new Blob([exportData()], { type: "application/json" });
-                const a = document.createElement("a");
-                a.href = URL.createObjectURL(blob);
-                a.download = `mylifehub-backup-${todayISO()}.json`;
-                a.click();
-                URL.revokeObjectURL(a.href);
-                toast({ title: "Backup downloaded" });
+              onClick={async () => {
+                setBusyAction(true);
+                try {
+                  const { json, missingImages } = await exportBackup();
+                  const blob = new Blob([json], { type: "application/json" });
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(blob);
+                  a.download = `mylifehub-backup-${todayISO()}.json`;
+                  a.click();
+                  URL.revokeObjectURL(a.href);
+                  toast(
+                    missingImages
+                      ? {
+                          title: "Backup downloaded",
+                          body: `${missingImages} image${missingImages === 1 ? " was" : "s were"} no longer in cloud storage and couldn't be included.`,
+                          tone: "info",
+                        }
+                      : { title: "Backup downloaded" },
+                  );
+                } catch (err) {
+                  toast({ title: "Couldn't make a backup", body: err instanceof Error ? err.message : "Try again.", tone: "error" });
+                } finally {
+                  setBusyAction(false);
+                }
               }}
             >
               <Download size={16} /> Download backup
@@ -807,7 +830,7 @@ function Data() {
           </div>
           <div className="glass-soft !rounded-[var(--r-md)] p-4">
             <p className="font-medium">Restore</p>
-            <p className="text-soft mb-3 text-sm">Replace everything here with a backup file (images must fit within 5 MB).</p>
+            <p className="text-soft mb-3 text-sm">Replace everything here with a backup file (images must fit within your 5 MiB allowance).</p>
             <button className="btn" disabled={busyAction} onClick={() => fileRef.current?.click()}>
               <Upload size={16} /> {busyAction ? "Working..." : "Restore from backup"}
             </button>
@@ -841,7 +864,9 @@ function Data() {
                 setBusyAction(true);
                 try {
                   const waiting = await resetToSample();
-                  toast({ title: "Sample data loaded", body: waiting ? `${waiting} old image${waiting === 1 ? "" : "s"} will be removed from cloud storage when the connection allows.` : undefined });
+                  toast({ title: "Sample data loaded", body: waiting ? `${waiting} old image${waiting === 1 ? "" : "s"} will be removed from cloud storage automatically later.` : undefined });
+                } catch (err) {
+                  toast({ title: "Couldn't load the sample data", body: err instanceof Error ? err.message : "Try again.", tone: "error" });
                 } finally {
                   setBusyAction(false);
                 }
@@ -860,9 +885,11 @@ function Data() {
                   const waiting = await clearAllData();
                   toast({
                     title: "Everything cleared",
-                    body: waiting ? `A clean slate. ${waiting} image${waiting === 1 ? "" : "s"} will be removed from cloud storage when the connection allows.` : "A clean slate.",
+                    body: waiting ? `A clean slate. ${waiting} image${waiting === 1 ? "" : "s"} will be removed from cloud storage automatically later.` : "A clean slate.",
                     tone: "info",
                   });
+                } catch (err) {
+                  toast({ title: "Couldn't clear your data", body: err instanceof Error ? err.message : "Try again.", tone: "error" });
                 } finally {
                   setBusyAction(false);
                 }

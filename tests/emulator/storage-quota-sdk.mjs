@@ -12,15 +12,27 @@ const { SYNC_URL } = registerAppHooks("./emu-firebase.mjs");
 
 const { initializeApp } = await import("firebase/app");
 const { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, signInWithEmailAndPassword } = await import("firebase/auth");
-const { getFirestore, connectFirestoreEmulator, terminate } = await import("firebase/firestore");
+const { getFirestore, connectFirestoreEmulator, terminate, doc, getDoc, runTransaction, serverTimestamp } = await import("firebase/firestore");
 const emu = await import(EMU_FB_URL);
 const sync = await import(SYNC_URL);
-const { MAX_USER_STORAGE_BYTES, StorageQuotaError } = await appModule("data/storageQuota.ts");
+const { MAX_USER_STORAGE_BYTES, StorageQuotaError, storedDataFingerprint } = await appModule("data/storageQuota.ts");
 
+/** File signatures ("magic bytes") of the supported image types; the rules check them. */
+const IMAGE_SIGNATURES = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  gif: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+};
+/** Base64 of an image of the given type that is exactly `bytes` bytes; `seed` makes the content distinct. */
+function imagePayload(bytes, mime = "jpeg", seed = "A") {
+  const buf = Buffer.alloc(bytes, seed.charCodeAt(0));
+  Buffer.from(IMAGE_SIGNATURES[mime]).copy(buf, 0, 0, Math.min(bytes, IMAGE_SIGNATURES[mime].length));
+  return buf.toString("base64");
+}
 /** A data URL whose image is exactly `bytes` bytes (sizes are counted in actual image bytes). */
 function makeBase64(bytes, mime = "jpeg") {
-  const r = bytes % 3;
-  return `data:image/${mime};base64,` + "A".repeat(Math.floor(bytes / 3) * 4) + (r === 1 ? "AA==" : r === 2 ? "AAA=" : "");
+  return `data:image/${mime};base64,` + imagePayload(bytes, mime);
 }
 
 function makeClient(name) {
@@ -231,6 +243,71 @@ await runTest("cross-user isolation blocks Bob from reading, uploading, or delet
     () => sync.deleteUserFileTx(ua.uid, "img_1"),
     (err) => err?.code === "permission-denied",
   );
+});
+
+await runTest("image content must match its type: the app refuses mismatches, and so do the rules", async () => {
+  emu.setDb(A1.db);
+  const before = await sync.fetchUserFilesAndQuota(ua.uid);
+  const pngAsJpeg = makeBase64(5_000, "png").replace("data:image/png;", "data:image/jpeg;");
+  const textAsPng = "data:image/png;base64," + Buffer.from("plain text, not an image".padEnd(300, ".")).toString("base64");
+  for (const data of [pngAsJpeg, textAsPng]) {
+    await assert.rejects(
+      () => sync.uploadUserFileTx(ua.uid, { fileId: "img_mismatch", name: "Bad", data, parentKind: "goals", parentId: "g_bad" }),
+      (err) => err instanceof StorageQuotaError && err.code === "invalid-file",
+    );
+  }
+  // A client that skips the app's check (same transaction shape, correct counter) is refused by the rules.
+  const payload = makeBase64(5_000, "png").split(",")[1];
+  await assert.rejects(
+    () =>
+      runTransaction(A1.db, async (tx) => {
+        const storageRef = doc(A1.db, "users", ua.uid, "appData", "storage");
+        const cur = (await tx.get(storageRef)).data();
+        tx.set(doc(A1.db, "users", ua.uid, "files", "img_mismatch"), {
+          id: "img_mismatch", uid: ua.uid, name: "Bad", mimeType: "image/jpeg", data: payload, sizeBytes: 5_000,
+          parentKind: "goals", parentId: "g_bad", createdAt: new Date().toISOString(), syncedAt: serverTimestamp(),
+        });
+        tx.set(storageRef, {
+          uid: ua.uid, usedBytes: cur.usedBytes + 5_000, limitBytes: MAX_USER_STORAGE_BYTES, fileCount: cur.fileCount + 1,
+          lastOp: "create", lastFileId: "img_mismatch", updatedAt: serverTimestamp(),
+        });
+      }),
+    (err) => err?.code === "permission-denied",
+  );
+  // Every valid type is accepted.
+  for (const mime of ["jpeg", "png", "gif", "webp"]) {
+    const res = await sync.uploadUserFileTx(ua.uid, { fileId: `img_type_${mime}`, name: mime, data: makeBase64(2_000, mime), parentKind: "goals", parentId: `g_${mime}` });
+    assert.equal(res.file.mimeType, `image/${mime}`);
+  }
+  const after = await sync.fetchUserFilesAndQuota(ua.uid);
+  assert.equal((await getDoc(doc(A1.db, "users", ua.uid, "files", "img_mismatch"))).exists(), false);
+  assert.equal(after.usedBytes, before.usedBytes + 8_000);
+  assert.equal(after.usedBytes, after.actualBytes);
+});
+
+await runTest("deleteUserFileTx with a fingerprint deletes only the content it was asked to delete", async () => {
+  emu.setDb(A1.db);
+  const first = makeBase64(4_000, "png");
+  await sync.uploadUserFileTx(ua.uid, { fileId: "img_fp", name: "fp", data: first, parentKind: "goals", parentId: "g_fp" });
+  const before = await sync.fetchUserFilesAndQuota(ua.uid);
+  const fpFirst = storedDataFingerprint(before.files.img_fp.data);
+  // Another device replaces it in place with different content.
+  emu.setDb(A2.db);
+  await sync.uploadUserFileTx(ua.uid, { fileId: "img_fp", name: "fp2", data: makeBase64(4_500, "gif"), parentKind: "goals", parentId: "g_fp" });
+  emu.setDb(A1.db);
+  const mid = await sync.fetchUserFilesAndQuota(ua.uid);
+  const stale = await sync.deleteUserFileTx(ua.uid, "img_fp", fpFirst);
+  assert.equal(stale.deleted, false);
+  assert.equal(stale.changed, true);
+  const after = await sync.fetchUserFilesAndQuota(ua.uid);
+  assert.ok(after.files.img_fp, "replaced file must be kept");
+  assert.equal(after.usedBytes, mid.usedBytes);
+  const current = await sync.deleteUserFileTx(ua.uid, "img_fp", storedDataFingerprint(after.files.img_fp.data));
+  assert.equal(current.deleted, true);
+  const end = await sync.fetchUserFilesAndQuota(ua.uid);
+  assert.equal(end.usedBytes, mid.usedBytes - 4_500);
+  assert.equal(end.usedBytes, end.actualBytes);
+  assert.ok(typeof before.latestWriteMs === "number" && end.latestWriteMs >= before.latestWriteMs, "latest server write time reported");
 });
 
 for (const c of [A1, A2, B]) await terminate(c.db);

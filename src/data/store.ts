@@ -9,6 +9,7 @@ import {
   createWorkspaceIfMissing,
   deleteUserFileTx,
   DOMAIN_COLLECTIONS,
+  fetchCloudImageRefs,
   fetchUserFilesAndQuota,
   fetchUserWorkspace,
   reconcileStorageLedger,
@@ -42,6 +43,7 @@ import {
   isBase64Image,
   isStorableImage,
   migrationFileId,
+  storedDataFingerprint,
   toFileRef,
   validateBackupImages,
 } from "./storageQuota";
@@ -571,10 +573,13 @@ function resetStorageMemory(loaded = false) {
 /*
  * Files that may no longer be needed go on a per-account cleanup queue, kept in localStorage so
  * it survives reloads, crashes and going offline. A queued file is deleted only when:
- *  - no savings goal, wishlist item or goal in the workspace points at it,
- *  - it isn't a fresh upload whose record is still being saved, and
+ *  - no savings goal, wishlist item or goal points at it, neither in this device's workspace nor in
+ *    the records stored in the cloud (which may include records saved from another device),
+ *  - it isn't a fresh upload whose record is still being saved,
  *  - the workspace's latest changes have reached the cloud, so no device can still load a record
- *    pointing at it from there.
+ *    pointing at it from there, and
+ *  - its content is still what it was when it was queued: if another device has replaced the
+ *    image in place since (same file id, new picture), it is kept.
  * Files that turn out to be in use are just dropped from the queue. Entries are added when an
  * image is removed or replaced by a link, a record with an image is deleted, Clear All / Reset /
  * Import replace the workspace, and before every new upload (so an upload whose record never got
@@ -585,6 +590,8 @@ interface CleanupEntry {
   id: string;
   reason: CleanupReason;
   at: number;
+  /** Fingerprint of the content this device decided to delete (when it had the file loaded). */
+  fp?: string;
 }
 
 /** How long a new upload is given for its record to be saved before it counts as orphaned. */
@@ -613,16 +620,60 @@ function writeCleanupQueue(userId: string, entries: CleanupEntry[]) {
   }
 }
 
+/** Fingerprint of the content of a file as this device knows it, if it has the file loaded. */
+function knownFingerprint(id: string): string | undefined {
+  const data = userFiles[id]?.data;
+  return data ? storedDataFingerprint(data) : undefined;
+}
+
 function enqueueCleanup(userId: string, ids: string[], reason: CleanupReason) {
   if (!ids.length) return;
   const queue = readCleanupQueue(userId);
   const now = Date.now();
   for (const id of ids) {
+    const fp = knownFingerprint(id);
     const existing = queue.find((e) => e.id === id);
-    if (!existing) queue.push({ id, reason, at: now });
-    else if (reason === "released") existing.reason = "released";
+    if (!existing) queue.push(fp ? { id, reason, at: now, fp } : { id, reason, at: now });
+    else {
+      if (reason === "released") existing.reason = "released";
+      // Queued again: the content to delete is the one this device knows now.
+      if (fp) existing.fp = fp;
+    }
   }
   writeCleanupQueue(userId, queue);
+}
+
+let graceTimer: ReturnType<typeof setTimeout> | undefined;
+/** Runs the cleanup again once the grace period of entries queued just now has passed. */
+function scheduleCleanupAfterGrace() {
+  clearTimeout(graceTimer);
+  const epoch = sessionEpoch;
+  graceTimer = setTimeout(() => {
+    if (epoch === sessionEpoch) void processCleanupQueue();
+  }, UNCONFIRMED_UPLOAD_GRACE_MS + 5_000);
+  (graceTimer as unknown as { unref?: () => void }).unref?.();
+}
+
+/**
+ * Queues the files that a whole-workspace replacement (Clear All, Load sample data, Import) no
+ * longer needs. `usedByCloudRecords` is what the cloud's records pointed at when the workspace was
+ * reloaded. A file that no record pointed at and that was written in the last few minutes may be
+ * another device's new upload whose record hasn't been saved yet: it gets the grace period of an
+ * unconfirmed upload (deleted later only if still unused) instead of being deleted right away.
+ * "Recent" is measured against the newest storage write the server reported, not this device's
+ * clock, so a wrong clock can't make a fresh upload look old.
+ * Returns the ids that were deferred this way.
+ */
+function queueReplacedFiles(userId: string, fileIds: string[], usedByCloudRecords: Set<string>, latestWriteMs?: number): Set<string> {
+  const isRecent = (id: string) => {
+    const at = userFiles[id]?.syncedAtMs;
+    return at === undefined || latestWriteMs === undefined || at >= latestWriteMs - UNCONFIRMED_UPLOAD_GRACE_MS;
+  };
+  const deferred = new Set(fileIds.filter((id) => !usedByCloudRecords.has(id) && isRecent(id)));
+  enqueueCleanup(userId, fileIds.filter((id) => !deferred.has(id)), "released");
+  enqueueCleanup(userId, [...deferred], "upload-unconfirmed");
+  if (deferred.size) scheduleCleanupAfterGrace();
+  return deferred;
 }
 
 /** Files waiting to be cleaned up for the signed-in account (for the UI and tests). */
@@ -655,13 +706,13 @@ function withTimeout<T>(job: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 /** Deletes a file; if the usage counter is behind the files, corrects it once and tries again. */
-async function deleteFileWithRepair(userId: string, fileId: string) {
+async function deleteFileWithRepair(userId: string, fileId: string, expectedFingerprint?: string) {
   try {
-    return await deleteUserFileTx(userId, fileId);
+    return await deleteUserFileTx(userId, fileId, expectedFingerprint);
   } catch (err) {
     if (!(err instanceof StorageLedgerDriftError)) throw err;
     await reconcileStorageLedger(userId);
-    return deleteUserFileTx(userId, fileId);
+    return deleteUserFileTx(userId, fileId, expectedFingerprint);
   }
 }
 
@@ -720,8 +771,20 @@ async function runCleanup(): Promise<CleanupResult> {
   const synced = await withTimeout(flushCloudSync(), 20_000, false);
   if (!synced || epoch !== sessionEpoch || activeUid !== userId) return { deleted: 0, remaining: readCleanupQueue(userId).length };
 
+  // Another device may have saved records that this device hasn't loaded. Whatever this device's
+  // copy says, a file that any record stored in the cloud points at is in use and is kept. If the
+  // records can't be read, nothing is deleted now.
+  let cloudRefs: Set<string>;
+  try {
+    cloudRefs = await fetchCloudImageRefs(userId);
+  } catch {
+    return { deleted: 0, remaining: readCleanupQueue(userId).length };
+  }
+  if (epoch !== sessionEpoch || activeUid !== userId) return { deleted: 0, remaining: readCleanupQueue(userId).length };
+
   let deleted = 0;
   refs = referencedFileIds(state);
+  for (const id of cloudRefs) refs.add(id);
   for (const entry of readCleanupQueue(userId)) {
     if (epoch !== sessionEpoch || activeUid !== userId) break;
     if (refs.has(entry.id)) {
@@ -730,9 +793,12 @@ async function runCleanup(): Promise<CleanupResult> {
     }
     if (!isDue(entry, refs, Date.now())) continue;
     try {
-      const res = await deleteFileWithRepair(userId, entry.id);
+      const res = await deleteFileWithRepair(userId, entry.id, entry.fp);
       if (epoch !== sessionEpoch || activeUid !== userId) break;
       writeCleanupQueue(userId, readCleanupQueue(userId).filter((e) => e.id !== entry.id));
+      // Replaced in place by another device since it was queued: a new picture, so it is kept.
+      // (If nothing ends up using it, the unlinked-file sweep removes it later.)
+      if (res.changed) continue;
       if (userFiles[entry.id]) {
         const next = { ...userFiles };
         delete next[entry.id];
@@ -778,20 +844,22 @@ export function unlinkedFiles(): UserFileRecord[] {
 }
 
 /**
- * Reloads the file list and counter from the server (best effort), so operations that replace
- * the whole workspace also cover images uploaded from another device since sign-in.
+ * Reloads the file list and counter from the server, so this device also knows images uploaded
+ * from another device since sign-in. Returns false when the server couldn't be reached (the list
+ * this session already has is kept then).
  */
-async function refreshFileList() {
-  if (!(activeUid && cloudReady)) return;
+async function refreshFileList(): Promise<boolean> {
+  if (!(activeUid && cloudReady)) return false;
   const userId = activeUid;
   try {
     const snap = await fetchUserFilesAndQuota(userId);
-    if (activeUid !== userId) return;
+    if (activeUid !== userId) return false;
     userFiles = snap.files;
     storageQuota = { ...storageQuota, usedBytes: snap.usedBytes, fileCount: snap.fileCount };
     emitStorage();
+    return true;
   } catch {
-    /* offline: work with what this session knows; the sweep finds the rest later */
+    return false;
   }
 }
 
@@ -991,10 +1059,13 @@ function releaseFiles(ids: string[]) {
 
 /**
  * Deletes an uploaded file from Settings: first detaches it from any item, then deletes it once
- * that change has reached the cloud. Returns false if the deletion has to wait (e.g. offline);
- * it then happens automatically later.
+ * that change has reached the cloud. Returns:
+ * - "deleted": done;
+ * - "waiting": the deletion has to wait (e.g. offline); it then happens automatically later;
+ * - "in-use": a record stored in the cloud (saved from another device) still uses the image, so
+ *   it was kept.
  */
-export async function deleteUploadedFile(fileId: string): Promise<boolean> {
+export async function deleteUploadedFile(fileId: string): Promise<"deleted" | "waiting" | "in-use"> {
   const ref = toFileRef(fileId);
   setState((s) => ({
     ...s,
@@ -1004,11 +1075,64 @@ export async function deleteUploadedFile(fileId: string): Promise<boolean> {
   }));
   if (!(activeUid && cloudReady)) {
     releaseFiles([fileId]);
-    return true;
+    return "deleted";
   }
-  enqueueCleanup(activeUid, [fileId], "released");
+  const userId = activeUid;
+  enqueueCleanup(userId, [fileId], "released");
   await processCleanupQueue();
-  return !userFiles[fileId];
+  if (!userFiles[fileId]) return "deleted";
+  // Still queued: waiting for the connection. Dropped from the queue: something still uses it.
+  return readCleanupQueue(userId).some((e) => e.id === fileId) ? "waiting" : "in-use";
+}
+
+/** Thrown when Clear All, Reset or Import can't load the latest cloud data first (nothing was changed). */
+export class CloudReloadError extends Error {
+  constructor() {
+    super("The latest data couldn't be loaded from the cloud, so nothing was changed. Check your connection and try again.");
+    this.name = "CloudReloadError";
+  }
+}
+
+/**
+ * Before replacing the whole workspace (Clear All, Load sample data, Import): uploads this device's
+ * pending edits, then reloads the records, settings and image list from the server and makes them
+ * this device's state and sync baseline. The replacement is then synced as a difference from what
+ * the cloud really holds, so records created or changed on another device since this one loaded
+ * are replaced (or removed) too, instead of surviving while their images are deleted.
+ * Throws CloudReloadError when the cloud can't be reached; nothing has been changed then.
+ */
+async function reloadWorkspaceFromCloud(): Promise<{ usedByCloudRecords: Set<string>; latestWriteMs?: number }> {
+  const userId = activeUid;
+  const epoch = sessionEpoch;
+  if (!userId || !cloudReady) throw new CloudReloadError();
+  const pending = cloudSyncTimer !== undefined || syncInFlight !== null || lastSyncedSnapshot !== state;
+  if (pending && !(await withTimeout(flushCloudSync(), 20_000, false))) throw new CloudReloadError();
+  assertCurrentSession(epoch);
+  let remote: Awaited<ReturnType<typeof fetchUserWorkspace>>;
+  let filesRes: Awaited<ReturnType<typeof fetchUserFilesAndQuota>>;
+  try {
+    [remote, filesRes] = await Promise.all([fetchUserWorkspace(userId), fetchUserFilesAndQuota(userId)]);
+  } catch {
+    assertCurrentSession(epoch);
+    throw new CloudReloadError();
+  }
+  assertCurrentSession(epoch);
+  userFiles = filesRes.files;
+  storageQuota = { ...storageQuota, usedBytes: filesRes.usedBytes, fileCount: filesRes.fileCount };
+  if (remote.exists && remote.rawState) {
+    const fromCloud = normalizeShape(remote.rawState, emptyState);
+    // Same upkeep as at sign-in; `announcements` are the only part not stored in the cloud.
+    const live: AppState = { ...rollover(fromCloud), announcements: state.announcements };
+    lastSyncedSnapshot = fromCloud;
+    state = live;
+    setCurrency(state.settings.currency);
+    persistLocalCache();
+    scheduleCloudSync();
+    emit();
+  }
+  storageQuota = { ...storageQuota, legacyOverflowBytes: computeLegacyOverflowBytes(state) };
+  emitStorage();
+  return { usedByCloudRecords: referencedFileIds(state), latestWriteMs: filesRes.latestWriteMs };
 }
 
 /**
@@ -1029,7 +1153,13 @@ const NOTHING_CHANGED = "The backup couldn't be restored, so nothing was changed
 async function replaceWorkspaceInCloud(candidate: AppState): Promise<string | null> {
   const userId = activeUid!;
   const epoch = sessionEpoch;
-  await refreshFileList();
+  let reloaded: Awaited<ReturnType<typeof reloadWorkspaceFromCloud>>;
+  try {
+    reloaded = await reloadWorkspaceFromCloud();
+  } catch (err) {
+    if (err instanceof CloudReloadError) return `${NOTHING_CHANGED} The latest data couldn't be loaded from the cloud. Check your connection and try again.`;
+    throw err;
+  }
   assertCurrentSession(epoch);
   type Pending = { kind: FileParentKind; id: string; label: string; data: string };
   const images: Pending[] = [];
@@ -1088,7 +1218,7 @@ async function replaceWorkspaceInCloud(candidate: AppState): Promise<string | nu
     }
     setState(() => withImages(candidate, "attach"));
     releaseUploads();
-    enqueueCleanup(userId, oldFileIds, "released");
+    queueReplacedFiles(userId, oldFileIds, reloaded.usedByCloudRecords, reloaded.latestWriteMs);
     await processCleanupQueue();
     assertCurrentSession(epoch);
     if (cloudSyncError) {
@@ -1099,10 +1229,10 @@ async function replaceWorkspaceInCloud(candidate: AppState): Promise<string | nu
 
   // Not enough room for the old and new images at once.
   setState(() => withImages(candidate, "detach"));
-  enqueueCleanup(userId, oldFileIds, "released");
+  const deferred = queueReplacedFiles(userId, oldFileIds, reloaded.usedByCloudRecords, reloaded.latestWriteMs);
   const cleaned = await processCleanupQueue();
   assertCurrentSession(epoch);
-  if (oldFileIds.some((id) => userFiles[id])) {
+  if (oldFileIds.some((id) => !deferred.has(id) && userFiles[id])) {
     return `Your records were restored, but ${images.length} image${images.length === 1 ? "" : "s"} couldn't be yet because the old images couldn't be removed from the cloud (${cleaned.remaining} waiting). Import the backup again once you're online to add them.`;
   }
   let missing = 0;
@@ -1423,7 +1553,7 @@ export async function importLegacyBrowserData(): Promise<boolean> {
   const next = normalizeState(legacyRaw, emptyState);
   const check = validateBackupImages(next, MAX_USER_STORAGE_BYTES);
   if (!check.ok) {
-    throw new StorageQuotaError("quota-exceeded", check.error ?? "Legacy data exceeds the 5 MB cloud storage limit.");
+    throw new StorageQuotaError("quota-exceeded", check.error ?? "Legacy data exceeds your 5 MiB cloud image storage allowance.");
   }
   // Same path as importing a backup: never deletes the current images before the new ones are safe.
   const problem = await replaceWorkspaceInCloud(next);
@@ -2228,14 +2358,20 @@ export function markAnnouncementsRead(ids: string[]) {
 
 /* Data management */
 /**
- * Replaces the records first and only then deletes the images they used, once that change has
- * reached the cloud. An interruption therefore never leaves a record pointing at a deleted image;
- * at worst some files wait on the cleanup queue (deleted at the next opportunity).
+ * First reloads the latest records and images from the cloud (see reloadWorkspaceFromCloud; throws
+ * CloudReloadError and changes nothing when that fails), then replaces the records, and only then
+ * deletes the images, once that change has reached the cloud and no cloud record points at them.
+ * A just-uploaded image that no record used yet may belong to another device's new item and is
+ * deleted only after a grace period (see queueReplacedFiles).
+ * An interruption therefore never leaves a record pointing at a deleted image; at worst some files
+ * wait on the cleanup queue (deleted at the next opportunity).
+ * `build` makes the new workspace from the freshly loaded one.
  * Returns how many image files are still waiting to be deleted (0 normally).
  */
-async function replaceRecordsThenReleaseFiles(next: AppState): Promise<number> {
-  await refreshFileList();
+async function replaceRecordsThenReleaseFiles(build: (current: AppState) => AppState): Promise<number> {
+  const reloaded = activeUid && cloudReady ? await reloadWorkspaceFromCloud() : null;
   const fileIds = Object.keys(userFiles);
+  const next = build(state);
   setState(() => next);
   storageQuota = { ...storageQuota, legacyOverflowBytes: computeLegacyOverflowBytes(state) };
   emitStorage();
@@ -2243,25 +2379,34 @@ async function replaceRecordsThenReleaseFiles(next: AppState): Promise<number> {
     releaseFiles(fileIds);
     return 0;
   }
-  enqueueCleanup(activeUid, fileIds, "released");
+  queueReplacedFiles(activeUid, fileIds, reloaded?.usedByCloudRecords ?? new Set(), reloaded?.latestWriteMs);
   const res = await processCleanupQueue();
   return res.remaining;
 }
 
 export async function resetToSample(): Promise<number> {
-  return replaceRecordsThenReleaseFiles({ ...seedState(), themes: state.themes, settings: state.settings });
+  return replaceRecordsThenReleaseFiles((s) => ({ ...seedState(), themes: s.themes, settings: s.settings }));
 }
 
 export async function clearAllData(): Promise<number> {
-  return replaceRecordsThenReleaseFiles({ ...emptyState(), themes: state.themes, settings: state.settings, announcements: state.announcements });
+  return replaceRecordsThenReleaseFiles((s) => ({ ...emptyState(), themes: s.themes, settings: s.settings, announcements: s.announcements }));
 }
 
-export function exportData() {
+/**
+ * The workspace as a portable backup: every uploaded image is embedded as its data URL, because a
+ * `file:` reference means nothing outside this account. A reference to an image this device
+ * doesn't have is left out (and counted in `unresolved`).
+ */
+function buildBackup(): { json: string; unresolved: number } {
+  let unresolved = 0;
   const resolveList = <T extends { image?: string }>(list: T[]) =>
     list.map((item) => {
       const fid = fileIdFromRef(item.image);
-      if (!fid || !userFiles[fid]?.data) return item;
-      return { ...item, image: userFiles[fid].data };
+      if (!fid) return item;
+      const data = userFiles[fid]?.data;
+      if (data) return { ...item, image: data };
+      unresolved += 1;
+      return { ...item, image: undefined };
     });
 
   const portable: AppState = {
@@ -2270,7 +2415,40 @@ export function exportData() {
     wishlist: resolveList(state.wishlist),
     goals: resolveList(state.goals),
   };
-  return JSON.stringify(portable, null, 2);
+  return { json: JSON.stringify(portable, null, 2), unresolved };
+}
+
+/** The backup from what this device has loaded (used for its size estimate). See exportBackup. */
+export function exportData(): string {
+  return buildBackup().json;
+}
+
+/** Thrown when a backup would miss images that this device hasn't loaded and can't load now. */
+export class BackupIncompleteError extends Error {
+  constructor(count: number) {
+    super(
+      `${count} image${count === 1 ? "" : "s"} couldn't be loaded from the cloud, so no backup was made. Check your connection and try again.`,
+    );
+    this.name = "BackupIncompleteError";
+  }
+}
+
+/**
+ * Makes a backup for download. In cloud mode the image list is first reloaded from the server, so
+ * images uploaded from another device after this one signed in are included as image data.
+ * Throws BackupIncompleteError if an image is missing and the server can't be reached. An image
+ * whose file no longer exists in the cloud at all can't be exported; it is left out and counted
+ * in `missingImages` so the user can be told.
+ */
+export async function exportBackup(): Promise<{ json: string; missingImages: number }> {
+  if (activeUid && cloudReady) {
+    const refreshed = await refreshFileList();
+    const { json, unresolved } = buildBackup();
+    if (unresolved > 0 && !refreshed) throw new BackupIncompleteError(unresolved);
+    return { json, missingImages: unresolved };
+  }
+  const { json, unresolved } = buildBackup();
+  return { json, missingImages: unresolved };
 }
 
 export async function importData(json: string): Promise<string | null> {
@@ -2298,7 +2476,7 @@ export async function importData(json: string): Promise<string | null> {
 
     const validation = validateBackupImages(candidate, MAX_USER_STORAGE_BYTES);
     if (!validation.ok) {
-      return validation.error ?? "Backup images exceed the 5 MB cloud storage limit.";
+      return validation.error ?? "Backup images exceed your 5 MiB cloud image storage allowance.";
     }
 
     if (activeUid && cloudReady) {

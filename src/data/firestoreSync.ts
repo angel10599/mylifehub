@@ -20,10 +20,12 @@ import {
   StorageQuotaError,
   decodedLengthOfPayload,
   extractMimeType,
+  fileIdFromRef,
   formatFileSize,
   isStorableImage,
   joinDataUrl,
   splitDataUrl,
+  storedDataFingerprint,
 } from "./storageQuota";
 import type { AppState, FileParentKind, OnboardingProfile, UserFileRecord } from "./types";
 
@@ -316,6 +318,28 @@ export async function syncWorkspaceDiff(
   await commitOpsInChunks(ops);
 }
 
+/** The record collections whose items can show an uploaded image (`image: "file:{id}"`). */
+const IMAGE_COLLECTIONS = ["savings", "wishlist", "goals"] as const;
+
+/**
+ * Ids of the uploaded files that the account's records in the cloud point at right now, read from
+ * the server (never the offline cache). Used before deleting files, so an image that a record
+ * saved from another device still uses is never deleted. Throws when the server can't be reached.
+ */
+export async function fetchCloudImageRefs(uid: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!db) return ids;
+  const snaps = await Promise.all(IMAGE_COLLECTIONS.map((col) => getDocsFromServer(collection(db!, "users", uid, col))));
+  for (const snap of snaps) {
+    for (const d of snap.docs) {
+      const image = d.get("image");
+      const id = fileIdFromRef(typeof image === "string" ? image : undefined);
+      if (id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 /* ------------------------------------------------------------------ */
 /* Cloud storage for uploaded images                                   */
 /*   users/{uid}/files/{fileId}     one image: base64 payload + its     */
@@ -397,6 +421,11 @@ export interface StorageSnapshot {
   actualBytes: number;
   actualCount: number;
   ledgerExists: boolean;
+  /**
+   * Server time of the newest storage write (any file, or the counter, which every file change
+   * rewrites), as far as this listing shows. Server time, so this device's clock doesn't matter.
+   */
+  latestWriteMs?: number;
 }
 
 /** Loads every stored image and the usage counter, straight from the server. */
@@ -410,13 +439,19 @@ export async function fetchUserFilesAndQuota(uid: string): Promise<StorageSnapsh
   ]);
   const files: Record<string, UserFileRecord> = {};
   let actualBytes = 0;
+  let latestWriteMs: number | undefined;
+  const seen = (ms: number | undefined) => {
+    if (ms !== undefined && (latestWriteMs === undefined || ms > latestWriteMs)) latestWriteMs = ms;
+  };
   for (const snap of filesSnap.docs) {
     const file = fileFromDoc(snap.id, snap.data() as Record<string, unknown>);
     files[file.id] = file;
     actualBytes += file.sizeBytes;
+    seen(file.syncedAtMs);
   }
   const actualCount = filesSnap.size;
   const ledger = storageSnap.exists() ? (storageSnap.data() as Record<string, unknown>) : null;
+  seen(timestampMs(ledger?.updatedAt));
   return {
     files,
     usedBytes: typeof ledger?.usedBytes === "number" ? ledger.usedBytes : actualBytes,
@@ -425,6 +460,7 @@ export async function fetchUserFilesAndQuota(uid: string): Promise<StorageSnapsh
     actualBytes,
     actualCount,
     ledgerExists: Boolean(ledger),
+    latestWriteMs,
   };
 }
 
@@ -438,7 +474,7 @@ export async function uploadUserFileTx(
   params: { fileId: string; name: string; data: string; parentKind: FileParentKind; parentId: string; createdAt?: string },
 ): Promise<{ file: UserFileRecord; usedBytes: number; fileCount: number; replaced: boolean }> {
   if (!isStorableImage(params.data)) {
-    throw new StorageQuotaError("invalid-file", "Only JPEG, PNG, WebP, or GIF images can be uploaded.");
+    throw new StorageQuotaError("invalid-file", "That file isn't a valid JPEG, PNG, WebP, or GIF image.");
   }
   const { mimeType, payload } = splitDataUrl(params.data);
   const sizeBytes = decodedLengthOfPayload(payload);
@@ -512,8 +548,17 @@ export async function uploadUserFileTx(
   }));
 }
 
-/** Deletes one image and updates the usage counter in the same transaction. A missing file is a no-op. */
-export async function deleteUserFileTx(uid: string, fileId: string): Promise<{ deleted: boolean; usedBytes: number; fileCount: number }> {
+/**
+ * Deletes one image and updates the usage counter in the same transaction. A missing file is a
+ * no-op. With `expectedFingerprint`, the file is deleted only if its content is still the one the
+ * caller decided to delete (see payloadFingerprint); if another device has replaced it since,
+ * nothing is written and `changed` is true.
+ */
+export async function deleteUserFileTx(
+  uid: string,
+  fileId: string,
+  expectedFingerprint?: string,
+): Promise<{ deleted: boolean; changed?: boolean; usedBytes: number; fileCount: number }> {
   if (!db) return { deleted: false, usedBytes: 0, fileCount: 0 };
   const database = db;
   return retryCounterRace(() => runTransaction(database, async (tx) => {
@@ -523,6 +568,12 @@ export async function deleteUserFileTx(uid: string, fileId: string): Promise<{ d
     const prevUsed = storageSnap.exists() ? Number(storageSnap.data()?.usedBytes ?? 0) : 0;
     const prevCount = storageSnap.exists() ? Number(storageSnap.data()?.fileCount ?? 0) : 0;
     if (!fileSnap.exists()) return { deleted: false, usedBytes: prevUsed, fileCount: prevCount };
+    if (expectedFingerprint) {
+      const stored = fileSnap.data()?.data;
+      if (typeof stored !== "string" || storedDataFingerprint(stored) !== expectedFingerprint) {
+        return { deleted: false, changed: true, usedBytes: prevUsed, fileCount: prevCount };
+      }
+    }
     const fileSize = Number(fileSnap.data()?.sizeBytes ?? 0);
     if (!storageSnap.exists() || prevUsed < fileSize || prevCount < 1) throw new StorageLedgerDriftError();
     const nextUsed = prevUsed - fileSize;

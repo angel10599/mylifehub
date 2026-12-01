@@ -340,6 +340,16 @@ try {
   await go("/settings?tab=general");
   ok("Settings labels the field as this month's budget", await waitFor(bodyHas(`Budget for ${monthName(today)}`)));
 
+  // ------------------------------------------------------------ storage card
+  console.log("\n[UI-9] Settings: per-account cloud image storage and backup");
+  await go("/settings?section=data");
+  ok("storage card says each account has its own 5 MiB allowance", await waitFor(bodyHas("Each account has its own 5 MiB cloud image storage allowance.")));
+  ok("usage is shown in MiB", await waitFor(`(${bodyHas("0 MiB of your 5 MiB used")}) || (${bodyHas(" MiB / 5 MiB")})`));
+  ok("the old shared-allowance wording is gone", !(await ev(`${bodyHas("shares a 5 MB")} || ${bodyHas("5 MB")}`)));
+  await clickBtn("Download backup");
+  ok("Download backup loads the image list from the cloud, then confirms", await waitFor(bodyHas("Backup downloaded")));
+  await shot("07-settings-storage");
+
   // ------------------------------------------------------------ cloud copy
   console.log("\n[UI-8] Everything reached the cloud");
   await sleep(2500);

@@ -503,6 +503,16 @@ service cloud.firestore {
         || (data.matches('[A-Za-z0-9+/]+') && size * 4 == data.size() * 3);
     }
 
+    // The payload must start with the file signature ("magic bytes") of its declared type, as
+    // base64: JPEG FF D8 FF, PNG 89 50 4E 47 0D 0A 1A 0A, GIF "GIF87a"/"GIF89a",
+    // WebP "RIFF" <4-byte size> "WEBP". Same patterns as the app (storageQuota.ts).
+    function hasImageSignature(mimeType, data) {
+      return (mimeType == 'image/jpeg' && data.matches('/9j/.*'))
+        || (mimeType == 'image/png' && data.matches('iVBORw0KGg.*'))
+        || (mimeType == 'image/gif' && data.matches('R0lGOD[dl]h.*'))
+        || (mimeType == 'image/webp' && data.matches('UklGR[A-Za-z0-9+/]{6}XRUJQ.*'));
+    }
+
     function isUserFile(d, userId, fileId) {
       let keys = ['id', 'uid', 'name', 'mimeType', 'data', 'sizeBytes', 'parentKind', 'parentId', 'createdAt', 'syncedAt'];
       return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
@@ -514,6 +524,7 @@ service cloud.firestore {
         && d.data is string && d.data.size() >= 4 && d.data.size() <= 1000000 && d.data.size() % 4 == 0
         && d.sizeBytes is int && d.sizeBytes > 0 && d.sizeBytes <= 750000
         && isDecodedSize(d.data, d.sizeBytes)
+        && hasImageSignature(d.mimeType, d.data)
         && d.parentKind in ['savings', 'wishlist', 'goals']
         && isText(d.parentId, 128) && d.parentId.size() > 0
         && isDateTime(d.createdAt)

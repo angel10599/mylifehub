@@ -3,7 +3,8 @@ import type { AppState, FileParentKind } from "./types";
 /**
  * Per-user cloud storage allowance for uploaded images, counted in actual image bytes (the decoded
  * file size, the number a user sees for an image file), not the length of its base64 text.
- * 5 MiB = 5,242,880 bytes. The UI shows it as "5 MB" (1 MB = 1,048,576 bytes, as Windows does).
+ * Each account has its own allowance: 5 MiB = 5,242,880 bytes. The UI uses binary units throughout
+ * (1 MiB = 1,048,576 bytes, 1 KiB = 1,024 bytes), so "5 MiB" is exactly this limit.
  */
 export const MAX_USER_STORAGE_BYTES = 5 * 1024 * 1024; // 5,242,880 bytes
 
@@ -92,16 +93,59 @@ export function decodedLengthOfPayload(payload: string): number {
   return Math.floor((len * 3) / 4) - pad;
 }
 
+/**
+ * A short fingerprint of a stored image's base64 payload (its length and two 32-bit hashes). The
+ * cleanup records it when it decides to delete a file, and the deletion is skipped if the file's
+ * content has changed since (another device replaced the image in place).
+ */
+export function payloadFingerprint(payload: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9747b28c;
+  for (let i = 0; i < payload.length; i++) {
+    const c = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
+    h2 ^= h2 >>> 15;
+  }
+  return `${payload.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+/** Fingerprint of a stored file's data: a bare base64 payload, or an older full data URL. */
+export function storedDataFingerprint(data: string): string {
+  return payloadFingerprint(data.startsWith("data:") ? splitDataUrl(data).payload : data);
+}
+
 /** Actual image bytes of a `data:image/...;base64,` URL. */
 export function imageBytes(dataUrl: string): number {
   return decodedLengthOfPayload(splitDataUrl(dataUrl).payload);
 }
 
-/** Whether a data URL can be stored as a file: a supported type and well-formed, padded base64. */
+/**
+ * The start of each supported image type's base64 payload, i.e. its file signature ("magic bytes"):
+ * JPEG FF D8 FF, PNG 89 50 4E 47 0D 0A 1A 0A, GIF "GIF87a"/"GIF89a", WebP "RIFF"<size>"WEBP".
+ * firestore.rules checks the same patterns, so a file whose content doesn't match its declared type
+ * is refused by the server too.
+ */
+const IMAGE_SIGNATURE_RE: Record<string, RegExp> = {
+  "image/jpeg": /^\/9j\//,
+  "image/png": /^iVBORw0KGg/,
+  "image/gif": /^R0lGOD[dl]h/,
+  "image/webp": /^UklGR[A-Za-z0-9+/]{6}XRUJQ/,
+};
+
+/** Whether a base64 payload starts with the file signature of `mimeType` (one of the supported types). */
+export function hasImageSignature(mimeType: string, payload: string): boolean {
+  return IMAGE_SIGNATURE_RE[mimeType]?.test(payload) ?? false;
+}
+
+/**
+ * Whether a data URL can be stored as a file: a supported type, well-formed padded base64, and
+ * content that really is an image of the declared type.
+ */
 export function isStorableImage(dataUrl?: string): dataUrl is string {
   if (!isBase64Image(dataUrl)) return false;
-  const { payload } = splitDataUrl(dataUrl);
-  return payload.length > 0 && payload.length % 4 === 0 && PAYLOAD_RE.test(payload);
+  const { mimeType, payload } = splitDataUrl(dataUrl);
+  return payload.length > 0 && payload.length % 4 === 0 && PAYLOAD_RE.test(payload) && hasImageSignature(mimeType, payload);
 }
 
 /**
@@ -134,23 +178,25 @@ export function canFitUpload(
   return { ok, nextUsedBytes, remainingBytes, overflowBytes };
 }
 
+/** A storage amount in MiB (1 MiB = 1,048,576 bytes), e.g. "2.4 MiB". */
 export function formatQuotaMB(bytes: number): string {
-  if (bytes <= 0) return "0 MB";
+  if (bytes <= 0) return "0 MiB";
   const mb = bytes / (1024 * 1024);
-  if (mb < 0.1) return `${mb.toFixed(2)} MB`;
+  if (mb < 0.1) return `${mb.toFixed(2)} MiB`;
   const rounded = Math.round(mb);
-  if (Math.abs(mb - rounded) < 0.05) return `${rounded} MB`;
-  return `${mb.toFixed(1)} MB`;
+  if (Math.abs(mb - rounded) < 0.05) return `${rounded} MiB`;
+  return `${mb.toFixed(1)} MiB`;
 }
 
 export function formatQuotaSummary(usedBytes: number, limitBytes = MAX_USER_STORAGE_BYTES): string {
   return `${formatQuotaMB(usedBytes)} / ${formatQuotaMB(limitBytes)}`;
 }
 
+/** A file size in binary units (1 KiB = 1,024 bytes, 1 MiB = 1,048,576 bytes), e.g. "732 KiB". */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
 /** Checks the images inside a backup (actual image bytes) before anything is changed. */
@@ -184,7 +230,7 @@ export function validateBackupImages(
       ok: false,
       totalBytes,
       count,
-      error: `This backup contains ${formatQuotaMB(totalBytes)} of images, which exceeds your ${formatQuotaMB(limitBytes)} cloud storage limit. No existing data was changed.`,
+      error: `This backup contains ${formatQuotaMB(totalBytes)} of images, which exceeds your ${formatQuotaMB(limitBytes)} cloud image storage allowance. No existing data was changed.`,
     };
   }
   return { ok: true, totalBytes, count, error: null };

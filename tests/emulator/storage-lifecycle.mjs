@@ -1,7 +1,8 @@
 // Emulator tests for the image storage lifecycle, run against the app's real store
 // (src/data/store.ts) and sync code: uploads, in-place replacement, removal, record deletion,
 // Clear All, export/import (with and without room for both image sets), interrupted operations,
-// offline recovery, orphan cleanup, counter reconciliation, migration resume and concurrency.
+// offline recovery, orphan cleanup, counter reconciliation, migration resume and concurrency, and
+// a second device changing records and images that this device hasn't loaded.
 // Bad data that the rules would refuse is seeded through the emulator's admin access
 // ("Authorization: Bearer owner"), which exists only on the local emulator.
 // Run: npm run test:emulator (inside `firebase emulators:exec`).
@@ -16,7 +17,7 @@ registerAppHooks("./emu-firebase.mjs");
 
 const { initializeApp } = await import("firebase/app");
 const { getAuth, connectAuthEmulator, createUserWithEmailAndPassword, updateProfile } = await import("firebase/auth");
-const { getFirestore, connectFirestoreEmulator, doc, getDoc, getDocs, collection, terminate, disableNetwork, enableNetwork } = await import("firebase/firestore");
+const { getFirestore, connectFirestoreEmulator, doc, getDoc, getDocs, setDoc, collection, serverTimestamp, terminate, disableNetwork, enableNetwork } = await import("firebase/firestore");
 const emu = await import(EMU_FB_URL);
 const storage = installBrowserGlobals();
 const store = await appModule("data/store.ts");
@@ -41,10 +42,22 @@ async function check(label, fn) {
 }
 
 // ---- helpers --------------------------------------------------------
-/** A data URL whose image is exactly `bytes` bytes; `seed` makes the content distinct. */
+/** File signatures ("magic bytes") of the supported image types; the rules check them. */
+const IMAGE_SIGNATURES = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  gif: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+};
+/** Base64 of an image of the given type that is exactly `bytes` bytes; `seed` makes the content distinct. */
+function imagePayload(bytes, mime = "jpeg", seed = "A") {
+  const buf = Buffer.alloc(bytes, seed.charCodeAt(0));
+  Buffer.from(IMAGE_SIGNATURES[mime]).copy(buf, 0, 0, Math.min(bytes, IMAGE_SIGNATURES[mime].length));
+  return buf.toString("base64");
+}
+/** A JPEG data URL whose image is exactly `bytes` bytes; `seed` makes the content distinct. */
 function img(bytes, seed = "A") {
-  const r = bytes % 3;
-  return "data:image/jpeg;base64," + seed.repeat(Math.floor(bytes / 3) * 4) + (r === 1 ? "AA==" : r === 2 ? "AAA=" : "");
+  return "data:image/jpeg;base64," + imagePayload(bytes, "jpeg", seed);
 }
 let n = 0;
 async function account(name) {
@@ -120,6 +133,19 @@ async function adminPatch(path, fields) {
   if (!res.ok) throw new Error(`admin patch ${path}: ${res.status} ${await res.text()}`);
 }
 const queueOf = (acc) => JSON.parse(storage.getItem(`mylifehub:file-cleanup:${acc.uid}`) ?? "[]");
+/**
+ * "Another device" of the same account: writes straight to the cloud (as that device's own store
+ * would), so this device's store doesn't know about it until it reloads.
+ */
+const otherDevice = {
+  async uploadImage(acc, fileId, data, parentId) {
+    await sync.uploadUserFileTx(acc.uid, { fileId, name: "other device", data, parentKind: "savings", parentId });
+  },
+  async saveRecord(acc, id, image, extra = {}) {
+    const rec = JSON.parse(JSON.stringify(goal(id, { ...extra, ...(image ? { image } : {}) })));
+    await setDoc(doc(acc.db, "users", acc.uid, "savings", id), { ...rec, uid: acc.uid, syncedAt: serverTimestamp() });
+  },
+};
 
 // =====================================================================
 console.log("\n[L1] Upload: actual image bytes counted, payload stored without the data: prefix");
@@ -331,26 +357,38 @@ await check("a backup whose images exceed 5 MiB is refused before anything chang
 });
 
 console.log("\n[L8] Clear All");
-await check("Clear All: records cleared in the cloud first, then every image deleted (also files from another device)", async () => {
-  // A file uploaded from another device after this session loaded (the store doesn't know it).
+await check("Clear All: records cleared in the cloud first, then every image deleted (also old leftovers from another device)", async () => {
+  // A leftover file from another device that no record uses, written long ago (the store doesn't
+  // know it). Just-written ones get a grace period instead (see [L12] R1).
   await sync.uploadUserFileTx(A.uid, { fileId: "other_device", name: "other", data: img(20_000, "U"), parentKind: "savings", parentId: "elsewhere" });
+  await adminPatch(`users/${A.uid}/files/other_device`, { syncedAt: { timestampValue: new Date(Date.now() - 25 * 3600 * 1000).toISOString() } });
   if (store.getStorageState().files.other_device) throw new Error("setup: store already knows the file");
   const waiting = await store.clearAllData();
   const l = await ledger(A);
   return waiting === 0 && l.usedBytes === 0 && l.fileCount === 0 && (await cloudRecords(A, "savings")).length === 0;
 });
 await check("cloud consistent", () => consistent(A));
-await check("Clear All while offline: records cleared, images wait in the queue, finished once online", async () => {
+await check("Clear All while offline is refused (the latest cloud data can't be loaded) and changes nothing", async () => {
   await saveGoalWithImage("c1", img(40_000, "d"));
   await saveGoalWithImage("c2", img(40_000, "e"));
   await settle();
+  const before = JSON.stringify(store.getState().savings);
   await disableNetwork(A.db);
-  const waiting = await store.clearAllData();
-  const queuedWhileOffline = queueOf(A).length;
+  let refused = false;
+  try {
+    await store.clearAllData();
+  } catch (e) {
+    refused = e instanceof store.CloudReloadError;
+  }
+  const unchanged = JSON.stringify(store.getState().savings) === before && queueOf(A).length === 0;
   await enableNetwork(A.db);
-  const r = await settle();
+  await settle();
+  return refused && unchanged && (await cloudRecords(A, "savings")).length === 2 && Object.keys(await cloudFiles(A)).length === 2;
+});
+await check("…and once online, Clear All finishes: no records, no images, counter 0", async () => {
+  const waiting = await store.clearAllData();
   const l = await ledger(A);
-  return waiting >= 2 && queuedWhileOffline >= 2 && r.remaining === 0 && l.usedBytes === 0 && l.fileCount === 0 && store.getState().savings.length === 0;
+  return waiting === 0 && l.usedBytes === 0 && l.fileCount === 0 && store.getState().savings.length === 0 && (await cloudRecords(A, "savings")).length === 0;
 });
 await check("cloud consistent", () => consistent(A));
 
@@ -414,8 +452,215 @@ await check("if the record update was lost, the next sign-in reuses that file (n
 });
 await check("cloud consistent", () => consistent(R));
 
+console.log("\n[L12] Another device changed records and images this device hasn't loaded");
+const M = await account("mira");
+await signIn(M);
+await check("Clear All on a stale device also removes the other device's new record, then its image (P1)", async () => {
+  await saveGoalWithImage("mine", img(20_000, "k"));
+  await settle();
+  await otherDevice.uploadImage(M, "f_other", img(30_000, "Z"), "from_other_device");
+  await otherDevice.saveRecord(M, "from_other_device", "file:f_other");
+  if (findGoal("from_other_device")) throw new Error("setup: this device already knows the record");
+  const waiting = await store.clearAllData();
+  const recs = await cloudRecords(M, "savings");
+  const l = await ledger(M);
+  return waiting === 0 && recs.length === 0 && !(await cloudFiles(M)).f_other && l.usedBytes === 0 && l.fileCount === 0;
+});
+await check("cloud consistent", () => consistent(M));
+
+await check("Import on a stale device replaces the other device's new record too, and only then deletes its image (P2)", async () => {
+  await saveGoalWithImage("keep1", img(25_000, "m"));
+  await settle();
+  const { json: backupM } = await store.exportBackup();
+  await otherDevice.uploadImage(M, "f_other2", img(30_000, "Y"), "other2");
+  await otherDevice.saveRecord(M, "other2", "file:f_other2");
+  const err = await store.importData(backupM);
+  if (err) throw new Error(err);
+  await settle();
+  const ids = (await cloudRecords(M, "savings")).map((r) => r.id).sort().join();
+  const restored = JSON.parse(backupM).savings.every((g) => store.resolveImageSrc(findGoal(g.id)?.image) === g.image);
+  return ids === "keep1" && !(await cloudFiles(M)).f_other2 && restored;
+});
+await check("cloud consistent", () => consistent(M));
+
+const ageQueue = (acc, ms) =>
+  storage.setItem(`mylifehub:file-cleanup:${acc.uid}`, JSON.stringify(queueOf(acc).map((e) => ({ ...e, at: e.at - ms }))));
+async function danglingRecords(acc) {
+  const fs = await cloudFiles(acc);
+  return (await cloudRecords(acc, "savings")).filter((r) => quota.fileIdFromRef(r.image) && !fs[quota.fileIdFromRef(r.image)]).map((r) => r.id);
+}
+await check("Clear All racing another device's new item: its just-uploaded image is kept, not deleted (R1)", async () => {
+  await saveGoalWithImage("before_r1", img(10_000, "t"));
+  await settle();
+  // The other device has uploaded the image of a new item; the item itself isn't saved yet.
+  await otherDevice.uploadImage(M, "f_inflight", img(18_000, "X"), "inflight_rec");
+  const waiting = await store.clearAllData();
+  const keptAtFirst = Boolean((await cloudFiles(M)).f_inflight);
+  const deferred = queueOf(M).find((e) => e.id === "f_inflight")?.reason === "upload-unconfirmed";
+  const ownImageGone = (await cloudRecords(M, "savings")).length === 0 && Object.keys(await cloudFiles(M)).length === 1;
+  await otherDevice.saveRecord(M, "inflight_rec", "file:f_inflight"); // the item arrives
+  ageQueue(M, 11 * 60 * 1000); // the grace period has passed
+  await store.processCleanupQueue();
+  return waiting === 1 && keptAtFirst && deferred && ownImageGone && Boolean((await cloudFiles(M)).f_inflight) && queueOf(M).length === 0 && (await danglingRecords(M)).length === 0;
+});
+await check("…if the other device's item never arrives, the image is deleted after the grace period", async () => {
+  await otherDevice.uploadImage(M, "f_abandoned", img(8_000, "Q"), "never_saved");
+  // This Clear All also removes the item that arrived above, and then its image.
+  const waiting = await store.clearAllData();
+  const keptForNow = Boolean((await cloudFiles(M)).f_abandoned) && !(await cloudFiles(M)).f_inflight;
+  ageQueue(M, 11 * 60 * 1000);
+  const r = await store.processCleanupQueue();
+  const l = await ledger(M);
+  return waiting === 1 && keptForNow && r.deleted === 1 && Object.keys(await cloudFiles(M)).length === 0 && l.usedBytes === 0 && l.fileCount === 0;
+});
+await check("cloud consistent", () => consistent(M));
+
+await check("another device replacing an image in place while this device deletes it: the new picture is kept (R2)", async () => {
+  const g = await saveGoalWithImage("r2item", img(11_000, "u"));
+  await settle();
+  const fileId = quota.fileIdFromRef(g.image);
+  // This device removes the image: the file is queued for deletion …
+  const next = await store.saveItemImage({ parentKind: "savings", parentId: "r2item", prevImage: g.image, nextImage: undefined, label: "r2" });
+  store.upsert("savings", { ...g, image: next });
+  await store.flushCloudSync();
+  // … while the other device, still showing the old picture, replaces it in place with a new one,
+  // and this device's cleanup runs before the other device's item is saved.
+  const newer = img(12_000, "v");
+  await otherDevice.uploadImage(M, fileId, newer, "r2item");
+  await store.processCleanupQueue();
+  await otherDevice.saveRecord(M, "r2item", g.image, { createdAt: g.createdAt });
+  const f = (await cloudFiles(M))[fileId];
+  return Boolean(f) && "data:image/jpeg;base64," + f.data === newer && (await danglingRecords(M)).length === 0 && !queueOf(M).some((e) => e.id === fileId);
+});
+await check("…while an unchanged queued image is still deleted as before", async () => {
+  const g = await saveGoalWithImage("r2plain", img(9_000, "w"));
+  await settle();
+  const fileId = quota.fileIdFromRef(g.image);
+  const next = await store.saveItemImage({ parentKind: "savings", parentId: "r2plain", prevImage: g.image, nextImage: undefined, label: "r2" });
+  store.upsert("savings", { ...g, image: next });
+  await settle();
+  return !(await cloudFiles(M))[fileId] && !queueOf(M).some((e) => e.id === fileId);
+});
+await check("cloud consistent", () => consistent(M));
+
+await check("an image that only another device's record uses is never deleted by this device (Settings delete)", async () => {
+  // This device knows the file (loaded at sign-in, unlinked then) but not the record saved later.
+  await otherDevice.uploadImage(M, "f_shared", img(15_000, "W"), "other3");
+  await reSignIn(M);
+  await otherDevice.saveRecord(M, "other3", "file:f_shared");
+  if (findGoal("other3") || !store.getStorageState().files.f_shared) throw new Error("setup");
+  const outcome = await store.deleteUploadedFile("f_shared");
+  const rec = (await cloudRecords(M, "savings")).find((r) => r.id === "other3");
+  return outcome === "in-use" && Boolean((await cloudFiles(M)).f_shared) && rec?.image === "file:f_shared" && !queueOf(M).some((e) => e.id === "f_shared");
+});
+await check("…nor by the cleanup of unlinked images (manual Clean up, even with no grace period)", async () => {
+  await store.sweepUnlinkedFiles(0);
+  await store.processCleanupQueue();
+  return Boolean((await cloudFiles(M)).f_shared);
+});
+await check("…nor when a stale queue entry for it is processed", async () => {
+  storage.setItem(`mylifehub:file-cleanup:${M.uid}`, JSON.stringify([{ id: "f_shared", reason: "released", at: Date.now() - 86_400_000 }]));
+  const r = await store.processCleanupQueue();
+  return r.deleted === 0 && Boolean((await cloudFiles(M)).f_shared) && queueOf(M).length === 0;
+});
+await check("…and if the cloud records can't be read, nothing is deleted (kept queued for later)", async () => {
+  await otherDevice.uploadImage(M, "f_unused", img(5_000, "V"), "nowhere");
+  await reSignIn(M);
+  await disableNetwork(M.db);
+  storage.setItem(`mylifehub:file-cleanup:${M.uid}`, JSON.stringify([{ id: "f_unused", reason: "released", at: Date.now() }]));
+  const offline = await store.processCleanupQueue();
+  await enableNetwork(M.db);
+  const kept = Boolean((await cloudFiles(M)).f_unused);
+  const online = await store.processCleanupQueue();
+  return offline.deleted === 0 && kept && online.deleted === 1 && !(await cloudFiles(M)).f_unused;
+});
+await check("cloud consistent", () => consistent(M));
+
+await check("Import while offline is refused and changes nothing", async () => {
+  const { json } = await store.exportBackup();
+  const before = JSON.stringify(store.getState().savings);
+  const filesBefore = Object.keys(await cloudFiles(M)).sort().join();
+  await disableNetwork(M.db);
+  const err = await store.importData(json);
+  const unchanged = JSON.stringify(store.getState().savings) === before;
+  await enableNetwork(M.db);
+  await settle();
+  return typeof err === "string" && err.includes("nothing was changed") && unchanged && Object.keys(await cloudFiles(M)).sort().join() === filesBefore;
+});
+await check("cloud consistent", () => consistent(M));
+
+console.log("\n[L13] Export includes images uploaded from another device after this one signed in (L1)");
+await check("an image the other device replaced in place is exported as its NEW data", async () => {
+  const g = await saveGoalWithImage("exp1", img(12_000, "p"));
+  await settle();
+  const fileId = quota.fileIdFromRef(g.image);
+  const newer = img(13_000, "q");
+  await otherDevice.uploadImage(M, fileId, newer, "exp1"); // in-place replacement, same file id
+  const { json, missingImages } = await store.exportBackup();
+  return missingImages === 0 && JSON.parse(json).savings.find((x) => x.id === "exp1")?.image === newer;
+});
+await check("an image uploaded elsewhere for a record this device has but whose file it never loaded is embedded", async () => {
+  const data = img(14_000, "r");
+  await otherDevice.uploadImage(M, "f_late", data, "late");
+  store.upsert("savings", goal("late", { image: "file:f_late" })); // the record arrives, the file isn't loaded
+  if (store.getStorageState().files.f_late) throw new Error("setup: file already loaded");
+  const stale = JSON.parse(store.exportData()).savings.find((x) => x.id === "late")?.image;
+  const { json, missingImages } = await store.exportBackup();
+  const img2 = JSON.parse(json).savings.find((x) => x.id === "late")?.image;
+  const all = JSON.parse(json);
+  const noRefs = ["savings", "wishlist", "goals"].every((k) => all[k].every((x) => !String(x.image ?? "").startsWith("file:")));
+  return stale === undefined && img2 === data && missingImages === 0 && noRefs;
+});
+await check("…a restore of that backup elsewhere shows the image (round trip through a new account)", async () => {
+  const { json } = await store.exportBackup();
+  const N = await account("nico");
+  await signIn(N);
+  const err = await store.importData(json);
+  if (err) throw new Error(err);
+  await settle();
+  const ok = store.resolveImageSrc(findGoal("late")?.image) === img(14_000, "r") && (await consistent(N)) !== undefined;
+  await terminate(N.db).catch(() => {});
+  await signIn(M);
+  return ok;
+});
+await check("export while offline with an image this device hasn't loaded is refused (no incomplete backup)", async () => {
+  await otherDevice.uploadImage(M, "f_late2", img(9_000, "s"), "late2");
+  store.upsert("savings", goal("late2", { image: "file:f_late2" }));
+  await settle();
+  await disableNetwork(M.db);
+  let refused = false;
+  try {
+    await store.exportBackup();
+  } catch (e) {
+    refused = e instanceof store.BackupIncompleteError;
+  }
+  await enableNetwork(M.db);
+  return refused;
+});
+await check("export while offline with every image already loaded still works", async () => {
+  await store.exportBackup(); // loads everything
+  await disableNetwork(M.db);
+  let ok = false;
+  try {
+    const { json, missingImages } = await store.exportBackup();
+    ok = missingImages === 0 && JSON.parse(json).savings.every((x) => !String(x.image ?? "").startsWith("file:"));
+  } finally {
+    await enableNetwork(M.db);
+  }
+  return ok;
+});
+await check("a record pointing at an image that no longer exists anywhere is exported without it, and counted", async () => {
+  store.upsert("savings", goal("ghost", { image: "file:f_never_existed" }));
+  const { json, missingImages } = await store.exportBackup();
+  const ghost = JSON.parse(json).savings.find((x) => x.id === "ghost");
+  store.remove("savings", "ghost");
+  await settle();
+  return missingImages === 1 && ghost && ghost.image === undefined;
+});
+await check("cloud consistent", () => consistent(M));
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 await store.clearAuthenticatedSession().catch(() => {});
-for (const acc of [A, R]) await terminate(acc.db).catch(() => {});
+for (const acc of [A, R, M]) await terminate(acc.db).catch(() => {});
 process.exit(fail ? 1 : 0);

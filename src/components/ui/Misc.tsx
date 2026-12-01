@@ -159,7 +159,7 @@ export function ImagePicker({
   const onFile = async (f?: File) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) return setError("Choose an image file (JPG, PNG, WebP or GIF).");
-    if (f.size > 12 * 1024 * 1024) return setError("That image is over 12 MB. Choose a smaller one.");
+    if (f.size > 12 * 1024 * 1024) return setError("That image is over 12 MiB. Choose a smaller one.");
     setBusy(true);
     setError(null);
     try {
@@ -243,7 +243,7 @@ export function ImagePicker({
               <ImagePlus size={22} className="text-primary" />
               <span className="font-medium">{busy ? "Preparing image…" : "Choose or drop an image"}</span>
               <span className="text-soft text-xs">
-                Counts toward your 5 MB cloud quota ({formatFileSize(availableForItem)} left)
+                Counts toward your account's 5 MiB cloud image allowance ({formatFileSize(availableForItem)} left)
               </span>
             </button>
           ) : (

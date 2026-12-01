@@ -22,10 +22,22 @@ const fakeToken = (uid) =>
   })}.`;
 
 // Files store the base64 payload only, and sizeBytes is the ACTUAL image size it decodes to.
-/** A base64 payload that decodes to exactly `bytes` bytes. */
-function makeImageData(bytes) {
-  const r = bytes % 3;
-  return "A".repeat(Math.floor(bytes / 3) * 4) + (r === 1 ? "AA==" : r === 2 ? "AAA=" : "");
+/** File signatures ("magic bytes") of the supported image types; the rules check them. */
+const IMAGE_SIGNATURES = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  gif: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+  webp: [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+};
+/** Base64 of an image of the given type that is exactly `bytes` bytes; `seed` makes the content distinct. */
+function imagePayload(bytes, mime = "jpeg", seed = "A") {
+  const buf = Buffer.alloc(bytes, seed.charCodeAt(0));
+  Buffer.from(IMAGE_SIGNATURES[mime]).copy(buf, 0, 0, Math.min(bytes, IMAGE_SIGNATURES[mime].length));
+  return buf.toString("base64");
+}
+/** A JPEG base64 payload that decodes to exactly `bytes` bytes. */
+function makeImageData(bytes, mime = "jpeg") {
+  return imagePayload(bytes, mime);
 }
 /** Actual bytes a base64 payload decodes to. */
 function decodedLen(payload) {
@@ -39,12 +51,12 @@ function makeDataUrl(bytes) {
 
 const createdAtFixed = new Date().toISOString();
 
-function fileFields(uid, fileId, data, parentKind = "savings", parentId = "item_1", sizeBytes = decodedLen(data)) {
+function fileFields(uid, fileId, data, parentKind = "savings", parentId = "item_1", sizeBytes = decodedLen(data), mimeType = "image/jpeg") {
   return {
     id: { stringValue: fileId },
     uid: { stringValue: uid },
     name: { stringValue: `Photo ${fileId}` },
-    mimeType: { stringValue: "image/jpeg" },
+    mimeType: { stringValue: mimeType },
     data: { stringValue: data },
     sizeBytes: { integerValue: String(sizeBytes) },
     parentKind: { stringValue: parentKind },
@@ -83,12 +95,12 @@ async function readDoc(uid, relPath) {
   return { status: res.status, text: await res.text() };
 }
 
-function uploadBatch(uid, fileId, data, usedAfter, countAfter, op = "create", sizeOverride, parentKind = "savings") {
+function uploadBatch(uid, fileId, data, usedAfter, countAfter, op = "create", sizeOverride, parentKind = "savings", mimeType = "image/jpeg") {
   return [
     {
       update: {
         name: docPath(`users/${uid}/files/${fileId}`),
-        fields: fileFields(uid, fileId, data, parentKind, "parent_1", sizeOverride ?? decodedLen(data)),
+        fields: fileFields(uid, fileId, data, parentKind, "parent_1", sizeOverride ?? decodedLen(data), mimeType),
       },
       updateTransforms: [{ fieldPath: "syncedAt", setToServerValue: "REQUEST_TIME" }],
     },
@@ -578,3 +590,37 @@ assert.equal(t18.status, 403, "T18 second file smuggled next to a paid one refus
 const t18Wrong = await commitWrites("userD", [fileWrite("userD", "d_x", makeImageData(1_000)), ledgerWrite("userD", usedD + 1_000, countD + 1, "create", "d_y")]);
 assert.equal(t18Wrong.status, 403, "T18 counter naming a different file refused");
 console.log("PASS T18: Smuggled and mislabelled file writes refused");
+
+// ---------------------------------------------------------------------------
+// T19: The content must really be an image of the declared type (its file signature).
+// ---------------------------------------------------------------------------
+let usedF = 0, countF = 0;
+for (const mime of ["jpeg", "png", "gif", "webp"]) {
+  const data = makeImageData(5_000, mime);
+  const r = await commitWrites("userF", uploadBatch("userF", `f_${mime}`, data, usedF + 5_000, countF + 1, "create", undefined, "savings", `image/${mime}`));
+  assert.equal(r.status, 200, `T19 valid ${mime} accepted: ${r.text}`);
+  usedF += 5_000;
+  countF += 1;
+}
+const textBytes = Buffer.alloc(300, ".");
+textBytes.write("plain text, not an image at all");
+const riffWave = Buffer.alloc(300, 0);
+riffWave.write("RIFF\0\0\0\0WAVEfmt ", "latin1");
+for (const [label, data, mime] of [
+  ["text labelled PNG", textBytes.toString("base64"), "image/png"],
+  ["text labelled JPEG", textBytes.toString("base64"), "image/jpeg"],
+  ["PNG content labelled JPEG", makeImageData(300, "png"), "image/jpeg"],
+  ["JPEG content labelled PNG", makeImageData(300, "jpeg"), "image/png"],
+  ["GIF content labelled WebP", makeImageData(300, "gif"), "image/webp"],
+  ["WebP content labelled GIF", makeImageData(300, "webp"), "image/gif"],
+  ["RIFF audio (not WebP) labelled WebP", riffWave.toString("base64"), "image/webp"],
+]) {
+  const r = await commitWrites("userF", uploadBatch("userF", "f_bad", data, usedF + 300, countF + 1, "create", undefined, "savings", mime));
+  assert.equal(r.status, 403, `T19 ${label} must be refused`);
+}
+// Replacing a valid image with mismatched content is refused too, and the limits still apply.
+const t19Replace = await commitWrites("userF", uploadBatch("userF", "f_jpeg", makeImageData(5_000, "png"), usedF, countF, "replace", undefined, "savings", "image/jpeg"));
+assert.equal(t19Replace.status, 403, "T19 replacing a JPEG with PNG content still labelled JPEG must be refused");
+const t19Big = await commitWrites("userF", uploadBatch("userF", "f_big_png", makeImageData(750_003, "png"), usedF + 750_003, countF + 1, "create", undefined, "savings", "image/png"));
+assert.equal(t19Big.status, 403, "T19 a valid PNG over 750,000 bytes is still refused");
+console.log("PASS T19: Valid JPEG/PNG/GIF/WebP accepted; non-image content and MIME mismatches refused (403)");
