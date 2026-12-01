@@ -19,10 +19,11 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import moonSticker from "../../IMAGE/STICKER BACKGROUND/moon.png";
-import sunSticker from "../../IMAGE/STICKER BACKGROUND/sun.png";
+import cloudSticker from "../../IMAGE/STICKER BACKGROUND/new/mylifehub_cloud.png";
+import moonSticker from "../../IMAGE/STICKER BACKGROUND/new/mylifehub_moon.png";
+import sunSticker from "../../IMAGE/STICKER BACKGROUND/new/mylifehub_sun.png";
 import { useEditor } from "../components/forms/EditorContext";
-import { Cloud, Flower, MoodFace, Sparkle } from "../components/illustrations/Shapes";
+import { Flower, MoodFace, Sparkle } from "../components/illustrations/Shapes";
 import { Checkbox } from "../components/ui/Controls";
 import { useToast } from "../components/ui/Feedback";
 import { EmptyState, IconBadge, SoftImage, Tag } from "../components/ui/Misc";
@@ -158,9 +159,45 @@ function SeeAll({ to, label = "See all" }: { to: string; label?: string }) {
 /* 1. Living Sky Greeting Hero                                         */
 /* ------------------------------------------------------------------ */
 
-function GreetingSticker({ isDay, className }: { isDay: boolean; className?: string }) {
+const defaultGetNow = () => new Date();
+
+/** Tracks the user's local device clock and ticks cleanly on every minute boundary without reload. */
+export function useLocalClock(getNow: () => Date = defaultGetNow): Date {
+  const [now, setNow] = useState<Date>(() => getNow());
+  useEffect(() => {
+    let timer = 0;
+    const schedule = () => {
+      const d = getNow();
+      setNow(d);
+      const msToNextMinute = 60_000 - (d.getSeconds() * 1000 + d.getMilliseconds()) + 50;
+      timer = window.setTimeout(schedule, msToNextMinute);
+    };
+    const d0 = getNow();
+    timer = window.setTimeout(schedule, 60_000 - (d0.getSeconds() * 1000 + d0.getMilliseconds()) + 50);
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        window.clearTimeout(timer);
+        schedule();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", schedule);
+    };
+  }, [getNow]);
+  return now;
+}
+
+export function GreetingSticker({ isDay, className }: { isDay: boolean; className?: string }) {
   return (
-    <div className={cx("relative aspect-square select-none", className)} aria-hidden>
+    <div
+      className={cx("relative aspect-square select-none", className)}
+      data-sticker={isDay ? "sun" : "moon"}
+      aria-hidden
+    >
       <div key={isDay ? "sun" : "moon"} className="home-sticker-enter size-full">
         <img
           src={isDay ? sunSticker : moonSticker}
@@ -176,34 +213,31 @@ function GreetingSticker({ isDay, className }: { isDay: boolean; className?: str
   );
 }
 
-function Greeting() {
+/**
+ * The greeting's cloud artwork, shown day and night beside the Sun/Moon sticker. The box keeps the
+ * size and position of the earlier drawn cloud (width × 0.62), so the layout and the sway/parallax
+ * animations on `home-sky-cloud-*` are unchanged; the artwork's cloud body is ~70% of the image
+ * width, so the image is scaled up and centred to fill that box.
+ */
+function SkyCloud({ size, className }: { size: number; className?: string }) {
+  const art = size / 0.7;
+  return (
+    <span className={cx("block select-none", className)} style={{ width: size, height: size * 0.62 }} data-cloud aria-hidden>
+      <img
+        src={cloudSticker}
+        alt=""
+        draggable={false}
+        className="pointer-events-none absolute top-1/2 left-1/2 max-w-none -translate-x-1/2 -translate-y-1/2 select-none"
+        style={{ width: art, height: art }}
+      />
+    </span>
+  );
+}
+
+export function Greeting(props?: { getNow?: () => Date }) {
   const s = useAppState();
   const edit = useEditor();
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    let timer = 0;
-    const schedule = () => {
-      const d = new Date();
-      setNow(d);
-      const msToNextMinute = 60_000 - (d.getSeconds() * 1000 + d.getMilliseconds()) + 50;
-      timer = window.setTimeout(schedule, msToNextMinute);
-    };
-    const d0 = new Date();
-    timer = window.setTimeout(schedule, 60_000 - (d0.getSeconds() * 1000 + d0.getMilliseconds()) + 50);
-    const onVis = () => {
-      if (document.visibilityState === "visible") {
-        window.clearTimeout(timer);
-        schedule();
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("focus", schedule);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("focus", schedule);
-    };
-  }, []);
+  const now = useLocalClock(props?.getNow ?? defaultGetNow);
 
   const tod = timeOfDay(now);
   const isDay = isDaytimeHour(now);
@@ -240,15 +274,14 @@ function Greeting() {
     }[tod];
 
   const night = tod === "night" || dark;
-  const cloud = dark ? "rgb(255 255 255 / .16)" : "rgb(255 255 255 / .78)";
   const subInk = night ? "text-white/80" : "text-[color-mix(in_srgb,var(--c-text)_74%,transparent)]";
 
   return (
     <section className="glass relative h-full overflow-hidden !border-transparent" style={{ background: sky }}>
       {/* Layered sky scene positioned in open air away from the sticker and cards */}
       <div className="pointer-events-none absolute inset-0 z-[1]" aria-hidden>
-        <Cloud size={118} className="home-sky-cloud-1 absolute bottom-5 left-[46%] -translate-x-1/2 opacity-65 max-md:hidden" color={cloud} />
-        <Cloud size={76} className="home-sky-cloud-2 absolute top-[48%] left-[52%] opacity-50 max-sm:top-auto max-sm:right-4 max-sm:bottom-[112px] max-sm:left-auto max-sm:opacity-45" color={cloud} />
+        <SkyCloud size={118} className={cx("home-sky-cloud-1 absolute bottom-5 left-[46%] -translate-x-1/2 opacity-65 max-md:hidden", dark && "!opacity-30")} />
+        <SkyCloud size={76} className={cx("home-sky-cloud-2 absolute top-[48%] left-[52%] opacity-50 max-sm:top-auto max-sm:right-4 max-sm:bottom-[112px] max-sm:left-auto max-sm:opacity-45", dark && "!opacity-25")} />
         {(!isDay || night) &&
           [
             [16, 16],
