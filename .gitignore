@@ -18,6 +18,8 @@ serviceAccountKey.json
 service-account*.json
 *.pem
 *.key
+# Vercel CLI project link (created by `vercel link`)
+.vercel
 
 
 # Firebase CLI / emulator files

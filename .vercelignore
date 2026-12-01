@@ -1,0 +1,19 @@
+# The Vercel CLI uploads this folder as it is and does not read .gitignore, so the same local-only
+# and secret files are listed here. Firebase settings come from the Vercel project's environment
+# variables, never from a local .env file.
+.env
+.env.*
+*.local
+node_modules
+dist
+*.tsbuildinfo
+serviceAccountKey.json
+service-account*.json
+*.pem
+*.key
+.firebase/
+*-debug.log*
+hs_err_pid*.log
+replay_pid*.log
+tests/.output/
+wip/
