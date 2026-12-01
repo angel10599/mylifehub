@@ -17,13 +17,14 @@ import {
   Target,
   Wallet,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Logo, Sparkle } from "../components/illustrations/Shapes";
 import { Ambient } from "../components/shell/Ambient";
 import { parseMoney } from "../components/ui/Controls";
 import { useToast } from "../components/ui/Feedback";
+import { LoadingScreen, WorkspaceErrorScreen } from "../components/ui/LoadingScreen";
 import { Select } from "../components/ui/Overlay";
 import {
   ONBOARDING_ACTIVITIES,
@@ -31,7 +32,7 @@ import {
   ONBOARDING_REMINDERS,
   createInitialOnboardingProfile,
 } from "../data/onboarding";
-import { useAppState } from "../data/store";
+import { describeLoadError, useAppState } from "../data/store";
 import type {
   OnboardingActivity,
   OnboardingProfile,
@@ -104,6 +105,30 @@ function currencySymbolFor(code: string): string {
   }
 }
 
+/** Title and subtitle of each onboarding question. */
+const STEP_META = [
+  {
+    title: "What is your main reason for using MyLifeHub?",
+    subtitle: "We'll highlight the tools that matter most to you on Home.",
+  },
+  {
+    title: "What is your estimated monthly income or allowance?",
+    subtitle: "Optional — helps give context when planning your budget and savings.",
+  },
+  {
+    title: "How much do you usually want to spend monthly?",
+    subtitle: "Sets your monthly budget gauge so you can pace spending comfortably.",
+  },
+  {
+    title: "What financial activities do you want to track?",
+    subtitle: "Choose everything you want to keep an eye on.",
+  },
+  {
+    title: "When would you like to receive reminders?",
+    subtitle: "Pick the gentle heads-ups you find most helpful.",
+  },
+];
+
 export default function OnboardingPage() {
   const { user, onboarding, saveOnboardingProgress, completeOnboarding } = useAuth();
   const appSettings = useAppState().settings;
@@ -131,6 +156,13 @@ export default function OnboardingPage() {
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Latest draft, so answers are saved outside React's state updater (not during render). */
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  /** Setup of a new account failed: the answers to retry with, and why it failed. */
+  const [setupFailed, setSetupFailed] = useState<{ draft: OnboardingProfile; message: string } | null>(null);
 
   // Sync if async hydration finished cleanly
   useEffect(() => {
@@ -150,6 +182,23 @@ export default function OnboardingPage() {
     return <Navigate to="/" replace />;
   }
 
+  // Finishing setup: the account's workspace and answers are being saved. The cat stays until
+  // that is actually done, then the Dashboard opens; on failure, a clear error with Try again.
+  if (!isEditing && saving) {
+    return <LoadingScreen fullScreen label="Setting up your little space..." />;
+  }
+  if (!isEditing && setupFailed) {
+    return (
+      <WorkspaceErrorScreen
+        title="We couldn't finish setting up your space"
+        message={setupFailed.message}
+        onRetry={() => void finishSetup(setupFailed.draft)}
+        onBack={() => setSetupFailed(null)}
+        backLabel="Back to questions"
+      />
+    );
+  }
+
   const activeCurrency = draft.currency ?? appSettings.currency ?? "PHP";
   const symbol = currencySymbolFor(activeCurrency);
   const step = Math.max(0, Math.min(TOTAL_STEPS - 1, draft.currentStep));
@@ -157,13 +206,12 @@ export default function OnboardingPage() {
 
   const commitDraft = (updater: (prev: OnboardingProfile) => OnboardingProfile) => {
     setError(null);
-    setDraft((prev) => {
-      const next = updater(prev);
-      if (!isEditing) {
-        saveOnboardingProgress(next);
-      }
-      return next;
-    });
+    const next = updater(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+    if (!isEditing) {
+      saveOnboardingProgress(next);
+    }
   };
 
   const goToStep = (targetStep: number) => {
@@ -293,6 +341,7 @@ export default function OnboardingPage() {
   const finishSetup = async (finalDraft: OnboardingProfile) => {
     setSaving(true);
     setError(null);
+    setSetupFailed(null);
     try {
       await completeOnboarding(finalDraft, {
         preserveExistingFinancial: isEditing && finalDraft.budgetStatus !== "entered",
@@ -303,7 +352,9 @@ export default function OnboardingPage() {
       });
       nav(isEditing ? "/settings" : "/", { replace: true });
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Could not save your preferences right now. Please try again.");
+      const message = describeLoadError(err, "save");
+      if (isEditing) setError(message);
+      else setSetupFailed({ draft: finalDraft, message });
     } finally {
       setSaving(false);
     }
@@ -401,31 +452,7 @@ export default function OnboardingPage() {
 
   const progressPct = ((step + 1) / TOTAL_STEPS) * 100;
 
-  const stepMeta = useMemo(
-    () => [
-      {
-        title: "What is your main reason for using MyLifeHub?",
-        subtitle: "We'll highlight the tools that matter most to you on Home.",
-      },
-      {
-        title: "What is your estimated monthly income or allowance?",
-        subtitle: "Optional — helps give context when planning your budget and savings.",
-      },
-      {
-        title: "How much do you usually want to spend monthly?",
-        subtitle: "Sets your monthly budget gauge so you can pace spending comfortably.",
-      },
-      {
-        title: "What financial activities do you want to track?",
-        subtitle: "Choose everything you want to keep an eye on.",
-      },
-      {
-        title: "When would you like to receive reminders?",
-        subtitle: "Pick the gentle heads-ups you find most helpful.",
-      },
-    ],
-    [],
-  );
+  const stepMeta = STEP_META;
 
   const currentMeta = stepMeta[step];
 

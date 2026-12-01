@@ -19,3 +19,20 @@ service-account*.json
 *.pem
 *.key
 
+
+# Firebase CLI / emulator files
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+database-debug.log*
+pubsub-debug.log*
+# Java crash reports (e.g. if the Firestore emulator runs out of memory)
+hs_err_pid*.log
+replay_pid*.log
+
+# Test output (screenshots, logs, browser profiles)
+tests/.output/
+
+# Paused work kept locally, never committed (see wip/account-deletion/README.md)
+wip/

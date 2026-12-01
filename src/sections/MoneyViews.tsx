@@ -14,7 +14,7 @@ import {
   TriangleExclamationPoint,
   Wallet,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { MoneyInput, parseMoney } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
@@ -27,7 +27,7 @@ import { Countdown } from "../components/widgets/shared";
 import { BILL_CATS, EXPENSE_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, metaOptions, withAll, withCounts } from "../data/options";
 import { BILL_STATUS_LABEL, billStatus, financeSummary, offsetLabel, spendingSeriesForMonth, type BillStatus } from "../data/selectors";
-import { nextDate, payBill, remove, reopenBill, updateSettings, useAppState } from "../data/store";
+import { nextDate, payBill, remove, reopenBill, setMonthBudget, useAppState } from "../data/store";
 import type { Bill, BillCategory } from "../data/types";
 import { addDays, addMonths, compareDeadlines, formatDate, formatFull, formatTime, fromISO, monthLabel, todayISO, weekdayShort } from "../lib/date";
 import { cx, money } from "../lib/format";
@@ -354,21 +354,29 @@ export function SpendingView() {
   const toast = useToast();
   const today = todayISO();
   const [month, setMonth] = useState(today.slice(0, 8) + "01");
-  const [budget, setBudget] = useState(s.settings.monthlyBudget > 0 ? String(s.settings.monthlyBudget) : "");
   const key = month.slice(0, 7);
+  const isCurrentMonth = key === today.slice(0, 7);
   const f = useMemo(
-    () => financeSummary(s, key === today.slice(0, 7) ? today : addDays(addMonths(month, 1), -1)),
-    [s, month, key, today],
+    () => financeSummary(s, isCurrentMonth ? today : addDays(addMonths(month, 1), -1)),
+    [s, month, isCurrentMonth, today],
   );
   const trendSeries = useMemo(() => spendingSeriesForMonth(s, key), [s, key]);
 
+  // Each month has its own budget; this screen shows and edits the month being viewed.
+  const monthBudget = f.budget;
+  const [budget, setBudget] = useState(monthBudget > 0 ? String(monthBudget) : "");
+  useEffect(() => {
+    setBudget(monthBudget > 0 ? String(monthBudget) : "");
+  }, [key, monthBudget]);
+
   const spent = f.spent;
-  const hasBudget = s.settings.monthlyBudget > 0;
-  const pct = hasBudget ? (spent / s.settings.monthlyBudget) * 100 : 0;
-  const remaining = s.settings.monthlyBudget - spent;
+  const hasBudget = monthBudget > 0;
+  const pct = hasBudget ? (spent / monthBudget) * 100 : 0;
+  const remaining = monthBudget - spent;
   const cats = Object.entries(f.byCategory).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...cats.map(([, v]) => v));
-  const over = hasBudget && spent > s.settings.monthlyBudget;
+  const over = hasBudget && spent > monthBudget;
+  const monthName = monthLabel(month);
 
   return (
     <div className="grid gap-5">
@@ -380,7 +388,7 @@ export function SpendingView() {
             Total budget
           </p>
           <p className="num mt-1.5 text-[1.55rem] leading-tight font-[560]">
-            {hasBudget ? money(s.settings.monthlyBudget, { decimals: false }) : "Not set"}
+            {hasBudget ? money(monthBudget, { decimals: false }) : "Not set"}
           </p>
           <p className="text-soft text-[0.76rem]">{monthLabel(month)}</p>
         </div>
@@ -440,8 +448,8 @@ export function SpendingView() {
               {!hasBudget
                 ? "No monthly spending target set yet."
                 : over
-                  ? `${money(spent - s.settings.monthlyBudget, { decimals: false })} over your budget`
-                  : `${money(s.settings.monthlyBudget - spent, { decimals: false })} left`}
+                  ? `${money(spent - monthBudget, { decimals: false })} over your budget`
+                  : `${money(monthBudget - spent, { decimals: false })} left`}
             </p>
           </div>
 
@@ -451,19 +459,22 @@ export function SpendingView() {
               e.preventDefault();
               const v = parseMoney(budget);
               if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
-              updateSettings({ monthlyBudget: v });
-              toast({ title: "Monthly budget saved", body: money(v) });
+              setMonthBudget(key, v);
+              toast({ title: `Budget for ${monthName} saved`, body: money(v) });
             }}
           >
             <label className="field-label !mb-0" htmlFor="budget">
-              Edit monthly budget
+              Budget for {monthName}
             </label>
             <div className="flex gap-2">
               <MoneyInput id="budget" value={budget} onChange={setBudget} />
-              <button type="submit" className="btn btn-tint" disabled={parseMoney(budget) === s.settings.monthlyBudget}>
+              <button type="submit" className="btn btn-tint" disabled={parseMoney(budget) === monthBudget}>
                 Save
               </button>
             </div>
+            <p className="text-soft text-[0.76rem]">
+              {isCurrentMonth ? "Next month starts with this amount. Past months keep their own budgets." : `Changes only ${monthName}. Other months keep their own budgets.`}
+            </p>
           </form>
 
           <div>

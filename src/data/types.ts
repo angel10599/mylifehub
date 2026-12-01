@@ -9,12 +9,8 @@ export type AlarmEventStatus = "upcoming" | "active" | "snoozed" | "missed" | "d
 
 export interface ReminderConfig {
   enabled: boolean;
-  /** Advance reminders in minutes before the scheduled date/time (e.g. 7200 = 5d, 1440 = 1d, 60 = 1h, 2 = 2m). */
+  /** Advance reminders in minutes before the scheduled date/time (e.g. 7200 = 5d, 1440 = 1d, 60 = 1h, 10 = 10m). */
   minutesBefore: number[];
-  /** Whether to trigger the prominent active alarm modal before the scheduled time. */
-  alarmEnabled: boolean;
-  /** Minutes before scheduled time to trigger the active alarm (default 2). */
-  alarmLeadMinutes: number;
   preset: AlarmPreset;
   soundEnabled: boolean;
   sound: AlarmTone;
@@ -37,6 +33,16 @@ export interface Task {
   createdAt: string;
   /** id of the next occurrence created when this recurring task was completed */
   spawnedId?: string;
+  /**
+   * Day of the month a monthly or yearly task repeats on, so a task due on the 31st returns
+   * to the 31st after shorter months. Ignored once the due date is moved to another day.
+   */
+  anchorDay?: number;
+  /**
+   * For completed tasks saved without a completion time: when their 30 days in Completed
+   * History started.
+   */
+  retainFrom?: string;
   reminder?: ReminderConfig;
 }
 export type TaskCategory = "personal" | "school" | "work" | "home" | "errands" | "health" | "other";
@@ -156,6 +162,8 @@ export interface WishItem {
   notes?: string;
   purchased: boolean;
   purchasedOn?: ISODate;
+  /** expense logged when this item was marked purchased */
+  expenseId?: string;
   createdAt: string;
 }
 
@@ -237,6 +245,10 @@ export interface AlarmInstanceState {
   key: string;
   status: AlarmEventStatus;
   snoozedUntil?: string;
+  /** Whether the active snooze came from the main scheduled-time alarm vs an advance alarm */
+  snoozedIsMain?: boolean;
+  /** Trigger key currently ringing (`main`, `adv:<mins>`, `snooze:<n>`) so modals stay open smoothly */
+  activeTriggerKey?: string;
   snoozeCount: number;
   firedTriggers: Record<string, true>;
   missedShown?: boolean;
@@ -306,7 +318,10 @@ export interface OnboardingProfile {
 export interface Settings {
   name: string;
   currency: string;
+  /** the current month's budget (0 = not set); mirrors `monthlyBudgets` for this month */
   monthlyBudget: number;
+  /** each month's own budget, keyed "YYYY-MM"; see data/budgets.ts */
+  monthlyBudgets?: Record<string, number>;
   weekStart: 0 | 1;
   dueSoonDays: number;
   motion: "system" | "lively" | "calm" | "off";

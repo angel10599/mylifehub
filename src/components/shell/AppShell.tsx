@@ -1,11 +1,11 @@
 import { Ellipsis, Lightbulb, Plus } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { markToasted, runRollover, useAppState } from "../../data/store";
+import { markToasted, runRollover, runTaskRetention, useAppState } from "../../data/store";
 import { todayISO } from "../../lib/date";
 import { useToast } from "../ui/Feedback";
-import { LoadingBloom } from "../ui/Misc";
 import { Modal } from "../ui/Overlay";
+import { PageSkeleton } from "../ui/Skeleton";
 import { Ambient } from "./Ambient";
 import { ALL_NAV, NAV_MAIN, isNavActive, useNotifications } from "./nav";
 import { AlarmManager } from "./AlarmManager";
@@ -155,6 +155,9 @@ export function AppShell() {
       if (todayISO() !== day) {
         day = todayISO();
         runRollover();
+      } else {
+        // Completed tasks leave Completed History 30 days after completion, to the minute.
+        runTaskRetention();
       }
     }, 60_000);
     return () => window.clearInterval(t);
@@ -175,8 +178,10 @@ export function AppShell() {
         <div className="main">
           <Topbar onSearch={() => setSearch(true)} />
           <main id="main" className="content" tabIndex={-1}>
-            <Suspense fallback={<LoadingBloom label="Opening" />}>
-              <div key={loc.pathname} className="page-enter">
+            {/* Keyed per page: a new boundary shows the page's skeleton right away while the page
+                loads, even during a router transition (pages already loaded render instantly). */}
+            <Suspense key={loc.pathname} fallback={<PageSkeleton path={loc.pathname} />}>
+              <div className="page-enter">
                 <Outlet />
               </div>
             </Suspense>

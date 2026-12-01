@@ -71,6 +71,28 @@
     align-items: center;
     min-width: 0;
   }
+  /* Inline cloud-sync status beside the page title ("Saving...", "Not synced") */
+  .nav-sync {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-left: 10px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--nav-fill);
+    color: var(--nav-ink);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0.75;
+    animation: fade-in 200ms ease-out;
+  }
+  .nav-sync.is-error {
+    background: color-mix(in srgb, #e5687e 13%, transparent);
+    color: #b9344c;
+    opacity: 1;
+  }
   .nav-title {
     min-width: 0;
     overflow: hidden;

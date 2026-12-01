@@ -67,8 +67,10 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  if (!loading && !hydrating && user) {
-    const destination = onboarding && !onboarding.completed ? "/onboarding" : redirectTo;
+  // Signed in: the route guard shows the loading screen while this account's data loads,
+  // then onboarding (new accounts) or the page they came for.
+  if (!loading && user) {
+    const destination = !hydrating && onboarding && !onboarding.completed ? "/onboarding" : redirectTo;
     return <Navigate to={destination} replace />;
   }
 

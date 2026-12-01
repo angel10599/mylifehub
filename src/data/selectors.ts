@@ -1,5 +1,6 @@
 import { addDays, daysUntil, formatDate, formatTime, relativeDay, startOfMonth, todayISO, type ISODate } from "../lib/date";
 import { money } from "../lib/format";
+import { budgetForMonth } from "./budgets";
 import { savedAmount } from "./store";
 import type { AppNotification, AppState, Bill, Goal, Reminder, SavingsGoal } from "./types";
 
@@ -70,6 +71,7 @@ export function financeSummary(s: AppState, today = todayISO()) {
   const spentExpenses = expensesThisMonth.reduce((a, e) => a + e.amount, 0);
   const spentBills = billPaymentsThisMonth.reduce((a, h) => a + h.amount, 0);
   const spent = spentExpenses + spentBills;
+  const budget = budgetForMonth(s.settings, month);
   const upcomingBills = s.bills.filter((b) => !b.paidAt && daysUntil(b.dueDate, today) <= 30);
   const upcomingTotal = upcomingBills.reduce((a, b) => a + b.amount, 0);
   const byCategory: Record<string, number> = {};
@@ -109,8 +111,8 @@ export function financeSummary(s: AppState, today = todayISO()) {
     spent,
     spentExpenses,
     spentBills,
-    budget: s.settings.monthlyBudget,
-    remaining: s.settings.monthlyBudget - spent,
+    budget,
+    remaining: budget - spent,
     upcomingBills,
     upcomingTotal,
     byCategory,
@@ -312,16 +314,17 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
       out.push({ id: `save-date:${g.id}:${g.targetDate}`, kind: "savings", title: `${g.name} target is ${relativeDay(g.targetDate, today).toLowerCase()}`, body: `${money(Math.max(0, g.target - savedAmount(g)))} left to reach it.`, at: at(addDays(g.targetDate, -14)), link: "/plans?tab=savings" });
   });
 
-  if (s.settings.budgetAlerts !== false && s.settings.monthlyBudget > 0) {
+  const monthBudget = budgetForMonth(s.settings, today.slice(0, 7));
+  if (s.settings.budgetAlerts !== false && monthBudget > 0) {
     const f = financeSummary(s, today);
-    const ratio = f.spent / s.settings.monthlyBudget;
+    const ratio = f.spent / monthBudget;
     const monthKey = today.slice(0, 7);
     if (ratio > 1) {
       out.push({
         id: `budget-limit:${monthKey}:100`,
         kind: "bill",
         title: "Monthly budget exceeded",
-        body: `You've spent ${money(f.spent, { decimals: false })} against your ${money(s.settings.monthlyBudget, { decimals: false })} target.`,
+        body: `You've spent ${money(f.spent, { decimals: false })} against your ${money(monthBudget, { decimals: false })} target.`,
         at: at(today, "08:30"),
         link: "/money?tab=spending",
         urgent: true,

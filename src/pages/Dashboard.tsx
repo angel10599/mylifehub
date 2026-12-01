@@ -32,7 +32,8 @@ import { agendaItems, type AgendaItem } from "../data/agenda";
 import { DEFAULT_WIDGETS } from "../data/mock";
 import { BILL_CATS, GOAL_CATS, MOODS, PRIORITY, TASK_CATS } from "../data/meta";
 import { financeSummary, goalProgress, savingsProgress } from "../data/selectors";
-import { patch, payBill, reopenBill, savedAmount, toggleTask, updateSettings, useAppState } from "../data/store";
+import { patch, payBill, reopenBill, savedAmount, setTaskCompleted, toggleTask, updateSettings, useAppState } from "../data/store";
+import { todayTaskProgress } from "../data/taskLifecycle";
 import type { Mood, WidgetId } from "../data/types";
 import { addDays, compareDeadlines, dayOfYear, daysUntil, formatDate, formatTime, fromISO, isDaytimeHour, relativeDay, timeOfDay, toISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
@@ -402,34 +403,38 @@ function TodayTasks() {
   const edit = useEditor();
   const toast = useToast();
   const today = todayISO();
-  const tasks = s.tasks
-    .filter((t) => t.dueDate && t.dueDate <= today && (!t.completed || (t.completedAt && toISO(new Date(t.completedAt)) === today) || t.dueDate === today))
-    .sort((a, b) => Number(a.completed) - Number(b.completed) || compareDeadlines({ date: a.dueDate, time: a.dueTime }, { date: b.dueDate, time: b.dueTime }) || PRIORITY[a.priority].rank - PRIORITY[b.priority].rank);
-  const done = tasks.filter((t) => t.completed).length;
-  const pct = tasks.length ? (done / tasks.length) * 100 : 0;
-  const allDone = tasks.length > 0 && done === tasks.length;
+  // Completed tasks leave this list at once (they're in Tasks › Completed) but still count
+  // toward today's progress.
+  const progress = todayTaskProgress(s.tasks, today);
+  const tasks = progress.open.sort(
+    (a, b) => compareDeadlines({ date: a.dueDate, time: a.dueTime }, { date: b.dueDate, time: b.dueTime }) || PRIORITY[a.priority].rank - PRIORITY[b.priority].rank,
+  );
+  const done = progress.done;
+  const total = progress.total;
+  const pct = total ? (done / total) * 100 : 0;
+  const allDone = total > 0 && done === total;
 
   return (
     <Panel title="Today's tasks" action={<SeeAll to="/tasks?tab=all" label="See all" />}>
       <div className="home-subtile mb-3 flex items-center gap-3.5 px-3.5 py-2.5">
-        <ProgressRing value={pct} size={56} stroke={6} color={allDone ? "#22a876" : "var(--c-primary)"} label={`${done} of ${tasks.length} done`}>
+        <ProgressRing value={pct} size={56} stroke={6} color={allDone ? "#22a876" : "var(--c-primary)"} label={`${done} of ${total} done`}>
           <span className="num text-[0.95rem] font-semibold">
-            {done}/{tasks.length}
+            {done}/{total}
           </span>
         </ProgressRing>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[0.95rem] font-semibold">
-            {tasks.length === 0 ? "A clear day" : allDone ? "All done for today" : `${tasks.length - done} to go`}
+            {total === 0 ? "A clear day" : allDone ? "All done for today" : `${total - done} to go`}
             {allDone && <Sparkles size={14} className="text-[#22a876]" />}
           </p>
           <p className="text-soft text-[0.78rem]">
-            {tasks.length === 0 ? "No overdue or today tasks." : allDone ? "Enjoy the rest of your day." : "Tick them off as you go."}
+            {total === 0 ? "No overdue or today tasks." : allDone ? "Enjoy the rest of your day." : "Tick them off as you go."}
           </p>
         </div>
       </div>
 
       {tasks.length === 0 ? (
-        <EmptyState art="note" compact title="Nothing due today" />
+        <EmptyState art="note" compact title={allDone ? "Everything's ticked off" : "Nothing due today"} />
       ) : (
         <ul className="-mx-1.5 mb-2 grid content-start gap-0.5">
           {tasks.slice(0, 5).map((t) => {
@@ -443,7 +448,12 @@ function TodayTasks() {
                     label={`Mark "${t.title}" ${t.completed ? "not done" : "done"}`}
                     onChange={() => {
                       const r = toggleTask(t.id);
-                      if (r.spawned) toast({ title: "Nice — next one scheduled", body: `${t.title} · ${formatDate(r.spawned.dueDate!)}` });
+                      if (!r.completed) return;
+                      toast({
+                        title: r.next?.dueDate ? "Nice — next one scheduled" : "Task completed",
+                        body: r.next?.dueDate ? `${t.title} · ${formatDate(r.next.dueDate)}` : `${t.title} moved to Completed.`,
+                        action: { label: "Undo", onClick: () => setTaskCompleted(t.id, false) },
+                      });
                     }}
                   />
                 </div>

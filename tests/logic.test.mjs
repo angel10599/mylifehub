@@ -1,0 +1,333 @@
+// Logic tests for task completion, repeats, 30-day history, alarms on reopen, per-month budgets
+// and wishlist purchases, run against the app's real TypeScript modules (store, selectors, alarm
+// engine) in Node. No Firebase involved. Run: npm run test:logic
+import { appModule, installBrowserGlobals, registerAppHooks } from "./support/hooks.mjs";
+
+registerAppHooks("./firebase-null.mjs");
+installBrowserGlobals();
+const src = appModule;
+
+const store = await src("data/store.ts");
+const life = await src("data/taskLifecycle.ts");
+const budgets = await src("data/budgets.ts");
+const sel = await src("data/selectors.ts");
+const alarms = await src("data/alarms.ts");
+const date = await src("lib/date.ts");
+
+let pass = 0, fail = 0;
+const failures = [];
+function check(label, fn) {
+  try {
+    const r = fn();
+    if (r === false) throw new Error("check returned false");
+    pass++;
+    console.log(`  PASS  ${label}${typeof r === "string" ? ` (${r})` : ""}`);
+  } catch (e) {
+    fail++;
+    failures.push(label);
+    console.log(`  FAIL  ${label} → ${e.message}`);
+  }
+}
+const eq = (a, b, what = "") => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+  return true;
+};
+
+const DAY = 86_400_000;
+const today = date.todayISO();
+const plus = (n) => date.addDays(today, n);
+const nowIso = () => new Date().toISOString();
+const base = () => store.getState();
+let seq = 0;
+const mkTask = (over = {}) => ({ id: `t-${++seq}`, title: `Task ${seq}`, priority: "medium", category: "personal", recurring: "none", completed: false, createdAt: nowIso(), ...over });
+const reset = (over = {}) =>
+  store.setState((s) => ({ ...s, tasks: [], expenses: [], wishlist: [], bills: [], savings: [], alarmStates: {}, alarmHistory: [], ...over }));
+const T = (id) => base().tasks.find((t) => t.id === id);
+
+// ------------------------------------------------------------------
+console.log("\n[1] Repeating tasks: next valid date");
+const next = life.nextTaskDueDate;
+check("daily, due today → tomorrow", () => eq(next(today, "daily", today), plus(1)));
+check("daily, overdue by 3 days → tomorrow (missed days skipped, never in the past)", () => eq(next(plus(-3), "daily", today), plus(1)));
+check("daily, completed early (due in 5 days) → the day after its due date", () => eq(next(plus(5), "daily", today), plus(6)));
+check("weekly, due Mon 2026-11-23, completed Sun 11-29 → Mon 11-30", () => eq(next("2026-11-23", "weekly", "2026-11-29"), "2026-11-30"));
+check("weekly, due Mon 11-23, completed Mon 11-30 → Mon 12-07 (after today)", () => eq(next("2026-11-23", "weekly", "2026-11-30"), "2026-12-07"));
+check("weekly, overdue by 5 weeks → next same weekday after today", () => eq(next("2026-10-26", "weekly", "2026-11-30"), "2026-12-07"));
+check("weekly, completed early → one week after its due date", () => eq(next("2026-12-04", "weekly", "2026-11-30"), "2026-12-11"));
+check("monthly Jan 31 → Feb 28 → Mar 31 → Apr 30 → May 31 (keeps the 31st)", () => {
+  let t = { dueDate: "2026-01-31", recurring: "monthly" };
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const n = life.nextOccurrenceTemplate(t, t.dueDate);
+    seen.push(n.dueDate);
+    t = { ...t, ...n };
+  }
+  return eq(seen, ["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]);
+});
+check("monthly on the 30th → Feb 28 in 2027, Feb 29 in 2028", () => {
+  const a = life.nextOccurrenceTemplate({ dueDate: "2027-01-30", recurring: "monthly" }, "2027-01-30");
+  const b = life.nextOccurrenceTemplate({ dueDate: "2028-01-30", recurring: "monthly" }, "2028-01-30");
+  return eq([a.dueDate, b.dueDate], ["2027-02-28", "2028-02-29"]);
+});
+check("monthly, due Jan 15, completed Apr 20 → May 15 (Feb–Apr skipped)", () => eq(next("2026-01-15", "monthly", "2026-04-20"), "2026-05-15"));
+check("monthly, due Jan 15, completed Apr 10 → Apr 15", () => eq(next("2026-01-15", "monthly", "2026-04-10"), "2026-04-15"));
+check("monthly, completed early → the month after its due date", () => eq(next("2026-12-15", "monthly", "2026-11-30"), "2027-01-15"));
+check("yearly Feb 29 2024 → 2025-02-28 → 2026-02-28 → 2027-02-28 → 2028-02-29", () => {
+  let t = { dueDate: "2024-02-29", recurring: "yearly" };
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const n = life.nextOccurrenceTemplate(t, t.dueDate);
+    seen.push(n.dueDate);
+    t = { ...t, ...n };
+  }
+  return eq(seen, ["2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"]);
+});
+check("yearly, overdue 3 years → next anniversary after today", () => eq(next("2023-06-10", "yearly", "2026-11-30"), "2027-06-10"));
+check("a task moved to another day is re-anchored there (anchor 31, moved to Feb 20 → Mar 20)", () =>
+  eq(life.nextOccurrenceTemplate({ dueDate: "2026-02-20", recurring: "monthly", anchorDay: 31 }, "2026-02-20").dueDate, "2026-03-20"));
+check("anchor kept while the due date is its short-month form (anchor 31 on Feb 28 → Mar 31)", () =>
+  eq(life.nextOccurrenceTemplate({ dueDate: "2026-02-28", recurring: "monthly", anchorDay: 31 }, "2026-02-28").dueDate, "2026-03-31"));
+
+// ------------------------------------------------------------------
+console.log("\n[2] Completing and reopening tasks (store.toggleTask)");
+reset();
+const plain = mkTask({ dueDate: today });
+store.upsert("tasks", plain);
+let r = store.toggleTask(plain.id);
+check("completing records completed + completion time, no copy for a one-off task", () => {
+  const t = T(plain.id);
+  const age = Date.now() - Date.parse(t.completedAt);
+  return t.completed && age >= 0 && age < 5000 && r.completed && !r.spawned && base().tasks.length === 1;
+});
+r = store.toggleTask(plain.id);
+check("reopening clears completion and the retention start", () => !T(plain.id).completed && !T(plain.id).completedAt && !T(plain.id).retainFrom && r.completed === false);
+
+reset();
+const daily = mkTask({ title: "Water plants", dueDate: plus(-3), recurring: "daily" });
+store.upsert("tasks", daily);
+r = store.toggleTask(daily.id);
+const copy1 = r.spawned;
+check("overdue daily task: next copy is due tomorrow, not in the past", () => eq(copy1?.dueDate, plus(1)));
+check("the completed task links to its next copy", () => T(daily.id).spawnedId === copy1.id);
+store.toggleTask(daily.id);
+check("reopening right away removes the untouched next copy", () => !T(copy1.id) && !T(daily.id).spawnedId && base().tasks.length === 1);
+r = store.toggleTask(daily.id);
+const copy2 = r.spawned;
+check("completing again creates exactly one next copy", () => base().tasks.filter((t) => !t.completed).length === 1 && T(daily.id).spawnedId === copy2.id);
+
+store.patch("tasks", copy2.id, { title: "Water plants (and the balcony ones)" });
+store.toggleTask(daily.id);
+check("reopening keeps a next copy the user edited", () => !!T(copy2.id) && T(daily.id).spawnedId === copy2.id);
+r = store.toggleTask(daily.id);
+check("…and completing again reuses it instead of adding another", () => !r.spawned && r.next?.id === copy2.id && base().tasks.length === 2);
+
+reset();
+const weekly = mkTask({ title: "Weekly review", dueDate: today, recurring: "weekly" });
+store.upsert("tasks", weekly);
+const w1 = store.toggleTask(weekly.id).spawned;
+const w2 = store.toggleTask(w1.id).spawned; // the next copy gets done too, and spawns its own
+store.toggleTask(weekly.id); // reopen the first one
+check("reopening keeps a next copy that was already completed", () => !!T(w1.id) && T(w1.id).completed && T(weekly.id).spawnedId === w1.id);
+r = store.toggleTask(weekly.id);
+check("…and completing again adds no duplicate occurrence", () => !r.spawned && base().tasks.filter((t) => t.title === "Weekly review").length === 3 && !!T(w2.id));
+
+reset();
+const cycle = mkTask({ title: "Daily stretch", dueDate: today, recurring: "daily" });
+store.upsert("tasks", cycle);
+for (let i = 0; i < 6; i++) store.toggleTask(cycle.id);
+check("six complete/reopen cycles leave no extra occurrences", () => base().tasks.length === 1 && !T(cycle.id).completed);
+store.toggleTask(cycle.id);
+check("…and a final completion leaves exactly one open next occurrence", () => base().tasks.filter((t) => !t.completed).length === 1);
+
+reset();
+const monthly = mkTask({ title: "Pay credit card", dueDate: "2026-01-31", recurring: "monthly" });
+store.upsert("tasks", monthly);
+const m1 = store.toggleTask(monthly.id).spawned;
+check("completed monthly copy stores its anchor day (31)", () => m1.anchorDay === 31 && m1.dueDate > today);
+
+reset();
+const undoMe = mkTask({ dueDate: today });
+store.upsert("tasks", undoMe);
+store.toggleTask(undoMe.id);
+store.setTaskCompleted(undoMe.id, false);
+check("Undo (setTaskCompleted false) reopens the task", () => !T(undoMe.id).completed);
+store.setTaskCompleted(undoMe.id, false);
+check("…and does nothing when it's already open", () => !T(undoMe.id).completed && base().tasks.length === 1);
+
+// ------------------------------------------------------------------
+console.log("\n[3] Reopening restores the alarm");
+reset();
+const reminder = { enabled: true, minutesBefore: [60], preset: "standard", soundEnabled: false, sound: "chime", volume: 0.5, snoozeMinutes: 5, repeatAlarm: false };
+const timed = mkTask({ title: "Call the clinic", dueDate: plus(1), dueTime: "10:00", reminder });
+store.upsert("tasks", timed);
+const occKey = alarms.occBaseKey("task", timed.id, timed.dueDate, "10:00");
+const ringAt = alarms.parseLocalDateTime(timed.dueDate, "10:00").getTime() + 30_000; // 10:00:30, the main alarm rings at the scheduled time
+store.setState((s) => ({ ...s, alarmStates: { [occKey]: { key: occKey, status: "upcoming", snoozeCount: 0, firedTriggers: { "adv:60": true } } } })); // the 1-hour heads-up already went off
+check("open timed task rings at its scheduled time", () => alarms.evaluateAlarms(base(), ringAt).activeAlarms.some((a) => a.refId === timed.id));
+store.toggleTask(timed.id);
+check("completed: alarm state is 'completed' and it no longer rings", () =>
+  base().alarmStates[occKey].status === "completed" && !alarms.evaluateAlarms(base(), ringAt).activeAlarms.some((a) => a.refId === timed.id));
+store.toggleTask(timed.id);
+check("reopened: alarm state is active again (status upcoming, not acted on)", () => {
+  const i = base().alarmStates[occKey];
+  return i.status === "upcoming" && !i.actedAt && !i.missedShown && i.snoozeCount === 0;
+});
+check("reopened: the 1-hour heads-up already shown isn't repeated", () => base().alarmStates[occKey].firedTriggers["adv:60"] === true);
+check("reopened: the main alarm rings again at its time", () => alarms.evaluateAlarms(base(), ringAt).activeAlarms.some((a) => a.refId === timed.id));
+
+reset();
+const past = mkTask({ title: "Submit form", dueDate: plus(-1), dueTime: "10:00", reminder });
+store.upsert("tasks", past);
+store.toggleTask(past.id);
+store.toggleTask(past.id);
+check("reopening a timed task whose time passed (within 3 days) reports it as missed", () =>
+  alarms.evaluateAlarms(base(), Date.now()).missedAlarms.some((a) => a.refId === past.id));
+
+// ------------------------------------------------------------------
+console.log("\n[4] Completed History: 30 days from the completion time");
+const NOW = Date.parse("2026-11-30T12:00:00.000Z");
+const doneAgo = (ms, over = {}) => mkTask({ completed: true, completedAt: new Date(NOW - ms).toISOString(), ...over });
+const keep = doneAgo(30 * DAY - 60_000);
+const drop = doneAgo(30 * DAY);
+const oldDue = doneAgo(1 * DAY, { dueDate: "2026-09-01" });
+const open = mkTask({ dueDate: "2026-01-01", createdAt: "2026-01-01T00:00:00.000Z" });
+const legacy = mkTask({ completed: true });
+const list = [keep, drop, oldDue, open, legacy];
+const after = life.applyTaskRetention(list, NOW);
+check("completed 29 days 23 h 59 min ago → kept", () => after.some((t) => t.id === keep.id));
+check("completed exactly 30 days ago → removed", () => !after.some((t) => t.id === drop.id));
+check("counted from completion, not due date (due Sep 1, completed yesterday → kept)", () => after.some((t) => t.id === oldDue.id));
+check("open tasks are never removed, however old", () => after.some((t) => t.id === open.id));
+check("completed without a completion time → kept, 30 days start now (retainFrom)", () => after.find((t) => t.id === legacy.id)?.retainFrom === new Date(NOW).toISOString());
+const later = life.applyTaskRetention(after, NOW + 30 * DAY);
+check("…and removed 30 days after that", () => !later.some((t) => t.id === legacy.id));
+check("its displayed completion time is not invented (completedAt stays empty)", () => !after.find((t) => t.id === legacy.id).completedAt);
+check("nothing to do → the same array comes back (no store update, no sync)", () => life.applyTaskRetention(after, NOW + 1000) === after);
+check("days left shown in Completed: 30 at completion, 1 on the last day", () =>
+  life.retentionDaysLeft({ completedAt: new Date(NOW).toISOString() }, NOW) === 30 && life.retentionDaysLeft({ completedAt: new Date(NOW - 29.5 * DAY).toISOString() }, NOW) === 1);
+
+reset({ tasks: [keep, drop, open] });
+store.runTaskRetention(NOW);
+check("store.runTaskRetention removes expired tasks from the store", () => !T(drop.id) && !!T(keep.id) && !!T(open.id));
+reset({ tasks: [keep, drop] });
+const rolled = store.rollover(base(), NOW);
+check("the daily upkeep (rollover, run on load and at day change) applies the same rule", () => !rolled.tasks.some((t) => t.id === drop.id) && rolled.tasks.some((t) => t.id === keep.id));
+reset();
+const fresh = mkTask({ dueDate: today });
+store.upsert("tasks", fresh);
+store.toggleTask(fresh.id);
+store.runTaskRetention(Date.now() + 30 * DAY + 1000);
+check("a task completed now is removed once 30 days pass", () => !T(fresh.id));
+reset();
+const reopened = mkTask({ dueDate: today });
+store.upsert("tasks", reopened);
+store.toggleTask(reopened.id);
+store.toggleTask(reopened.id);
+store.runTaskRetention(Date.now() + 40 * DAY);
+check("a task reopened within the 30 days is back in Active and never removed", () => !!T(reopened.id) && !T(reopened.id).completed);
+
+// ------------------------------------------------------------------
+console.log("\n[5] Today's progress and Dashboard statistics");
+const prog = life.todayTaskProgress(
+  [
+    mkTask({ id: "p-open-today", dueDate: today }),
+    mkTask({ id: "p-open-overdue", dueDate: plus(-2) }),
+    mkTask({ id: "p-done-today", dueDate: today, completed: true, completedAt: nowIso() }),
+    mkTask({ id: "p-done-overdue-today", dueDate: plus(-4), completed: true, completedAt: nowIso() }),
+    mkTask({ id: "p-done-early-due-today", dueDate: today, completed: true, completedAt: new Date(Date.now() - 2 * DAY).toISOString() }),
+    mkTask({ id: "p-done-yesterday", dueDate: plus(-1), completed: true, completedAt: new Date(Date.now() - DAY - 3600_000).toISOString() }),
+    mkTask({ id: "p-future", dueDate: plus(3) }),
+    mkTask({ id: "p-nodate" }),
+  ],
+  today,
+);
+check("active list holds only open tasks due today or earlier", () => eq(prog.open.map((t) => t.id).sort(), ["p-open-overdue", "p-open-today"]));
+check("done counts today's completions (incl. an overdue task finished today) and tasks due today", () => prog.done === 3);
+check("total = open + done today (5)", () => prog.total === 5);
+
+// ------------------------------------------------------------------
+console.log("\n[6] Budgets saved per month");
+const settings0 = { ...base().settings, monthlyBudget: 25000, monthlyBudgets: undefined };
+const activity = {
+  expenses: [{ id: "x1", title: "a", amount: 100, category: "food", date: "2026-08-14" }],
+  bills: [{ id: "b1", history: [{ id: "h", paidOn: "2026-09-03", amount: 50, forDue: "2026-09-05" }] }],
+  savings: [{ id: "s1", history: [{ id: "e", date: "2026-10-01", amount: 10 }] }],
+};
+const s1 = budgets.ensureMonthlyBudgets(settings0, activity, "2026-11-30");
+check("before per-month budgets exist, every month uses the single budget", () => budgets.budgetForMonth(settings0, "2025-01") === 25000);
+check("first run: Aug–Nov 2026 (months with activity through this month) all get ₱25,000", () =>
+  eq(s1.monthlyBudgets, { "2026-08": 25000, "2026-09": 25000, "2026-10": 25000, "2026-11": 25000 }));
+check("months before any activity show no budget", () => budgets.budgetForMonth(s1, "2026-07") === 0);
+check("running it again changes nothing (same object)", () => budgets.ensureMonthlyBudgets(s1, activity, "2026-11-30") === s1);
+const s2 = budgets.withMonthBudget(s1, "2026-11", 30000, "2026-11-30");
+check("changing this month's budget: Nov = ₱30,000, Aug–Oct keep ₱25,000", () =>
+  eq([s2.monthlyBudgets["2026-08"], s2.monthlyBudgets["2026-10"], s2.monthlyBudgets["2026-11"], s2.monthlyBudget], [25000, 25000, 30000, 30000]));
+check("next month starts with the previous month's budget (carried forward)", () => budgets.budgetForMonth(s2, "2026-12") === 30000);
+const s3 = budgets.ensureMonthlyBudgets(s2, activity, "2027-02-02");
+check("months the app wasn't opened in are filled in when it next opens (Dec, Jan, Feb = ₱30,000)", () =>
+  eq([s3.monthlyBudgets["2026-12"], s3.monthlyBudgets["2027-01"], s3.monthlyBudgets["2027-02"], s3.monthlyBudget], [30000, 30000, 30000, 30000]));
+const s4 = budgets.withMonthBudget(s3, "2026-12", 18000, "2027-02-02");
+check("editing a past month changes only that month", () =>
+  eq([s4.monthlyBudgets["2026-11"], s4.monthlyBudgets["2026-12"], s4.monthlyBudgets["2027-01"], s4.monthlyBudget], [30000, 18000, 30000, 30000]));
+check("invalid saved entries are ignored", () => eq(budgets.cleanMonthlyBudgets({ "2026-01": 5, bad: 1, "2026-02": -3, "2026-03": "9", "2026-04": NaN }), { "2026-01": 5 }));
+
+reset({ expenses: [
+  { id: "xa", title: "Groceries", amount: 9000, category: "food", date: today },
+  { id: "xb", title: "Old", amount: 1000, category: "food", date: date.addMonths(today, -1) },
+] });
+store.setState((s) => ({ ...s, settings: { ...s.settings, monthlyBudget: 25000, monthlyBudgets: undefined } }));
+store.runRollover();
+const cur = today.slice(0, 7);
+const prevMonth = budgets.shiftMonthKey(cur, -1);
+check("store: first upkeep records this month and last month at ₱25,000", () =>
+  base().settings.monthlyBudgets[cur] === 25000 && base().settings.monthlyBudgets[prevMonth] === 25000);
+store.updateSettings({ monthlyBudget: 10000 });
+check("store: Settings/onboarding budget change sets this month only", () =>
+  base().settings.monthlyBudgets[cur] === 10000 && base().settings.monthlyBudgets[prevMonth] === 25000 && base().settings.monthlyBudget === 10000);
+store.setMonthBudget(prevMonth, 12000);
+check("store: Money › Spending edits a past month without touching this month", () =>
+  base().settings.monthlyBudgets[prevMonth] === 12000 && base().settings.monthlyBudget === 10000);
+const lastDayPrev = date.addDays(date.startOfMonth(today), -1);
+check("financeSummary uses the viewed month's budget (this month ₱10,000, last month ₱12,000)", () =>
+  sel.financeSummary(base(), today).budget === 10000 && sel.financeSummary(base(), lastDayPrev).budget === 12000);
+check("budget alert uses this month's budget (₱9,000 of ₱10,000 = 90% → approaching)", () =>
+  sel.deriveNotifications(base(), today).some((n) => n.id === `budget-limit:${cur}:80`));
+store.setMonthBudget(cur, 8000);
+check("…and switches to 'exceeded' when this month's budget drops below spending", () =>
+  sel.deriveNotifications(base(), today).some((n) => n.id === `budget-limit:${cur}:100`));
+
+// ------------------------------------------------------------------
+console.log("\n[7] Wishlist purchases and their expense");
+reset();
+const wish = (over = {}) => ({ id: `w-${++seq}`, name: "Wireless earbuds", price: 4999, category: "electronics", priority: "high", purchased: false, createdAt: nowIso(), ...over });
+const w = wish();
+store.upsert("wishlist", w);
+store.markWishPurchased(w.id);
+check("marking purchased always records the purchase date (today)", () => base().wishlist[0].purchased && base().wishlist[0].purchasedOn === today);
+const x = store.createExpenseForWish(w.id);
+check("Yes → expense created with the item's name, price, today's date, matching category", () =>
+  x && eq({ t: x.title, a: x.amount, d: x.date, c: x.category }, { t: "Wireless earbuds", a: 4999, d: today, c: "shopping" }) && base().expenses.length === 1);
+check("…and linked to the item", () => base().wishlist[0].expenseId === x.id);
+check("category mapping: hobbies → fun, home → home, school → school, other → other", () =>
+  eq(["hobbies", "home", "school", "other", "gifts", "beauty"].map((c) => store.WISH_TO_EXPENSE_CAT[c]), ["fun", "home", "school", "other", "shopping", "shopping"]));
+check("the purchase counts toward this month's spending", () => sel.financeSummary(base(), today).spentExpenses === 4999);
+store.unmarkWishPurchased(w.id, { removeExpense: false });
+check("un-marking and choosing 'Keep expense' keeps the expense and unlinks it", () =>
+  !base().wishlist[0].purchased && !base().wishlist[0].purchasedOn && !base().wishlist[0].expenseId && base().expenses.length === 1);
+store.markWishPurchased(w.id);
+const x2 = store.createExpenseForWish(w.id);
+store.unmarkWishPurchased(w.id, { removeExpense: true });
+check("un-marking and confirming 'Remove expense' removes only that expense", () =>
+  !base().expenses.some((e) => e.id === x2.id) && base().expenses.some((e) => e.id === x.id) && !base().wishlist[0].expenseId);
+const free = wish({ name: "Gift from Tita", price: 0, category: "gifts" });
+store.upsert("wishlist", free);
+store.markWishPurchased(free.id);
+check("a ₱0 item creates no ₱0 expense (the app asks for the amount instead)", () => store.createExpenseForWish(free.id) === null && base().expenses.length === 1);
+store.linkExpenseToWish(free.id, "x-typed");
+check("an expense entered by hand is linked to the item", () => base().wishlist.find((i) => i.id === free.id).expenseId === "x-typed");
+check("expense draft uses the purchase date", () => store.wishExpenseDraft({ ...w, purchasedOn: "2026-11-02" }).date === "2026-11-02");
+
+// ------------------------------------------------------------------
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
+if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
+process.exit(fail ? 1 : 0);

@@ -2,6 +2,7 @@ import { Check, Clock, Ellipsis, Pencil, RotateCcw, Trash, TriangleExclamationPo
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
+import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Checkbox, Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, IconBadge, Tag } from "../components/ui/Misc";
@@ -10,7 +11,7 @@ import { Countdown } from "../components/widgets/shared";
 import { AGENDA_KINDS, agendaItems, pastAgendaItems, type AgendaItem, type AgendaKind } from "../data/agenda";
 import { PRIORITY } from "../data/meta";
 import { ACTION_LABEL, completionLabel } from "../data/options";
-import { patch, payBill, remove, reopenBill, toggleTask, useAppState } from "../data/store";
+import { patch, payBill, remove, reopenBill, setTaskCompleted, toggleTask, useAppState } from "../data/store";
 import { formatDate, formatTime, fromISO, relativeDay, todayISO } from "../lib/date";
 import { cx } from "../lib/format";
 
@@ -54,14 +55,16 @@ const KIND_STORE = {
 export function AgendaRow({ it, today, onOpen, showDate }: { it: AgendaItem; today: string; onOpen: (it: AgendaItem) => void; showDate?: boolean }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const { togglePurchased } = useWishPurchase();
   const isDone = Boolean(it.done);
 
   const toggleCompletion = () => {
     if (it.kind === "task") {
       const r = toggleTask(it.refId);
       toast({
-        title: isDone ? "Task reopened" : "Task done",
-        body: r.spawned ? `Next one scheduled for ${formatDate(r.spawned.dueDate!)}` : it.title,
+        title: r.completed ? "Task done" : "Task reopened",
+        body: r.completed && r.next?.dueDate ? `Next one scheduled for ${formatDate(r.next.dueDate)}` : it.title,
+        action: r.completed ? { label: "Undo", onClick: () => setTaskCompleted(it.refId, false) } : undefined,
       });
     } else if (it.kind === "reminder") {
       patch("reminders", it.refId, { done: !isDone });
@@ -75,8 +78,7 @@ export function AgendaRow({ it, today, onOpen, showDate }: { it: AgendaItem; tod
         toast({ title: `${it.title} paid`, action: { label: "Undo", onClick: () => reopenBill(it.refId) } });
       }
     } else if (it.kind === "wish") {
-      patch("wishlist", it.refId, { purchased: !isDone });
-      toast({ title: isDone ? "Returned to wishlist" : "Marked purchased", body: it.title });
+      togglePurchased(it.refId);
     }
   };
 

@@ -1,0 +1,24 @@
+// Runs the browser suites in one emulator session (npm run test:browser), resetting the
+// emulators between them. Needs Google Chrome (set CHROME_PATH if it isn't in the default place).
+// Screenshots and console logs are written to tests/.output/.
+import { spawnSync } from "node:child_process";
+import { assertEmulatorOnly, resetEmulators, waitForEmulators } from "../support/emulator.mjs";
+import { PROJECT_DIR } from "../support/hooks.mjs";
+
+assertEmulatorOnly();
+await waitForEmulators();
+
+const suites = [
+  ["Browser: account flow (sign-up, onboarding, switching, refresh, errors, loading)", "tests/browser/account-flow.mjs"],
+  ["Browser: tasks, wishlist purchases and budgets", "tests/browser/behaviour.mjs"],
+];
+const results = [];
+for (const [name, file] of suites) {
+  console.log(`\n========== ${name} (${file})`);
+  await resetEmulators();
+  const r = spawnSync(process.execPath, [file], { cwd: PROJECT_DIR, stdio: "inherit", env: process.env, timeout: 15 * 60_000 });
+  results.push([name, r.status === 0 ? "PASS" : r.error ? `FAIL (${r.error.code ?? r.error.message})` : `FAIL (exit ${r.status})`]);
+}
+console.log("\n========== Browser suites");
+for (const [name, status] of results) console.log(`${status.padEnd(16)} ${name}`);
+process.exit(results.every(([, s]) => s === "PASS") ? 0 : 1);

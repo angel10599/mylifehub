@@ -151,7 +151,13 @@ export function Modal({
 
 type Align = "start" | "end";
 
-function usePosition(anchor: RefObject<HTMLElement | null>, open: boolean, align: Align, width?: number | "anchor") {
+function usePosition(
+  anchor: RefObject<HTMLElement | null>,
+  open: boolean,
+  align: Align,
+  width?: number | "anchor",
+  minWidth = 0,
+) {
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width?: number; origin: string; maxH: number }>({ left: 0, top: 0, origin: "top left", maxH: 400 });
   const update = useCallback(() => {
     const el = anchor.current;
@@ -159,7 +165,8 @@ function usePosition(anchor: RefObject<HTMLElement | null>, open: boolean, align
     const r = el.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const w = width === "anchor" ? r.width : width ?? 240;
+    const baseW = width === "anchor" ? r.width : width ?? 240;
+    const w = Math.min(vw - 16, Math.max(baseW, minWidth));
     let left = align === "end" ? r.right - w : r.left;
     left = Math.max(8, Math.min(left, vw - w - 8));
     const below = vh - r.bottom;
@@ -173,7 +180,7 @@ function usePosition(anchor: RefObject<HTMLElement | null>, open: boolean, align
       origin: `${flip ? "bottom" : "top"} ${align === "end" ? "right" : "left"}`,
       maxH: Math.max(160, (flip ? above : below) - 20),
     });
-  }, [anchor, align, width]);
+  }, [anchor, align, width, minWidth]);
   useLayoutEffect(() => {
     if (!open) return;
     update();
@@ -194,6 +201,7 @@ export function Popover({
   children,
   align = "start",
   width,
+  minWidth = 0,
   className,
   label,
 }: {
@@ -203,12 +211,13 @@ export function Popover({
   children: ReactNode;
   align?: Align;
   width?: number | "anchor";
+  minWidth?: number;
   className?: string;
   label?: string;
 }) {
   const { mounted, closing } = usePresence(open, 140);
   const ref = useRef<HTMLDivElement>(null);
-  const pos = usePosition(anchor, open, align, width);
+  const pos = usePosition(anchor, open, align, width, minWidth);
 
   useEffect(() => {
     if (!open) return;
@@ -318,7 +327,7 @@ export function Menu({
                 it.onSelect();
               }}
             >
-              {it.icon && <it.icon size={16} className="opacity-75" />}
+              {it.icon && <it.icon size={16} className="flex-none opacity-75" />}
               {it.label}
             </button>
           ))}
@@ -456,7 +465,7 @@ export function Select<T extends string>({
         {current?.count !== undefined && <span className="num text-soft text-xs font-medium">{current.count}</span>}
         <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-300", open && "rotate-180")} />
       </button>
-      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width="anchor">
+      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width="anchor" minWidth={236}>
         <div
           ref={listRef}
           id={listId}
@@ -481,12 +490,12 @@ export function Select<T extends string>({
               onClick={() => !o.disabled && choose(o.value)}
             >
               {o.color && <span className="dot" style={{ ["--tag" as string]: o.color }} />}
-              {o.icon && <o.icon size={16} className="opacity-70" />}
-              <span className="flex-1">
+              {o.icon && <o.icon size={16} className="flex-none opacity-75" />}
+              <span className="min-w-0 flex-1 leading-snug">
                 {o.label}
                 {o.hint && <span className="text-soft block text-xs font-normal">{o.hint}</span>}
               </span>
-              {o.count !== undefined && <span className="num text-soft text-xs font-medium">{o.count}</span>}
+              {o.count !== undefined && <span className="num text-soft flex-none text-xs font-medium">{o.count}</span>}
               <span className="grid w-[15px] flex-none place-items-center" aria-hidden={o.value !== value}>
                 {o.value === value && <Check size={15} className="text-primary" />}
               </span>

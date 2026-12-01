@@ -18,24 +18,25 @@ import {
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
+import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Flower } from "../components/illustrations/Shapes";
 import { Checkbox } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, ExpandableText, IconBadge, PageHeader, Tag } from "../components/ui/Misc";
 import { Menu, Select } from "../components/ui/Overlay";
 import { ProgressBar, ProgressRing } from "../components/ui/Progress";
+import { formatShortOffset, resolveEventReminder, resolveTaskReminder } from "../data/alarms";
 import { BILL_CATS, EVENT_CATS, HUE, REMINDER_CATS, TASK_CATS, WISH_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, LIST_STATUS_LABEL, SORT_ICON, SORT_LABEL, completionLabel, metaOptions, withAll, withCounts } from "../data/options";
-import { patch, payBill, remove, reopenBill, savedAmount, setState, toggleTask, upsert, useAppState } from "../data/store";
+import { patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
+import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
 import type { BillCategory, EventCategory, ReminderCategory, Task, TaskCategory, WishCategory } from "../data/types";
-import { addDays, compareDeadlines, formatDate, formatLong, formatTime, relativeDay, toISO, todayISO } from "../lib/date";
+import { addDays, compareDeadlines, formatDate, formatLong, formatTime, relativeDay, todayISO } from "../lib/date";
 import { cx, money, uid } from "../lib/format";
 
 const VIEWS = ["today", "upcoming", "all", "completed"] as const;
 type View = (typeof VIEWS)[number];
 
-/** Local calendar day a task was completed on. */
-const doneOn = (t: Task) => (t.completedAt ? toISO(new Date(t.completedAt)) : undefined);
 type Sort = "due" | "newest" | "alpha";
 
 const REC_LABEL = { none: "", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" };
@@ -105,7 +106,7 @@ interface UnifiedEntry {
   badgeLabel: string;
   repeatLabel?: string;
   task?: Task;
-  alarmLead?: number;
+  alarmBadge?: string;
 }
 
 function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
@@ -114,6 +115,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
   const s = useAppState();
   const toast = useToast();
   const confirm = useConfirm();
+  const { togglePurchased } = useWishPurchase();
   const overdue = !e.completed && !!e.date && e.date < today;
 
   const openEditor = () => {
@@ -138,7 +140,15 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
   const toggleCompletion = () => {
     if (e.kind === "task") {
       const r = toggleTask(e.refId);
-      if (r.spawned) toast({ title: "Done — next one scheduled", body: `${e.title} · ${formatDate(r.spawned.dueDate!)}` });
+      if (r.completed) {
+        toast({
+          title: r.next?.dueDate ? "Done — next one scheduled" : "Task completed",
+          body: r.next?.dueDate ? `${e.title} · ${formatDate(r.next.dueDate)}` : `${e.title} moved to Completed.`,
+          action: { label: "Undo", onClick: () => setTaskCompleted(e.refId, false) },
+        });
+      } else {
+        toast({ title: "Task reopened", body: e.title, tone: "info" });
+      }
     } else if (e.kind === "reminder") {
       patch("reminders", e.refId, { done: !e.completed });
       toast({ title: e.completed ? "Reminder reopened" : "Reminder done", body: e.title });
@@ -151,8 +161,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
         toast({ title: `${e.title} paid`, action: { label: "Undo", onClick: () => reopenBill(e.refId) } });
       }
     } else if (e.kind === "wish") {
-      patch("wishlist", e.refId, { purchased: !e.completed });
-      toast({ title: e.completed ? "Returned to wishlist" : "Marked purchased", body: e.title });
+      togglePurchased(e.refId);
     }
   };
 
@@ -187,9 +196,15 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
               {e.time ? ` · ${formatTime(e.time)}${e.endTime ? `–${formatTime(e.endTime)}` : ""}` : ""}
             </Tag>
           )}
-          {e.alarmLead !== undefined && !e.completed && (
+          {e.kind === "task" && e.completed && e.task && (
+            <Tag color="#22a876" icon={Check}>
+              {completedOnDay(e.task) ? `Done ${formatDate(completedOnDay(e.task)!)} · ` : ""}
+              {retentionDaysLeft(e.task) <= 1 ? "clears within a day" : `clears in ${retentionDaysLeft(e.task)} days`}
+            </Tag>
+          )}
+          {e.alarmBadge && !e.completed && (
             <Tag color="var(--c-secondary)" icon={AlarmClock}>
-              {e.alarmLead}m alarm
+              {e.alarmBadge}
             </Tag>
           )}
           <Tag color={e.color} icon={e.icon}>
@@ -232,7 +247,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
             hidden: e.kind !== "task" || !e.task,
             onSelect: () => {
               if (!e.task) return;
-              upsert("tasks", { ...e.task, id: uid("t_"), completed: false, completedAt: undefined, spawnedId: undefined, title: `${e.task.title} (copy)`, createdAt: new Date().toISOString() });
+              upsert("tasks", { ...e.task, id: uid("t_"), completed: false, completedAt: undefined, retainFrom: undefined, spawnedId: undefined, title: `${e.task.title} (copy)`, createdAt: new Date().toISOString() });
               toast({ title: "Task duplicated" });
             },
           },
@@ -284,6 +299,13 @@ export default function Tasks() {
 
     s.tasks.forEach((t) => {
       const m = TASK_CATS[t.category];
+      const rem = resolveTaskReminder(t, s.settings.alarms);
+      const alarmBadge =
+        t.dueTime && rem.enabled
+          ? rem.minutesBefore.length
+            ? `Alarm · ${rem.minutesBefore.slice(0, 2).map(formatShortOffset).join(", ")}`
+            : "Alarm at time"
+          : undefined;
       out.push({
         id: "t_" + t.id,
         refId: t.id,
@@ -301,13 +323,20 @@ export default function Tasks() {
         badgeLabel: m.label,
         repeatLabel: t.recurring !== "none" ? REC_LABEL[t.recurring] : undefined,
         task: t,
-        alarmLead: t.dueTime && t.reminder?.enabled !== false ? t.reminder?.alarmLeadMinutes ?? 2 : undefined,
+        alarmBadge,
       });
     });
 
     s.events.forEach((e) => {
       const m = EVENT_CATS[e.category];
       const past = e.date < today;
+      const rem = resolveEventReminder(e, s.settings.alarms);
+      const alarmBadge =
+        !e.allDay && e.startTime && rem.enabled
+          ? rem.minutesBefore.length
+            ? `Alarm · ${rem.minutesBefore.slice(0, 2).map(formatShortOffset).join(", ")}`
+            : "Alarm at time"
+          : undefined;
       out.push({
         id: "e_" + e.id,
         refId: e.id,
@@ -324,7 +353,7 @@ export default function Tasks() {
         color: m.color,
         icon: m.icon,
         badgeLabel: `Event · ${m.label}`,
-        alarmLead: !e.allDay && e.startTime && e.reminder?.enabled ? e.reminder.alarmLeadMinutes : undefined,
+        alarmBadge,
       });
     });
 
@@ -422,16 +451,14 @@ export default function Tasks() {
     [unified, today],
   );
 
-  // One rule per filter, shared by the list and the dropdown counts so the two always agree
+  // One rule per filter, shared by the list and the dropdown counts so the two always agree.
+  // A completed task leaves the active views at once and is listed only under Completed.
+  // Other kinds keep their earlier behavior.
   const inView = (e: UnifiedEntry, v: View) => {
-    if (v === "today") {
-      if (e.kind === "task" && e.task) {
-        return !!e.date && e.date <= today && (!e.completed || e.date === today || doneOn(e.task) === today);
-      }
-      return !!e.date && e.date <= today && !e.completed;
-    }
+    if (v === "today") return !!e.date && e.date <= today && !e.completed;
     if (v === "upcoming") return !e.completed && !!e.date && e.date > today;
     if (v === "completed") return e.completed;
+    if (e.kind === "task") return !e.completed;
     return true;
   };
   const inCat = (e: UnifiedEntry, c: TaskCategory | "all") => c === "all" || e.category === c;
@@ -480,8 +507,9 @@ export default function Tasks() {
     return [...m.entries()];
   }, [filtered, view, sort, today]);
 
-  const todays = s.tasks.filter((t) => t.dueDate === today || (t.dueDate && t.dueDate < today && !t.completed));
-  const doneToday = todays.filter((t) => t.completed).length;
+  const progress = todayTaskProgress(s.tasks, today);
+  const doneToday = progress.done;
+  const todaysTotal = progress.total;
   const completedTaskCount = s.tasks.filter((t) => t.completed).length;
   const byCat = (Object.keys(TASK_CATS) as TaskCategory[])
     .map((c) => ({ c, open: s.tasks.filter((t) => t.category === c && !t.completed).length, total: s.tasks.filter((t) => t.category === c).length }))
@@ -564,7 +592,7 @@ export default function Tasks() {
             <EmptyState
               art={view === "completed" ? "target" : "note"}
               title={q || cat !== "all" ? "No tasks match" : view === "today" ? "Nothing due today" : view === "upcoming" ? "Nothing scheduled ahead" : view === "completed" ? "No finished tasks yet" : "No tasks yet"}
-              body={q || cat !== "all" ? "Try a different search or filter combination." : view === "completed" ? "Ticked tasks collect here." : "Add a task or scheduled activity when something comes to mind."}
+              body={q || cat !== "all" ? "Try a different search or filter combination." : view === "completed" ? `Ticked tasks collect here for ${COMPLETED_TASK_RETENTION_DAYS} days.` : "Add a task or scheduled activity when something comes to mind."}
               action={
                 q || cat !== "all" ? (
                   <button className="btn btn-tint btn-sm" onClick={() => (setQ(""), setCat("all"))}>
@@ -579,6 +607,11 @@ export default function Tasks() {
             />
           ) : (
             <div className="grid gap-5">
+              {view === "completed" && (
+                <p className="text-soft -mb-2 px-3 text-[0.8rem]">
+                  Completed tasks stay here for {COMPLETED_TASK_RETENTION_DAYS} days after you finish them, then clear automatically. Reopen one to bring it back.
+                </p>
+              )}
               {groups.map(([label, list]) => (
                 <div key={label || "list"}>
                   {label && <p className={cx("mb-2 px-3 text-[0.82rem] font-semibold", label === "Overdue" ? "text-[#d0475a]" : "text-soft")}>{label}</p>}
@@ -598,14 +631,14 @@ export default function Tasks() {
             <Flower size={44} className="absolute -top-2 -right-2 opacity-50" />
             <p className="h-card mb-3">Today's progress</p>
             <div className="flex items-center gap-4">
-              <ProgressRing value={todays.length ? (doneToday / todays.length) * 100 : 0} size={86} stroke={9}>
-                <span className="num text-xl font-semibold">{todays.length ? Math.round((doneToday / todays.length) * 100) : 0}%</span>
+              <ProgressRing value={todaysTotal ? (doneToday / todaysTotal) * 100 : 0} size={86} stroke={9}>
+                <span className="num text-xl font-semibold">{todaysTotal ? Math.round((doneToday / todaysTotal) * 100) : 0}%</span>
               </ProgressRing>
               <div className="text-sm">
                 <p>
-                  <span className="num text-lg font-semibold">{doneToday}</span> <span className="text-soft">of {todays.length} done</span>
+                  <span className="num text-lg font-semibold">{doneToday}</span> <span className="text-soft">of {todaysTotal} done</span>
                 </p>
-                <p className="text-soft mt-0.5">{todays.length - doneToday === 0 ? (todays.length ? "Everything's ticked off." : "Nothing due today.") : "Keep a gentle pace."}</p>
+                <p className="text-soft mt-0.5">{todaysTotal - doneToday === 0 ? (todaysTotal ? "Everything's ticked off." : "Nothing due today.") : "Keep a gentle pace."}</p>
               </div>
             </div>
           </section>

@@ -50,8 +50,8 @@ export function ReminderConfigSection({
   const summary = !value.enabled
     ? "Off"
     : [
-        value.alarmEnabled && hasClockTime ? `${value.alarmLeadMinutes}m alarm` : null,
-        value.minutesBefore.length ? `${value.minutesBefore.length} reminder${value.minutesBefore.length === 1 ? "" : "s"}` : null,
+        hasClockTime ? "Main alarm at time" : null,
+        value.minutesBefore.length ? `${value.minutesBefore.length} advance` : null,
         REMINDER_PRESETS[value.preset].label,
       ]
         .filter(Boolean)
@@ -91,38 +91,15 @@ export function ReminderConfigSection({
             />
           </Field>
 
-          {/* Active alarm before start time */}
-          <div className="rounded-[var(--r-sm)] bg-[color-mix(in_srgb,var(--c-glass)_55%,transparent)] px-3 py-2">
-            <SwitchRow
-              checked={value.alarmEnabled}
-              onChange={(v) => set("alarmEnabled", v)}
-              label={`Trigger active alarm ${value.alarmLeadMinutes} min before`}
-              hint={
-                hasClockTime
-                  ? "Opens the persistent alarm card with countdown & snooze."
-                  : `Add a ${kind === "task" ? "time" : "start time"} above to fire a clock alarm.`
-              }
-            />
-            {value.alarmEnabled && hasClockTime && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pb-1">
-                <span className="text-soft mr-1 text-xs">Alarm timing:</span>
-                {[2, 5, 10, 15].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="chip !min-h-[28px] !px-2.5 text-xs"
-                    aria-pressed={value.alarmLeadMinutes === m}
-                    onClick={() => set("alarmLeadMinutes", m)}
-                  >
-                    {m}m before
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {/* Multiple advance reminder schedules */}
-          <Field label="Advance reminder schedule" hint="Pick multiple times to be reminded ahead of schedule.">
+          <Field
+            label="Advance reminder schedule"
+            hint={
+              hasClockTime
+                ? "Select advance alarms before your scheduled time. A persistent main alarm also rings at the exact scheduled time."
+                : `Pick multiple advance heads-ups. Add a ${kind === "task" ? "time" : "start time"} above to also ring a clock alarm.`
+            }
+          >
             <div className="flex flex-wrap gap-1.5">
               {ADVANCE_CHOICES.map((c) => (
                 <button

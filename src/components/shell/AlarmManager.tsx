@@ -21,6 +21,7 @@ import {
   buildTestAlarm,
   evaluateAlarms,
   formatCountdown,
+  formatOffsetMinutes,
   type ActiveAlarmItem,
   type MissedAlarmItem,
 } from "../../data/alarms";
@@ -73,7 +74,6 @@ export function AlarmManager() {
   const [onlyThisOcc, setOnlyThisOcc] = useState(true);
 
   const seenActiveKeyRef = useRef<string | null>(null);
-  const autoDismissRef = useRef<number | undefined>(undefined);
 
   // Unlock Web Audio on first user interaction anywhere in the app
   useEffect(() => {
@@ -85,6 +85,10 @@ export function AlarmManager() {
       window.removeEventListener("keydown", unlock);
     };
   }, []);
+
+  // The alarm sound loops on its own timer: stop it when the app shell goes away (sign-out,
+  // account switch, failed load), so one account's alarm never keeps ringing for the next.
+  useEffect(() => () => stopAlarmSound(), []);
 
   // Tick every 1s & re-sync immediately when tab wakes/focuses
   useEffect(() => {
@@ -206,14 +210,20 @@ export function AlarmManager() {
       status: "active",
       message: next.isSnoozed
         ? `Snoozed alarm rang for ${formatTime(next.time)}.`
-        : `Alarm triggered (${next.leadMinutes}m before ${formatTime(next.time)}).`,
+        : next.isMainAlarm
+          ? `Main alarm ringing for ${formatTime(next.time)}.`
+          : `Advance alarm (${formatOffsetMinutes(next.leadMinutes)} before ${formatTime(next.time)}).`,
       link: next.link,
     });
 
     if (s.settings.alarms.browserNotifications) {
       sendBrowserNotification(
         `${next.title} — ${formatTime(next.time)}`,
-        next.isSnoozed ? "Snoozed reminder is ringing now!" : `Starts in ${next.leadMinutes} minutes.`,
+        next.isSnoozed
+          ? "Snoozed reminder is ringing now!"
+          : next.isMainAlarm
+            ? "Scheduled time is here!"
+            : `${formatOffsetMinutes(next.leadMinutes)}.`,
         next.occKey,
       );
     }
@@ -259,34 +269,17 @@ export function AlarmManager() {
     setSoundPlaying(false);
     setSoundBlocked(false);
     setActiveModal(null);
-    window.clearTimeout(autoDismissRef.current);
   }, []);
 
-  // Optional auto-dismiss ONLY if user explicitly enabled it in Settings
+  // Immediately stop/close the active alarm if its item was completed, paid, deleted, or moved
   useEffect(() => {
-    window.clearTimeout(autoDismissRef.current);
-    if (!activeModal) return;
-    const sec = s.settings.alarms.autoDismissSeconds;
-    if (!sec || sec <= 0) return;
-    autoDismissRef.current = window.setTimeout(() => {
-      if (activeModal.refId !== "test") {
-        recordAlarmEvent({
-          occKey: activeModal.occKey,
-          triggerKey: activeModal.triggerKey,
-          kind: activeModal.kind,
-          refId: activeModal.refId,
-          title: activeModal.title,
-          scheduledAt: activeModal.scheduledAt,
-          status: "dismissed",
-          message: `Auto-dismissed after ${sec}s.`,
-          link: activeModal.link,
-          markActed: true,
-        });
-      }
+    if (!activeModal || activeModal.refId === "test") return;
+    const stillActive = evalResult.activeAlarms.some((a) => a.occKey === activeModal.occKey);
+    if (!stillActive) {
+      seenActiveKeyRef.current = null;
       closeActive();
-    }, sec * 1000);
-    return () => window.clearTimeout(autoDismissRef.current);
-  }, [activeModal, closeActive, s.settings.alarms.autoDismissSeconds]);
+    }
+  }, [activeModal, closeActive, evalResult.activeAlarms]);
 
   const stopSoundOnly = () => {
     stopAlarmSound();
@@ -328,19 +321,36 @@ export function AlarmManager() {
   const handleDismissActive = () => {
     if (!activeModal) return;
     if (activeModal.refId !== "test") {
-      recordAlarmEvent({
-        occKey: activeModal.occKey,
-        triggerKey: activeModal.triggerKey,
-        kind: activeModal.kind,
-        refId: activeModal.refId,
-        title: activeModal.title,
-        scheduledAt: activeModal.scheduledAt,
-        status: "dismissed",
-        message: "Acknowledged by user.",
-        link: activeModal.link,
-        markActed: true,
-      });
+      if (activeModal.isMainAlarm) {
+        recordAlarmEvent({
+          occKey: activeModal.occKey,
+          triggerKey: activeModal.triggerKey,
+          kind: activeModal.kind,
+          refId: activeModal.refId,
+          title: activeModal.title,
+          scheduledAt: activeModal.scheduledAt,
+          status: "dismissed",
+          message: "Main alarm stopped by user.",
+          link: activeModal.link,
+          markActed: true,
+          markMainStopped: true,
+        });
+      } else {
+        // Dismissing an advance alarm leaves the scheduled main alarm active
+        recordAlarmEvent({
+          occKey: activeModal.occKey,
+          triggerKey: activeModal.triggerKey,
+          kind: activeModal.kind,
+          refId: activeModal.refId,
+          title: activeModal.title,
+          scheduledAt: activeModal.scheduledAt,
+          status: "upcoming",
+          message: `Advance alarm dismissed (${formatOffsetMinutes(activeModal.leadMinutes)}). Scheduled alarm remains active.`,
+          link: activeModal.link,
+        });
+      }
     }
+    seenActiveKeyRef.current = null;
     closeActive();
   };
 
@@ -354,6 +364,7 @@ export function AlarmManager() {
     }
 
     if (activeModal.refId === "test") {
+      seenActiveKeyRef.current = null;
       closeActive();
       toast({ title: `Test alarm snoozed for ${mins}m`, body: "Real alarms re-ring automatically when snooze ends." });
       return;
@@ -372,8 +383,10 @@ export function AlarmManager() {
       message: `Snoozed for ${mins} minutes (until ${new Date(nextMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}).`,
       link: activeModal.link,
       snoozedUntil: nextIso,
+      snoozedIsMain: activeModal.isMainAlarm,
       incrementSnooze: true,
     });
+    seenActiveKeyRef.current = null;
     closeActive();
     toast({ title: `Snoozed for ${mins} minutes`, body: activeModal.title });
   };
@@ -386,10 +399,11 @@ export function AlarmManager() {
       return;
     }
     if (item.kind === "task") {
-      const r = toggleTask(item.refId);
+      // Never reopen a task that was already completed elsewhere.
+      const r = s.tasks.find((t) => t.id === item.refId)?.completed ? null : toggleTask(item.refId);
       toast({
-        title: r.spawned ? "Done — next occurrence scheduled" : "Task completed!",
-        body: r.spawned ? `${item.title} · Next: ${formatDate(r.spawned.dueDate!)}` : item.title,
+        title: r?.next?.dueDate ? "Done — next occurrence scheduled" : "Task completed!",
+        body: r?.next?.dueDate ? `${item.title} · Next: ${formatDate(r.next.dueDate)}` : item.title,
         tone: "celebrate",
       });
     } else if (item.kind === "bill") {
@@ -490,7 +504,11 @@ export function AlarmManager() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="tag font-semibold" style={{ ["--tag" as string]: "var(--c-secondary)" }}>
                       <AlarmClock size={13} />
-                      {activeModal.isSnoozed ? "Snoozed alarm! ♡" : activeModal.kind === "task" ? "Your task is coming up! ♡" : "Reminder alarm! ♡"}
+                      {activeModal.isSnoozed
+                        ? "Snoozed alarm! ♡"
+                        : activeModal.isMainAlarm
+                          ? "Scheduled alarm! ♡"
+                          : `Advance alarm · ${formatOffsetMinutes(activeModal.leadMinutes)}`}
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -538,7 +556,10 @@ export function AlarmManager() {
                       {activeModal.title}
                     </h2>
                     <p className="text-soft mt-1.5 text-sm">
-                      {activeModal.description || `Starts in ${activeModal.leadMinutes} ${activeModal.leadMinutes === 1 ? "minute" : "minutes"}. Prepare your things and get ready!`}
+                      {activeModal.description ||
+                        (activeModal.isMainAlarm
+                          ? `Scheduled time (${formatTime(activeModal.time)}) has arrived. Stays active until stopped or completed.`
+                          : `Starts in ${activeModal.leadMinutes} ${activeModal.leadMinutes === 1 ? "minute" : "minutes"}. Your ${formatTime(activeModal.time)} main alarm will still ring on time.`)}
                     </p>
                     {activeModal.snoozeCount > 0 && (
                       <p className="text-soft mt-1 text-xs">Snoozed {activeModal.snoozeCount}×</p>
@@ -588,7 +609,7 @@ export function AlarmManager() {
                   {/* Interactive controls */}
                   <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3">
                     <button type="button" className="btn btn-primary flex-1" onClick={handleDismissActive} data-autofocus>
-                      <Check size={16} /> Got it
+                      <Check size={16} /> {activeModal.isMainAlarm ? "Stop Alarm" : "Dismiss Alert"}
                     </button>
                     <button
                       type="button"
@@ -613,7 +634,7 @@ export function AlarmManager() {
                         onClick={() => handleComplete(activeModal, true)}
                       >
                         <Sparkles size={15} className="text-primary" />
-                        {activeModal.kind === "bill" ? "Mark Bill Paid" : "Mark Completed"}
+                        {activeModal.kind === "bill" ? "Mark Bill Paid" : "Mark as Completed"}
                       </button>
                     )}
                   </div>

@@ -1,6 +1,7 @@
 import { ArrowDownRight, CalendarDays, Check, Ellipsis, ExternalLink, Flag, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
+import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Heart } from "../components/illustrations/Shapes";
 import { Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
@@ -23,6 +24,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const edit = useEditor();
   const confirm = useConfirm();
   const toast = useToast();
+  const { markPurchased, returnToWishlist, togglePurchased } = useWishPurchase();
   const today = todayISO();
   const goal = w.savingsGoalId ? s.savings.find((g) => g.id === w.savingsGoalId) : undefined;
   const dropped = w.previousPrice !== undefined && w.previousPrice > w.price;
@@ -78,7 +80,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
               {
                 label: completionLabel("wish", w.purchased),
                 icon: w.purchased ? RotateCcw : ShoppingBag,
-                onSelect: () => patch("wishlist", w.id, { purchased: !w.purchased, purchasedOn: w.purchased ? undefined : today }),
+                onSelect: () => togglePurchased(w.id),
               },
               {
                 label: ACTION_LABEL.delete,
@@ -120,15 +122,12 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
           {!w.purchased ? (
             <button
               className="btn btn-primary btn-sm flex-1"
-              onClick={() => {
-                patch("wishlist", w.id, { purchased: true, purchasedOn: today });
-                toast({ title: "Marked as purchased", body: w.name, tone: "celebrate", action: { label: "Undo", onClick: () => patch("wishlist", w.id, { purchased: false, purchasedOn: undefined }) } });
-              }}
+              onClick={() => void markPurchased(w.id)}
             >
               <ShoppingBag size={15} /> Bought it
             </button>
           ) : (
-            <button className="btn btn-sm flex-1" onClick={() => patch("wishlist", w.id, { purchased: false, purchasedOn: undefined })}>
+            <button className="btn btn-sm flex-1" onClick={() => void returnToWishlist(w.id)}>
               <RotateCcw size={14} /> Back to wishlist
             </button>
           )}

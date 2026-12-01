@@ -3,7 +3,9 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
+  getDocFromServer,
+  getDocsFromServer,
+  runTransaction,
   serverTimestamp,
   setDoc,
   writeBatch,
@@ -155,16 +157,19 @@ export interface RemoteLoadResult {
   rawState?: Partial<AppState>;
 }
 
-/** Reads the user's private workspace document and domain subcollections from Firestore. */
+/**
+ * Reads the user's private workspace document and domain subcollections from the Firestore
+ * server. Reads never fall back to the offline cache: an unreachable server or a denied read
+ * throws, so a failed load can't be mistaken for an empty (brand-new) workspace.
+ */
 export async function fetchUserWorkspace(uid: string): Promise<RemoteLoadResult> {
   if (!db) return { exists: false };
 
   const wsRef = doc(db, "users", uid, "appData", "workspace");
-  const wsSnap = await getDoc(wsRef);
-
-  const subSnapshots = await Promise.all(
-    DOMAIN_COLLECTIONS.map((col) => getDocs(collection(db!, "users", uid, col))),
-  );
+  const [wsSnap, ...subSnapshots] = await Promise.all([
+    getDocFromServer(wsRef),
+    ...DOMAIN_COLLECTIONS.map((col) => getDocsFromServer(collection(db!, "users", uid, col))),
+  ]);
 
   const hasAnySubDocs = subSnapshots.some((snap) => !snap.empty);
   if (!wsSnap.exists() && !hasAnySubDocs) {
@@ -208,18 +213,42 @@ export async function fetchUserWorkspace(uid: string): Promise<RemoteLoadResult>
   return { exists: true, rawState: rawState as Partial<AppState> };
 }
 
-/** Uploads an entire AppState snapshot into `users/{uid}/appData/workspace` and domain subcollections. */
+/**
+ * Creates `users/{uid}/appData/workspace` only if it doesn't exist yet, in a transaction, so a
+ * new account's setup can never overwrite a workspace created meanwhile (another tab or device).
+ * Returns false when a workspace already exists (nothing is written then).
+ */
+export async function createWorkspaceIfMissing(uid: string, state: AppState, migratedFromLocal = false): Promise<boolean> {
+  if (!db) return true;
+  const wsRef = doc(db, "users", uid, "appData", "workspace");
+  const payload = buildWorkspacePayload(uid, state, migratedFromLocal);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(wsRef);
+    if (snap.exists()) return false;
+    tx.set(wsRef, payload);
+    return true;
+  });
+}
+
+/**
+ * Uploads an entire AppState snapshot into `users/{uid}/appData/workspace` and domain
+ * subcollections. With `includeWorkspace: false`, only the records are written (used after
+ * `createWorkspaceIfMissing` created the workspace document).
+ */
 export async function writeFullWorkspace(
   uid: string,
   state: AppState,
   migratedFromLocal = false,
+  options: { includeWorkspace?: boolean } = {},
 ): Promise<void> {
   if (!db) return;
   const ops: Array<(batch: WriteBatch) => void> = [];
 
-  const wsRef = doc(db, "users", uid, "appData", "workspace");
-  const wsPayload = buildWorkspacePayload(uid, state, migratedFromLocal);
-  ops.push((b) => b.set(wsRef, wsPayload));
+  if (options.includeWorkspace !== false) {
+    const wsRef = doc(db, "users", uid, "appData", "workspace");
+    const wsPayload = buildWorkspacePayload(uid, state, migratedFromLocal);
+    ops.push((b) => b.set(wsRef, wsPayload));
+  }
 
   for (const col of DOMAIN_COLLECTIONS) {
     const items = state[col] as Array<{ id: string }>;

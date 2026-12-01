@@ -87,13 +87,16 @@ service cloud.firestore {
     function isAlarmPreset(v) { return v in ['gentle', 'standard', 'persistent']; }
     function isAlarmTone(v) { return v in ['chime', 'musicbox', 'bells', 'droplet', 'sunbeam']; }
 
-    // Per-item reminder and alarm options (ReminderConfig)
+    // Per-item reminder and alarm options (ReminderConfig). 'alarmEnabled' and
+    // 'alarmLeadMinutes' were removed from the app; records saved before that still have
+    // them, so they stay allowed (and checked) but aren't required.
     function isReminderConfig(c) {
-      let keys = ['enabled', 'minutesBefore', 'alarmEnabled', 'alarmLeadMinutes', 'preset',
-                  'soundEnabled', 'sound', 'volume', 'snoozeMinutes', 'repeatAlarm'];
-      return c is map && c.keys().hasOnly(keys) && c.keys().hasAll(keys)
+      let keys = ['enabled', 'minutesBefore', 'preset', 'soundEnabled', 'sound', 'volume',
+                  'snoozeMinutes', 'repeatAlarm'];
+      return c is map && c.keys().hasOnly(keys.concat(['alarmEnabled', 'alarmLeadMinutes'])) && c.keys().hasAll(keys)
         && c.enabled is bool && isList(c.minutesBefore, 100)
-        && c.alarmEnabled is bool && isNum(c.alarmLeadMinutes, 0, 10080)
+        && (!('alarmEnabled' in c) || c.alarmEnabled is bool)
+        && (!('alarmLeadMinutes' in c) || isNum(c.alarmLeadMinutes, 0, 10080))
         && isAlarmPreset(c.preset) && c.soundEnabled is bool && isAlarmTone(c.sound)
         && isNum(c.volume, 0, 1) && isNum(c.snoozeMinutes, 1, 1440) && c.repeatAlarm is bool;
     }
@@ -114,10 +117,13 @@ service cloud.firestore {
         && isServerTime(d.syncedAt);
     }
 
+    // anchorDay: day of the month a monthly or yearly task repeats on (1-31).
+    // retainFrom: when the 30 days in Completed History started, for completed tasks saved
+    // without a completion time.
     function isTask(d, userId, docId) {
       return isRecord(d, userId, docId,
           ['title', 'description', 'priority', 'dueDate', 'dueTime', 'category', 'recurring',
-           'completed', 'completedAt', 'createdAt', 'spawnedId', 'reminder'],
+           'completed', 'completedAt', 'createdAt', 'spawnedId', 'anchorDay', 'retainFrom', 'reminder'],
           ['title', 'priority', 'category', 'recurring', 'completed', 'createdAt'])
         && isTitle(d.title)
         && isOptLong(d, 'description')
@@ -130,6 +136,8 @@ service cloud.firestore {
         && (!('completedAt' in d) || isDateTime(d.completedAt))
         && isDateTime(d.createdAt)
         && isOptShort(d, 'spawnedId')
+        && (!('anchorDay' in d) || (d.anchorDay is int && d.anchorDay >= 1 && d.anchorDay <= 31))
+        && (!('retainFrom' in d) || isDateTime(d.retainFrom))
         && isOptReminder(d);
     }
 
@@ -208,10 +216,11 @@ service cloud.firestore {
         && isOptLong(d, 'note');
     }
 
+    // expenseId: the expense logged when the item was marked purchased.
     function isWishItem(d, userId, docId) {
       return isRecord(d, userId, docId,
           ['name', 'image', 'price', 'previousPrice', 'link', 'category', 'priority', 'plannedDate',
-           'savingsGoalId', 'notes', 'purchased', 'purchasedOn', 'createdAt'],
+           'savingsGoalId', 'notes', 'purchased', 'purchasedOn', 'expenseId', 'createdAt'],
           ['name', 'price', 'category', 'priority', 'purchased', 'createdAt'])
         && isTitle(d.name)
         && isOptImage(d, 'image')
@@ -225,6 +234,7 @@ service cloud.firestore {
         && isOptLong(d, 'notes')
         && d.purchased is bool
         && isOptDate(d, 'purchasedOn')
+        && isOptShort(d, 'expenseId')
         && isDateTime(d.createdAt);
     }
 
@@ -300,13 +310,16 @@ service cloud.firestore {
         && (!('scattered' in v) || v.scattered is bool);
     }
 
-    // 'budgetAlerts' is optional: saves from before it existed don't have it.
+    // 'budgetAlerts' and 'monthlyBudgets' are optional: saves from before they existed don't
+    // have them. monthlyBudgets holds each month's own budget, keyed "YYYY-MM" (one entry per
+    // month, so 2400 is 200 years); rules can't check every entry, the app validates them.
     function isSettings(v) {
       let keys = ['name', 'currency', 'monthlyBudget', 'weekStart', 'dueSoonDays', 'motion', 'mode',
                   'sidebarCompact', 'dashboard', 'quoteOffset', 'showCalendarExtras', 'notifPrefs',
                   'arrivalToasts', 'alarms', 'stickerDecor'];
-      return v is map && v.keys().hasOnly(keys.concat(['budgetAlerts'])) && v.keys().hasAll(keys)
+      return v is map && v.keys().hasOnly(keys.concat(['budgetAlerts', 'monthlyBudgets'])) && v.keys().hasAll(keys)
         && (!('budgetAlerts' in v) || v.budgetAlerts is bool)
+        && (!('monthlyBudgets' in v) || (v.monthlyBudgets is map && v.monthlyBudgets.size() <= 2400))
         && isShortText(v.name)
         && isText(v.currency, 10) && v.currency.size() > 0
         && isMoney(v.monthlyBudget)

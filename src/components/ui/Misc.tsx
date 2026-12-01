@@ -2,7 +2,6 @@ import { ImagePlus, Link2, Trash, Upload, type LucideIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../../lib/format";
 import { BagArt, CalendarArt, Cloud, EnvelopeArt, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
-import { LoadingScreen } from "./LoadingScreen";
 
 const ART = {
   jar: JarArt,
@@ -68,11 +67,6 @@ export function Tag({ color, children, icon: Icon }: { color?: string; children:
       {children}
     </span>
   );
-}
-
-/** Inline MyLifeHub loading screen with walking paw prints for lazy route transitions. */
-export function LoadingBloom({ label = "Preparing your little space..." }: { label?: string }) {
-  return <LoadingScreen fullScreen={false} label={label === "Opening" ? "Preparing your little space..." : label} />;
 }
 
 /** Downscale an uploaded image so it fits comfortably in local storage. */

@@ -117,9 +117,7 @@ export function seedState(): AppState {
         createdAt: stamp,
         reminder: {
           enabled: true,
-          minutesBefore: [60, 2],
-          alarmEnabled: true,
-          alarmLeadMinutes: 2,
+          minutesBefore: [60, 10],
           preset: "standard",
           soundEnabled: true,
           sound: "musicbox",
@@ -172,9 +170,7 @@ export function seedState(): AppState {
         done: false,
         reminder: {
           enabled: true,
-          minutesBefore: [7200, 1440, 60, 2],
-          alarmEnabled: true,
-          alarmLeadMinutes: 2,
+          minutesBefore: [7200, 1440, 60, 10],
           preset: "standard",
           soundEnabled: true,
           sound: "chime",

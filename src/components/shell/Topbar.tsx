@@ -3,10 +3,12 @@ import {
   BellRing,
   CalendarDays,
   CheckCheck,
+  CloudOff,
   HandCoins,
   Heart,
   Lightbulb,
   ListTodo,
+  Loader2,
   LogOut,
   Megaphone,
   NotebookPen,
@@ -27,7 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { ALARM_STATUS_META } from "../../data/alarms";
-import { clearAlarmHistory, clearNotifs, markNotifRead, useAppState } from "../../data/store";
+import { clearAlarmHistory, clearNotifs, markNotifRead, useAppState, useSyncStatus } from "../../data/store";
 import type { AppNotification, NotifKind } from "../../data/types";
 import { todayISO } from "../../lib/date";
 import { cx } from "../../lib/format";
@@ -437,20 +439,25 @@ function AccountMenu() {
   const name = (s.settings.name.trim() || user?.displayName?.trim() || "").trim();
   const initial = name ? [...name][0].toUpperCase() : user?.email?.[0]?.toUpperCase() ?? "";
 
+  const [signingOut, setSigningOut] = useState(false);
   const handleLogout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
     try {
       await logout();
       nav("/login", { replace: true });
       toast({ title: "Signed out", body: "Your data is safely saved in your account.", tone: "info" });
     } catch {
       toast({ title: "Couldn't sign out", body: "Please try again.", tone: "error" });
+    } finally {
+      setSigningOut(false);
     }
   };
 
   const items: AccountItem[] = [
     { id: "news", label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => setNews(true) },
     { id: "settings", label: "Settings", icon: Settings, onSelect: () => nav("/settings") },
-    { id: "logout", label: "Log out", icon: LogOut, onSelect: () => void handleLogout() },
+    { id: "logout", label: signingOut ? "Signing out..." : "Log out", icon: signingOut ? Loader2 : LogOut, disabled: signingOut, onSelect: () => void handleLogout() },
   ];
 
   /** Next enabled item from `from` in direction `dir`, wrapping around. */
@@ -560,6 +567,45 @@ function AccountMenu() {
 /* The bar                                                             */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Small inline cloud-sync indicator next to the page title: "Saving..." while edits are being
+ * uploaded, and a clear "Not synced" note if an upload failed. Nothing is shown when everything
+ * is saved. To avoid flicker it appears only if an upload takes more than a moment, and once
+ * shown it stays briefly (it never delays or blocks anything).
+ */
+function SyncIndicator() {
+  const { saving, error } = useSyncStatus();
+  const [showSaving, setShowSaving] = useState(false);
+  const shownAt = useRef(0);
+  useEffect(() => {
+    if (saving) {
+      if (showSaving) return;
+      const t = window.setTimeout(() => {
+        shownAt.current = Date.now();
+        setShowSaving(true);
+      }, 300);
+      return () => window.clearTimeout(t);
+    }
+    if (!showSaving) return;
+    const t = window.setTimeout(() => setShowSaving(false), Math.max(0, 700 - (Date.now() - shownAt.current)));
+    return () => window.clearTimeout(t);
+  }, [saving, showSaving]);
+
+  if (error) {
+    return (
+      <span className="nav-sync is-error" role="status" title={error} data-tip={error} data-tip-side="bottom">
+        <CloudOff size={13} aria-hidden /> Not synced
+      </span>
+    );
+  }
+  if (!showSaving) return null;
+  return (
+    <span className="nav-sync" role="status">
+      <Loader2 size={13} className="animate-spin" aria-hidden /> Saving...
+    </span>
+  );
+}
+
 export function Topbar({ onSearch }: { onSearch: () => void }) {
   const loc = useLocation();
   const title = pageTitle(loc.pathname);
@@ -569,6 +615,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       <header className="navbar">
         <div className="nav-brand">
           <p className="nav-title">{title}</p>
+          <SyncIndicator />
         </div>
         <button type="button" className="nav-search" onClick={onSearch} aria-label="Search" aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
           <Search size={17} className="flex-none" />

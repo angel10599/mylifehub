@@ -10,6 +10,7 @@ import {
   Info,
   LayoutGrid,
   Link2,
+  Loader2,
   LogOut,
   Palette,
   RotateCcw,
@@ -47,7 +48,7 @@ import {
 } from "../data/store";
 import type { AlarmPreset, AlarmTone, NotifKind, WidgetId } from "../data/types";
 import { ALARM_TONES, playToneOnce } from "../lib/alarmAudio";
-import { todayISO } from "../lib/date";
+import { monthLabel, todayISO } from "../lib/date";
 import { CURRENCIES, cx, money } from "../lib/format";
 import { AppearanceSettings } from "../sections/AppearanceSettings";
 
@@ -101,6 +102,7 @@ function General() {
   const [name, setName] = useState(st.name);
   const [budget, setBudget] = useState(st.monthlyBudget > 0 ? String(st.monthlyBudget) : "");
   const [linking, setLinking] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const providers = new Set(user?.providerData.map((p) => p.providerId) ?? []);
   const hasGoogle = providers.has("google.com");
@@ -134,7 +136,15 @@ function General() {
           <Field label="Currency">
             <Select value={st.currency} onChange={(v) => (updateSettings({ currency: v }), toast({ title: "Currency updated", body: money(1234.5) }))} options={CURRENCIES.map((c) => ({ value: c.code, label: c.label }))} ariaLabel="Currency" />
           </Field>
-          <Field label="Monthly budget" hint={st.monthlyBudget > 0 ? "Used by Money and the Home overview." : "Not set yet — enter a target anytime."} htmlFor="set-budget">
+          <Field
+            label={`Budget for ${monthLabel(todayISO())}`}
+            hint={
+              st.monthlyBudget > 0
+                ? "Next month starts with this amount. Past months keep their own; change them in Money › Spending & Budget."
+                : "Not set yet — enter a target anytime."
+            }
+            htmlFor="set-budget"
+          >
             <form
               className="flex gap-2"
               onSubmit={(e) => {
@@ -142,7 +152,7 @@ function General() {
                 const v = parseMoney(budget);
                 if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
                 updateSettings({ monthlyBudget: v });
-                toast({ title: "Budget saved", body: money(v) });
+                toast({ title: `Budget for ${monthLabel(todayISO())} saved`, body: money(v) });
               }}
             >
               <MoneyInput id="set-budget" value={budget} onChange={setBudget} />
@@ -242,12 +252,20 @@ function General() {
               <button
                 type="button"
                 className="btn btn-sm"
+                disabled={signingOut}
                 onClick={async () => {
-                  await logout();
-                  nav("/login", { replace: true });
+                  setSigningOut(true);
+                  try {
+                    await logout();
+                    nav("/login", { replace: true });
+                  } catch {
+                    toast({ title: "Couldn't sign out", body: "Please try again.", tone: "error" });
+                  } finally {
+                    setSigningOut(false);
+                  }
                 }}
               >
-                <LogOut size={14} /> Log out
+                {signingOut ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />} {signingOut ? "Signing out..." : "Log out"}
               </button>
             </div>
           </div>
@@ -337,7 +355,7 @@ function Notifications() {
 
   return (
     <div className="grid gap-4">
-      <Card title="Task alarms & sounds" description="Timed tasks trigger a persistent alarm 2 minutes before their start time by default, with optional sounds and snooze.">
+      <Card title="Task alarms & sounds" description="Timed tasks ring a persistent alarm at their scheduled time, with optional advance alarms before it, sounds and snooze.">
         <SwitchRow
           checked={al.enabled}
           onChange={(v) => updateAlarmSettings({ enabled: v })}
@@ -425,18 +443,10 @@ function Notifications() {
             />
           </Field>
 
-          <Field label="Auto-dismiss active alarms" hint="Kept visible until you act unless you opt into auto-dismiss.">
-            <Segmented
-              value={String(al.autoDismissSeconds) as "0" | "30" | "60"}
-              onChange={(v) => updateAlarmSettings({ autoDismissSeconds: Number(v) })}
-              className="w-full [&>button]:flex-1"
-              ariaLabel="Auto-dismiss active alarms"
-              options={[
-                { value: "0", label: "Never" },
-                { value: "30", label: "30s" },
-                { value: "60", label: "60s" },
-              ]}
-            />
+          <Field label="Main alarm persistence" hint="Main alarms keep ringing on screen until you manually stop them, snooze, or complete the item.">
+            <div className="glass-soft flex min-h-[38px] items-center rounded-[var(--r-sm)] px-3 text-xs font-medium text-primary">
+              Rings until stopped or completed
+            </div>
           </Field>
         </div>
 

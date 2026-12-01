@@ -29,6 +29,7 @@ export interface ActiveAlarmItem {
   scheduledMs: number;
   triggerAtMs: number;
   leadMinutes: number;
+  isMainAlarm: boolean;
   isSnoozed: boolean;
   snoozeCount: number;
   config: ReminderConfig;
@@ -92,14 +93,24 @@ export function occBaseKey(kind: SchedulableKind, id: string, date: ISODate, tim
   return `${kind}:${id}:${date}:${time || "allday"}`;
 }
 
+export type LegacyReminderInput = Partial<ReminderConfig> & {
+  alarmEnabled?: boolean;
+  alarmLeadMinutes?: number;
+};
+
+function cleanMinutesList(list: unknown): number[] {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x > 0).map((x) => Math.round(x)))].sort(
+    (a, b) => b - a,
+  );
+}
+
 export function defaultReminderConfig(settings: AlarmSettings, overrides?: Partial<ReminderConfig>): ReminderConfig {
   const preset = overrides?.preset ?? settings.defaultPreset;
   const p = REMINDER_PRESETS[preset];
   return {
     enabled: true,
-    minutesBefore: [2],
-    alarmEnabled: true,
-    alarmLeadMinutes: 2,
+    minutesBefore: [],
     preset,
     soundEnabled: overrides?.soundEnabled ?? (settings.soundEnabled && p.soundEnabled),
     sound: overrides?.sound ?? settings.defaultTone,
@@ -107,6 +118,49 @@ export function defaultReminderConfig(settings: AlarmSettings, overrides?: Parti
     snoozeMinutes: overrides?.snoozeMinutes ?? settings.defaultSnoozeMinutes,
     repeatAlarm: overrides?.repeatAlarm ?? p.repeatAlarm,
     ...overrides,
+  };
+}
+
+/**
+ * Normalizes a persisted ReminderConfig and safely migrates legacy configs that stored
+ * the redundant `alarmEnabled` / `alarmLeadMinutes` toggle fields.
+ */
+export function migrateReminderConfig(raw: LegacyReminderInput | undefined, settings: AlarmSettings): ReminderConfig {
+  const base = defaultReminderConfig(settings);
+  if (!raw || typeof raw !== "object") return base;
+
+  const preset: AlarmPreset =
+    raw.preset === "gentle" || raw.preset === "standard" || raw.preset === "persistent" ? raw.preset : base.preset;
+  const mins = cleanMinutesList(raw.minutesBefore);
+
+  // If an older record enabled a custom non-default alarm lead time (>0 and !=2), preserve it
+  // in Advance Reminder Schedule without adding the redundant 2-minute toggle back.
+  if (
+    raw.alarmEnabled === true &&
+    typeof raw.alarmLeadMinutes === "number" &&
+    Number.isFinite(raw.alarmLeadMinutes) &&
+    raw.alarmLeadMinutes > 0 &&
+    raw.alarmLeadMinutes !== 2
+  ) {
+    const rounded = Math.round(raw.alarmLeadMinutes);
+    if (!mins.includes(rounded)) {
+      mins.push(rounded);
+      mins.sort((a, b) => b - a);
+    }
+  }
+
+  return {
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : base.enabled,
+    minutesBefore: mins,
+    preset,
+    soundEnabled: typeof raw.soundEnabled === "boolean" ? raw.soundEnabled : base.soundEnabled,
+    sound: raw.sound ?? base.sound,
+    volume: typeof raw.volume === "number" && Number.isFinite(raw.volume) ? raw.volume : base.volume,
+    snoozeMinutes:
+      typeof raw.snoozeMinutes === "number" && Number.isFinite(raw.snoozeMinutes) && raw.snoozeMinutes >= 1
+        ? raw.snoozeMinutes
+        : base.snoozeMinutes,
+    repeatAlarm: typeof raw.repeatAlarm === "boolean" ? raw.repeatAlarm : base.repeatAlarm,
   };
 }
 
@@ -121,60 +175,57 @@ export function applyPreset(cfg: ReminderConfig, preset: AlarmPreset): ReminderC
 }
 
 export function resolveTaskReminder(t: Task, settings: AlarmSettings): ReminderConfig {
-  if (t.reminder) return t.reminder;
+  if (t.reminder) return migrateReminderConfig(t.reminder as LegacyReminderInput, settings);
   if (t.dueDate && t.dueTime) {
     return defaultReminderConfig(settings, {
       enabled: true,
-      alarmEnabled: true,
-      alarmLeadMinutes: 2,
-      minutesBefore: [2],
+      minutesBefore: [],
     });
   }
   return defaultReminderConfig(settings, {
     enabled: false,
-    alarmEnabled: false,
     minutesBefore: [],
   });
 }
 
 export function resolveEventReminder(e: CalendarEvent, settings: AlarmSettings): ReminderConfig {
-  if (e.reminder) return e.reminder;
+  if (e.reminder) return migrateReminderConfig(e.reminder as LegacyReminderInput, settings);
   if (!e.allDay && e.startTime) {
     return defaultReminderConfig(settings, {
       enabled: true,
-      alarmEnabled: false, // Events default to advance reminder unless alarm opted in
-      alarmLeadMinutes: 2,
-      minutesBefore: [60, 15],
+      minutesBefore: [15],
     });
   }
   return defaultReminderConfig(settings, {
     enabled: false,
-    alarmEnabled: false,
     minutesBefore: [],
   });
 }
 
 export function resolveBillReminder(b: Bill, settings: AlarmSettings): ReminderConfig {
-  if (b.reminder) return b.reminder;
+  if (b.reminder) return migrateReminderConfig(b.reminder as LegacyReminderInput, settings);
   const mins = b.offsets.map((d) => d * 1440);
   return defaultReminderConfig(settings, {
-    enabled: mins.length > 0,
-    alarmEnabled: !!b.dueTime,
-    alarmLeadMinutes: 2,
-    minutesBefore: mins,
+    enabled: mins.length > 0 || !!b.dueTime,
+    minutesBefore: cleanMinutesList(mins),
   });
 }
 
 export function resolveReminderConfig(r: Reminder, settings: AlarmSettings): ReminderConfig {
-  if (r.reminder) return r.reminder;
+  if (r.reminder) return migrateReminderConfig(r.reminder as LegacyReminderInput, settings);
   const mins = r.offsets.map((d) => d * 1440);
   if (r.time) mins.push(60);
   return defaultReminderConfig(settings, {
-    enabled: mins.length > 0 || r.customDates.length > 0,
-    alarmEnabled: !!r.time,
-    alarmLeadMinutes: 2,
-    minutesBefore: [...new Set(mins)].sort((a, b) => b - a),
+    enabled: mins.length > 0 || r.customDates.length > 0 || !!r.time,
+    minutesBefore: cleanMinutesList(mins),
   });
+}
+
+export function formatShortOffset(minutes: number): string {
+  if (minutes <= 0) return "0m";
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
 }
 
 export function formatOffsetMinutes(minutes: number): string {
@@ -277,17 +328,66 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
     const scheduledMs = scheduledDate.getTime();
     const scheduledIso = scheduledDate.toISOString();
 
-    // Already finished or explicitly dismissed for this occurrence
-    if (inst?.status === "completed" || inst?.status === "dismissed") return;
+    // Already completed for this occurrence
+    if (inst?.status === "completed") return;
 
     // 1. Check active snooze first
     if (inst?.status === "snoozed" && inst.snoozedUntil) {
       const snoozeMs = Date.parse(inst.snoozedUntil);
       if (Number.isFinite(snoozeMs)) {
-        if (nowMs >= snoozeMs) {
+        const snoozedForMain = inst.snoozedIsMain ?? true;
+        // If an advance alarm was snoozed past the exact scheduled time and the main alarm hasn't
+        // been stopped/triggered yet, let the main alarm take over cleanly at scheduledMs.
+        const mainShouldOverrideAdvanceSnooze =
+          hasClockTime &&
+          !snoozedForMain &&
+          nowMs >= scheduledMs &&
+          !inst.firedTriggers?.["main"] &&
+          !inst.firedTriggers?.["main_stopped"];
+
+        if (!mainShouldOverrideAdvanceSnooze) {
+          if (nowMs >= snoozeMs) {
+            activeAlarms.push({
+              occKey: baseKey,
+              triggerKey: `snooze:${inst.snoozeCount}`,
+              kind,
+              refId,
+              title,
+              description,
+              priority,
+              date,
+              time: effectiveTime,
+              scheduledAt: scheduledIso,
+              scheduledMs,
+              triggerAtMs: snoozeMs,
+              leadMinutes: Math.max(0, Math.round((scheduledMs - nowMs) / 60_000)),
+              isMainAlarm: snoozedForMain,
+              isSnoozed: true,
+              snoozeCount: inst.snoozeCount,
+              config,
+              link,
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    // 2. Timed items: Advance alarms come from Advance Reminder Schedule (`minutesBefore`);
+    // Main alarm triggers at exact scheduled time and stays active until manually stopped/completed.
+    if (hasClockTime) {
+      const graceEndMs = scheduledMs + 2 * 60_000;
+
+      if (nowMs >= scheduledMs) {
+        const mainStopped =
+          inst?.status === "dismissed" || Boolean(inst?.firedTriggers?.["main_stopped"]);
+        if (mainStopped) return;
+
+        // Keep ringing indefinitely once started (`status === "active"`), or start within grace window.
+        if (inst?.status === "active" || (!inst?.firedTriggers?.["main"] && nowMs <= graceEndMs)) {
           activeAlarms.push({
             occKey: baseKey,
-            triggerKey: `snooze:${inst.snoozeCount}`,
+            triggerKey: "main",
             kind,
             refId,
             title,
@@ -297,25 +397,46 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
             time: effectiveTime,
             scheduledAt: scheduledIso,
             scheduledMs,
-            triggerAtMs: snoozeMs,
-            leadMinutes: Math.max(0, Math.round((scheduledMs - nowMs) / 60_000)),
-            isSnoozed: true,
-            snoozeCount: inst.snoozeCount,
+            triggerAtMs: scheduledMs,
+            leadMinutes: 0,
+            isMainAlarm: true,
+            isSnoozed: false,
+            snoozeCount: inst?.snoozeCount ?? 0,
+            config,
+            link,
+          });
+          return;
+        }
+
+        if (date >= recentCutoff && nowMs > graceEndMs && !inst?.firedTriggers?.["main"] && !inst?.missedShown && !inst?.actedAt) {
+          missedAlarms.push({
+            occKey: baseKey,
+            kind,
+            refId,
+            title,
+            description,
+            priority,
+            date,
+            time: effectiveTime,
+            scheduledAt: scheduledIso,
+            scheduledMs,
             config,
             link,
           });
         }
-        // While snoozed (waiting or firing), skip original triggers & missed check
         return;
       }
-    }
 
-    // 2. Missed alarm detection for timed items whose start time has passed (> 2m past)
-    const graceEndMs = scheduledMs + 2 * 60_000;
-    if (hasClockTime && config.alarmEnabled && date >= recentCutoff && nowMs > graceEndMs) {
-      if (!inst?.missedShown && !inst?.actedAt) {
-        missedAlarms.push({
+      // Before scheduled time: keep an already-ringing advance or snoozed trigger active until
+      // dismissed/snoozed/completed (or until scheduledMs hits and upgrades to `main`).
+      if (inst?.status === "active" && inst.activeTriggerKey && inst.activeTriggerKey !== "main") {
+        const isSnooze = inst.activeTriggerKey.startsWith("snooze:");
+        const leadMins = inst.activeTriggerKey.startsWith("adv:")
+          ? Number(inst.activeTriggerKey.slice(4)) || Math.max(0, Math.round((scheduledMs - nowMs) / 60_000))
+          : Math.max(0, Math.round((scheduledMs - nowMs) / 60_000));
+        activeAlarms.push({
           occKey: baseKey,
+          triggerKey: inst.activeTriggerKey,
           kind,
           refId,
           title,
@@ -325,60 +446,66 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
           time: effectiveTime,
           scheduledAt: scheduledIso,
           scheduledMs,
+          triggerAtMs: isSnooze ? nowMs : scheduledMs - leadMins * 60_000,
+          leadMinutes: leadMins,
+          isMainAlarm: false,
+          isSnoozed: isSnooze,
+          snoozeCount: inst.snoozeCount ?? 0,
           config,
           link,
         });
+        return;
+      }
+
+      // Otherwise check un-fired advance reminders strictly from `config.minutesBefore`.
+      const minutesAsc = [...new Set(config.minutesBefore.filter((m) => Number.isFinite(m) && m > 0))].sort((a, b) => a - b);
+      for (const mins of minutesAsc) {
+        const tKey = `adv:${mins}`;
+        if (inst?.firedTriggers?.[tKey]) continue;
+        const triggerAtMs = scheduledMs - mins * 60_000;
+        if (nowMs >= triggerAtMs && nowMs < scheduledMs && date >= recentCutoff) {
+          activeAlarms.push({
+            occKey: baseKey,
+            triggerKey: tKey,
+            kind,
+            refId,
+            title,
+            description,
+            priority,
+            date,
+            time: effectiveTime,
+            scheduledAt: scheduledIso,
+            scheduledMs,
+            triggerAtMs,
+            leadMinutes: mins,
+            isMainAlarm: false,
+            isSnoozed: false,
+            snoozeCount: inst?.snoozeCount ?? 0,
+            config,
+            link,
+          });
+          return;
+        }
       }
       return;
     }
 
-    // 3. Active alarm window (e.g. 2 minutes before scheduled time through +2m grace)
-    if (hasClockTime && config.alarmEnabled) {
-      const lead = Math.max(0, config.alarmLeadMinutes);
-      const alarmTriggerKey = `alarm:${lead}`;
-      const alarmAtMs = scheduledMs - lead * 60_000;
-      if (nowMs >= alarmAtMs && nowMs <= graceEndMs && !inst?.firedTriggers?.[alarmTriggerKey] && !inst?.actedAt) {
-        activeAlarms.push({
-          occKey: baseKey,
-          triggerKey: alarmTriggerKey,
-          kind,
-          refId,
-          title,
-          description,
-          priority,
-          date,
-          time: effectiveTime,
-          scheduledAt: scheduledIso,
-          scheduledMs,
-          triggerAtMs: alarmAtMs,
-          leadMinutes: lead,
-          isSnoozed: false,
-          snoozeCount: inst?.snoozeCount ?? 0,
-          config,
-          link,
-        });
-        return;
-      }
-    }
-
-    // 4. Advance reminders (non-modal heads-up recorded in Notification Center + toast)
-    const minutesList = [...new Set(config.minutesBefore)].sort((a, b) => b - a);
+    // 3. Untimed items (all-day events / reminders without a clock time): heads-up alerts
+    const minutesList = [...new Set(config.minutesBefore.filter((m) => Number.isFinite(m) && m >= 0))].sort((a, b) => b - a);
     for (const mins of minutesList) {
-      if (hasClockTime && config.alarmEnabled && mins === config.alarmLeadMinutes) continue;
       const tKey = `adv:${mins}`;
       if (inst?.firedTriggers?.[tKey]) continue;
       const triggerAtMs = scheduledMs - mins * 60_000;
-      // Fire if we're within [triggerAtMs, scheduledMs] (and not ancient history)
-      if (nowMs >= triggerAtMs && nowMs < scheduledMs && date >= recentCutoff) {
+      if (nowMs >= triggerAtMs && nowMs < scheduledMs + 86_400_000 && date >= recentCutoff) {
         advanceAlerts.push({
           occKey: baseKey,
           triggerKey: tKey,
           kind,
           refId,
           title,
-          message: buildAdvanceMessage(kind, title, mins, date, hasClockTime ? effectiveTime : undefined),
+          message: buildAdvanceMessage(kind, title, mins, date, undefined),
           date,
-          time: hasClockTime ? effectiveTime : undefined,
+          time: undefined,
           scheduledAt: scheduledIso,
           triggerAtMs,
           leadMinutes: mins,
@@ -388,7 +515,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
       }
     }
 
-    // 5. Custom dates for reminders
+    // 4. Custom dates for untimed reminders
     if (customDates?.length) {
       for (const cd of customDates) {
         if (cd < recentCutoff || cd > date) continue;
@@ -404,7 +531,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
             title,
             message: `${title} is coming up on ${formatDate(date)}.`,
             date,
-            time: hasClockTime ? effectiveTime : undefined,
+            time: undefined,
             scheduledAt: scheduledIso,
             triggerAtMs,
             leadMinutes: Math.max(0, Math.round((scheduledMs - triggerAtMs) / 60_000)),
@@ -486,7 +613,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
 
 export function buildTestAlarm(tone: AlarmTone, volume: number, preset: AlarmPreset): ActiveAlarmItem {
   const now = Date.now();
-  const scheduledMs = now + 2 * 60_000;
+  const scheduledMs = now;
   const d = new Date(scheduledMs);
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
@@ -498,21 +625,20 @@ export function buildTestAlarm(tone: AlarmTone, volume: number, preset: AlarmPre
     kind: "task",
     refId: "test",
     title: "Study for exam",
-    description: "Starts in 2 minutes. Prepare your things and get ready!",
+    description: "Scheduled time has arrived. This alarm keeps ringing until stopped or completed.",
     priority: "high",
     date: todayISO(),
     time: `${hh}:${mm}`,
     scheduledAt: d.toISOString(),
     scheduledMs,
     triggerAtMs: now,
-    leadMinutes: 2,
+    leadMinutes: 0,
+    isMainAlarm: true,
     isSnoozed: false,
     snoozeCount: 0,
     config: {
       enabled: true,
-      minutesBefore: [2],
-      alarmEnabled: true,
-      alarmLeadMinutes: 2,
+      minutesBefore: [10],
       preset,
       soundEnabled: preset !== "gentle",
       sound: tone,

@@ -116,14 +116,12 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
 
   const onTimeChange = (t: string) => {
     set("dueTime", t || undefined);
-    // Auto-enable 2-minute alarm by default when a task receives a scheduled time
+    // Auto-enable scheduled-time main alarm by default when a task receives a clock time
     if (t && !reminderTouched) {
       setReminderCfg(
         defaultReminderConfig(s.settings.alarms, {
           enabled: true,
-          alarmEnabled: true,
-          alarmLeadMinutes: 2,
-          minutesBefore: [2],
+          minutesBefore: [],
         }),
       );
     }
@@ -163,7 +161,7 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         <Field label="Due date" error={errors.dueDate} htmlFor="t-due">
           <input id="t-due" type="date" className="input" value={f.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || undefined)} aria-invalid={!!errors.dueDate || undefined} />
         </Field>
-        <Field label="Time" hint="Enables 2m alarm" htmlFor="t-time">
+        <Field label="Time" hint="Enables alarm at time" htmlFor="t-time">
           <input id="t-time" type="time" className="input" value={f.dueTime ?? ""} onChange={(e) => onTimeChange(e.target.value)} />
         </Field>
         <Field label="Category">

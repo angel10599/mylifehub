@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { CloudOff, LogOut, RotateCcw } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import openingDark from "../../../IMAGE/STICKER BACKGROUND/SYSTEM/MyLifeHub-opening-dark.png";
 import openingTransparent from "../../../IMAGE/STICKER BACKGROUND/SYSTEM/MyLifeHub-opening-transparent.png";
 import { useAppState } from "../../data/store";
@@ -53,19 +54,32 @@ export function PawWalk({ size = 24 }: { size?: number }) {
   );
 }
 
+/** Full-screen backdrop shared by the opening (cat) screen and the account error screen. */
+function screenBackground(mode: "light" | "dark") {
+  return mode === "dark"
+    ? "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-primary, #9c7ff0) 16%, #1c162b), #120e1e 72%)"
+    : "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-secondary, #f2a9dc) 18%, #f8f3fd), var(--c-bg1, #f4eff9) 70%)";
+}
+
 /**
  * Centered MyLifeHub opening screen using the exact light/dark opening logo assets
  * (framing the 366x366 cat emblem at x=417..783, y=145..511 without redrawing or distorting)
  * paired with animated walking paw prints and short status text.
+ *
+ * Reserved for account-level moments: app start, signing in, restoring or switching accounts,
+ * and setting up a new account's workspace. Pages use skeletons; actions use inline spinners.
+ * `children` adds an optional note under the label (e.g. "taking longer than usual").
  */
 export function LoadingScreen({
   label = "Preparing your little space...",
   fullScreen = true,
   closing = false,
+  children,
 }: {
   label?: string;
   fullScreen?: boolean;
   closing?: boolean;
+  children?: ReactNode;
 }) {
   const s = useAppState();
   const mode = resolveMode(s.settings.mode);
@@ -83,16 +97,7 @@ export function LoadingScreen({
           : "min-h-[52vh] w-full py-10",
         fullScreen && closing && "pointer-events-none opacity-0",
       )}
-      style={
-        fullScreen
-          ? {
-              background:
-                mode === "dark"
-                  ? "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-primary, #9c7ff0) 16%, #1c162b), #120e1e 72%)"
-                  : "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-secondary, #f2a9dc) 18%, #f8f3fd), var(--c-bg1, #f4eff9) 70%)",
-            }
-          : undefined
-      }
+      style={fullScreen ? { background: screenBackground(mode) } : undefined}
     >
       <div className="relative flex flex-col items-center gap-4">
         {/* Soft ambient lavender glow behind the opening logo */}
@@ -143,7 +148,62 @@ export function LoadingScreen({
         <p className="font-display text-soft text-[0.98rem] font-medium tracking-wide">
           {label}
         </p>
+        {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Shown instead of the app when the signed-in account's workspace couldn't be loaded or set up.
+ * Nothing of the account is displayed or saved until it loads; Retry loads it again.
+ */
+export function WorkspaceErrorScreen({
+  title,
+  message,
+  onRetry,
+  onSignOut,
+  onBack,
+  backLabel = "Go back",
+}: {
+  title: string;
+  message: string;
+  onRetry: () => void;
+  onSignOut?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+}) {
+  const s = useAppState();
+  const mode = resolveMode(s.settings.mode);
+  return (
+    <div className="fixed inset-0 z-[120] flex items-center justify-center px-6" style={{ background: screenBackground(mode) }}>
+      <section role="alert" aria-live="assertive" className="glass panel-pad w-full max-w-md text-center">
+        <span
+          className="mx-auto mb-3 grid size-12 place-items-center rounded-full"
+          style={{ background: "color-mix(in srgb, #e5687e 14%, transparent)", color: "#c0444b" }}
+          aria-hidden
+        >
+          <CloudOff size={22} />
+        </span>
+        <h1 className="h-card">{title}</h1>
+        <p className="text-soft mt-2 text-sm leading-relaxed">{message}</p>
+        <p className="text-soft mt-1 text-xs">Nothing in your account was changed.</p>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <button type="button" className="btn btn-primary" onClick={onRetry} data-autofocus>
+            <RotateCcw size={15} /> Try again
+          </button>
+          {onBack && (
+            <button type="button" className="btn btn-ghost" onClick={onBack}>
+              {backLabel}
+            </button>
+          )}
+          {onSignOut && (
+            <button type="button" className="btn btn-ghost" onClick={onSignOut}>
+              <LogOut size={15} /> Sign out
+            </button>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

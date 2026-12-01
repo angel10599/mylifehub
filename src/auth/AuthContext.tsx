@@ -17,12 +17,17 @@ import {
 } from "firebase/auth";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { saveUserOnboarding, syncUserProfile } from "../data/firestoreSync";
-import { loadOnboardingDraft, saveOnboardingDraft } from "../data/onboarding";
+import { saveOnboardingDraft } from "../data/onboarding";
 import {
   applyOnboardingPreferences,
   bindAuthenticatedUser,
   clearAuthenticatedSession,
+  describeLoadError,
   flushCloudSync,
+  getStorageError,
+  initializeNewWorkspace,
+  isWorkspacePending,
+  StaleSessionError,
 } from "../data/store";
 import type { OnboardingProfile } from "../data/types";
 import { auth, googleProvider, isFirebaseConfigured, missingFirebaseEnvKeys } from "../lib/firebase";
@@ -87,11 +92,32 @@ function saveRememberedEmail(email: string, remember: boolean) {
   }
 }
 
+/**
+ * Where the signed-in account's workspace is:
+ * - idle: nobody is signed in
+ * - loading: signing in / restoring / switching accounts (the account's data is being loaded)
+ * - setup: a brand-new account; its workspace is created when onboarding finishes
+ * - initializing: creating the workspace after onboarding
+ * - ready: the account's own workspace is loaded
+ * - error: loading or setup failed (see `workspaceError`); nothing is shown or saved until Retry
+ */
+export type WorkspacePhase = "idle" | "loading" | "setup" | "initializing" | "ready" | "error";
+export type LoadingReason = "sign-in" | "switch" | "restore";
+
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  /** Loading or initializing the workspace (kept for older callers; prefer `phase`). */
   hydrating: boolean;
+  /** The workspace load/setup error, if any (kept for older callers; prefer `workspaceError`). */
   syncError: string | null;
+  phase: WorkspacePhase;
+  loadingReason: LoadingReason;
+  workspaceError: string | null;
+  /** Loads the signed-in account's workspace again after an error. */
+  retryWorkspace: () => void;
+  /** Creates the workspace of an account that finished onboarding but has none yet. */
+  initializePendingWorkspace: () => Promise<void>;
   onboarding: OnboardingProfile | null;
   hadExistingWorkspace: boolean;
   isConfigured: boolean;
@@ -112,61 +138,108 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(isFirebaseConfigured);
-  const [hydrating, setHydrating] = useState<boolean>(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<WorkspacePhase>(isFirebaseConfigured ? "loading" : "idle");
+  const [loadingReason, setLoadingReason] = useState<LoadingReason>("restore");
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingProfile | null>(null);
   const [hadExistingWorkspace, setHadExistingWorkspace] = useState<boolean>(false);
   const [hasPendingGoogleLink, setHasPendingGoogleLink] = useState(false);
   const pendingCredentialRef = useRef<AuthCredential | null>(null);
+  /**
+   * Bumped on every sign-in, sign-out and account switch. A load or setup applies its result
+   * only if no newer one started meanwhile, so a slow response can't show another account's data.
+   */
+  const generationRef = useRef(0);
+  const lastUidRef = useRef<string | null>(null);
+
+  const loadWorkspace = useCallback(async (nextUser: User, reason: LoadingReason) => {
+    const generation = ++generationRef.current;
+    setLoadingReason(reason);
+    setWorkspaceError(null);
+    setPhase("loading");
+    try {
+      const res = await bindAuthenticatedUser(nextUser);
+      if (generation !== generationRef.current) return;
+      setOnboarding(res.onboarding);
+      setHadExistingWorkspace(res.hadExistingWorkspace);
+      setPhase(res.workspaceReady ? "ready" : "setup");
+    } catch (err) {
+      if (generation !== generationRef.current || err instanceof StaleSessionError) return;
+      setWorkspaceError(describeLoadError(err));
+      setPhase("error");
+    }
+  }, []);
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setLoading(false);
+      setPhase("idle");
       return;
     }
 
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!active) return;
-      setSyncError(null);
 
       if (!nextUser) {
+        generationRef.current += 1;
+        lastUidRef.current = null;
         setUser(null);
         setOnboarding(null);
         setHadExistingWorkspace(false);
-        setHydrating(false);
+        setWorkspaceError(null);
+        setPhase("idle");
         setLoading(false);
         await clearAuthenticatedSession();
         return;
       }
 
+      const reason: LoadingReason = !lastUidRef.current ? "sign-in" : lastUidRef.current !== nextUser.uid ? "switch" : "restore";
+      lastUidRef.current = nextUser.uid;
+      // Forget the previous account's onboarding right away; nothing of it may carry over.
+      setOnboarding(null);
+      setHadExistingWorkspace(false);
       setUser(nextUser);
-      setHydrating(true);
-      try {
-        const res = await bindAuthenticatedUser(nextUser);
-        if (active) {
-          setOnboarding(res.onboarding);
-          setHadExistingWorkspace(res.hadExistingWorkspace);
-        }
-      } catch (err) {
-        if (active) {
-          const fallbackDraft = loadOnboardingDraft(nextUser.uid);
-          if (fallbackDraft) setOnboarding(fallbackDraft);
-          setSyncError(err instanceof Error ? err.message : "Could not load your Cloud Firestore data.");
-        }
-      } finally {
-        if (active) {
-          setHydrating(false);
-          setLoading(false);
-        }
-      }
+      setLoading(false);
+      await loadWorkspace(nextUser, reason);
     });
 
     return () => {
       active = false;
       unsubscribe();
     };
+  }, [loadWorkspace]);
+
+  const retryWorkspace = useCallback(() => {
+    const currentUser = auth?.currentUser;
+    if (currentUser) void loadWorkspace(currentUser, "restore");
+  }, [loadWorkspace]);
+
+  /** Creates the new account's workspace with the given onboarding answers; throws on failure. */
+  const runInitialization = useCallback(async (profile: OnboardingProfile) => {
+    const currentUser = auth?.currentUser;
+    if (!currentUser) throw new Error("You're signed out. Please sign in again to finish setting up.");
+    const generation = generationRef.current;
+    await initializeNewWorkspace(currentUser, profile);
+    if (generation !== generationRef.current) throw new StaleSessionError();
+    setOnboarding(profile);
+    setHadExistingWorkspace(false);
+    setPhase("ready");
   }, []);
+
+  const initializePendingWorkspace = useCallback(async () => {
+    if (!onboarding) return;
+    const generation = generationRef.current;
+    setWorkspaceError(null);
+    setPhase("initializing");
+    try {
+      await runInitialization(onboarding);
+    } catch (err) {
+      if (generation !== generationRef.current || err instanceof StaleSessionError) return;
+      setWorkspaceError(describeLoadError(err, "save"));
+      setPhase("error");
+    }
+  }, [onboarding, runInitialization]);
 
   const ensureConfigured = useCallback(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -212,6 +285,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const trimmedName = name.trim();
       if (trimmedName) {
         await updateProfile(cred.user, { displayName: trimmedName });
+        // The profile may have been saved before the name was set; store the name too.
+        void syncUserProfile(cred.user).catch(() => {});
       }
       saveRememberedEmail(email, rememberMe);
     },
@@ -273,10 +348,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user],
   );
 
+  /**
+   * Finishes onboarding. For a new account this creates its workspace (clean, with these answers)
+   * and resolves only when the workspace and answers are stored in the cloud. For an existing
+   * workspace it applies the answers and waits until they're synced. Throws on failure, so the
+   * caller can show an error with Retry instead of opening an incomplete Dashboard.
+   */
   const completeOnboarding = useCallback(
     async (profile: OnboardingProfile, options?: { preserveExistingFinancial?: boolean }) => {
       const currentUser = auth?.currentUser ?? user;
-      if (!currentUser) return;
+      if (!currentUser) throw new Error("You're signed out. Please sign in again to finish setting up.");
       const now = new Date().toISOString();
       const finalized: OnboardingProfile = {
         ...profile,
@@ -285,20 +366,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         completedAt: profile.completedAt ?? now,
         updatedAt: now,
       };
+      if (isWorkspacePending()) {
+        await runInitialization(finalized);
+        return;
+      }
+      const generation = generationRef.current;
       applyOnboardingPreferences(finalized, {
         preserveExistingFinancial: options?.preserveExistingFinancial ?? hadExistingWorkspace,
       });
+      const [, synced] = await Promise.all([saveUserOnboarding(currentUser, finalized), flushCloudSync()]);
+      if (generation !== generationRef.current) throw new StaleSessionError();
+      if (!synced) throw new Error(getStorageError() ?? "Couldn't save your preferences to the cloud. Please try again.");
       saveOnboardingDraft(currentUser.uid, finalized);
       setOnboarding(finalized);
-      await Promise.all([saveUserOnboarding(currentUser, finalized), flushCloudSync()]);
     },
-    [user, hadExistingWorkspace],
+    [user, hadExistingWorkspace, runInitialization],
   );
 
   const logout = useCallback(async () => {
     const firebaseAuth = ensureConfigured();
-    setOnboarding(null);
-    setHadExistingWorkspace(false);
     await clearAuthenticatedSession();
     await signOut(firebaseAuth);
   }, [ensureConfigured]);
@@ -307,8 +393,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       loading,
-      hydrating,
-      syncError,
+      hydrating: phase === "loading" || phase === "initializing",
+      syncError: workspaceError,
+      phase,
+      loadingReason,
+      workspaceError,
+      retryWorkspace,
+      initializePendingWorkspace,
       onboarding,
       hadExistingWorkspace,
       isConfigured: isFirebaseConfigured,
@@ -326,8 +417,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       loading,
-      hydrating,
-      syncError,
+      phase,
+      loadingReason,
+      workspaceError,
+      retryWorkspace,
+      initializePendingWorkspace,
       onboarding,
       hadExistingWorkspace,
       hasPendingGoogleLink,

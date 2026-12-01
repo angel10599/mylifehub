@@ -1,11 +1,11 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { AuthProvider, useAuth, type LoadingReason } from "./auth/AuthContext";
 import { EditorProvider } from "./components/forms/EditorContext";
 import { AppShell, OPEN_NOTIFICATIONS } from "./components/shell/AppShell";
 import { useCapture } from "./components/shell/QuickCapture";
 import { ConfirmProvider, ToastProvider } from "./components/ui/Feedback";
-import { AppBootScreen, LoadingScreen } from "./components/ui/LoadingScreen";
+import { AppBootScreen, LoadingScreen, WorkspaceErrorScreen } from "./components/ui/LoadingScreen";
 import { ThemeRuntime } from "./theme/runtime";
 
 // Each page is its own chunk; the themed loader shows while one downloads.
@@ -44,17 +44,84 @@ function OpenOnHome({ panel }: { panel: "capture" | "notifications" }) {
   return null;
 }
 
+const LOADING_LABEL: Record<LoadingReason, string> = {
+  "sign-in": "Opening your little space...",
+  restore: "Restoring your little space...",
+  switch: "Switching accounts...",
+};
+
+/**
+ * The cat screen for account-level loading (signing in, restoring, switching, first setup).
+ * It stays until the work is actually done. If it takes unusually long, a note with
+ * Try again / Sign out appears under it; the loading itself continues.
+ */
+function AccountLoading({ label }: { label: string }) {
+  const { retryWorkspace, logout } = useAuth();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 20_000);
+    return () => window.clearTimeout(t);
+  }, [label]);
+  return (
+    <LoadingScreen fullScreen label={label}>
+      {slow && (
+        <div className="grid justify-items-center gap-2.5">
+          <p className="text-soft max-w-xs text-[0.82rem]">This is taking longer than usual. Check your connection, or try again.</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-sm btn-tint" onClick={retryWorkspace}>
+              Try again
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void logout()}>
+              Sign out
+            </button>
+          </div>
+        </div>
+      )}
+    </LoadingScreen>
+  );
+}
+
+/** Creates the workspace of an account that finished onboarding but has none yet, then continues. */
+function FinishWorkspaceSetup() {
+  const { phase, initializePendingWorkspace } = useAuth();
+  useEffect(() => {
+    if (phase === "setup") void initializePendingWorkspace();
+  }, [phase, initializePendingWorkspace]);
+  return <AccountLoading label="Setting up your little space..." />;
+}
+
+/**
+ * Shows a page only when the signed-in account's own workspace is ready. While it loads, the
+ * cat screen shows; if loading failed, an error with Try again (never an empty or stale app).
+ * New accounts go through onboarding first; their workspace is created when it finishes.
+ */
 function RequireAuth({ children, allowOnboarding = false }: { children: ReactNode; allowOnboarding?: boolean }) {
-  const { user, loading, hydrating, onboarding } = useAuth();
+  const { user, loading, phase, loadingReason, workspaceError, onboarding, retryWorkspace, logout } = useAuth();
   const loc = useLocation();
-  if (loading || (user && hydrating)) {
-    return <LoadingScreen fullScreen label="Preparing your little space..." />;
+  if (loading) {
+    return <AccountLoading label={LOADING_LABEL["sign-in"]} />;
   }
   if (!user) {
     return <Navigate to="/login" state={{ from: loc }} replace />;
   }
-  if (!allowOnboarding && onboarding && !onboarding.completed) {
-    return <Navigate to="/onboarding" replace />;
+  if (phase === "loading" || phase === "idle") {
+    return <AccountLoading label={LOADING_LABEL[loadingReason]} />;
+  }
+  if (phase === "error" || !onboarding) {
+    return (
+      <WorkspaceErrorScreen
+        title="We couldn't open your space"
+        message={workspaceError ?? "Your account's data couldn't be loaded."}
+        onRetry={retryWorkspace}
+        onSignOut={() => void logout()}
+      />
+    );
+  }
+  if (!onboarding.completed) {
+    return allowOnboarding ? <>{children}</> : <Navigate to="/onboarding" replace />;
+  }
+  if (phase === "setup" || phase === "initializing") {
+    return <FinishWorkspaceSetup />;
   }
   return <>{children}</>;
 }
