@@ -1,5 +1,6 @@
 import {
   AlarmClock,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BellRing,
@@ -7,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  HardDrive,
   Info,
   LayoutGrid,
   Link2,
@@ -21,7 +23,7 @@ import {
   Volume2,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { formatAuthError, useAuth } from "../auth/AuthContext";
 import { NOTIF_KIND_LABEL } from "../components/shell/nav";
@@ -30,23 +32,28 @@ import { useConfirm, useToast } from "../components/ui/Feedback";
 import { PageHeader } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
 import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
+import { ProgressBar } from "../components/ui/Progress";
 import { REMINDER_PRESETS } from "../data/alarms";
 import { DEFAULT_WIDGETS } from "../data/mock";
 import { activityLabels, reasonLabel, reminderLabels } from "../data/onboarding";
+import { MANUAL_CLEANUP_GRACE_MS, formatFileSize, formatQuotaSummary, toFileRef } from "../data/storageQuota";
 import {
   clearAllData,
+  deleteUploadedFile,
   exportData,
   getStorageError,
   hasUnmigratedLegacyData,
   importData,
   importLegacyBrowserData,
   resetToSample,
+  sweepUnlinkedFiles,
   setState,
   updateAlarmSettings,
   updateSettings,
   useAppState,
+  useStorageState,
 } from "../data/store";
-import type { AlarmPreset, AlarmTone, NotifKind, WidgetId } from "../data/types";
+import type { AlarmPreset, AlarmTone, FileParentKind, NotifKind, WidgetId } from "../data/types";
 import { ALARM_TONES, playToneOnce } from "../lib/alarmAudio";
 import { monthLabel, todayISO } from "../lib/date";
 import { CURRENCIES, cx, money } from "../lib/format";
@@ -539,121 +546,334 @@ function Notifications() {
   );
 }
 
+const PARENT_KIND_LABEL: Record<FileParentKind, string> = {
+  savings: "Savings",
+  wishlist: "Wishlist",
+  goals: "Goals",
+};
+
 function Data() {
   const toast = useToast();
   const confirm = useConfirm();
+  const appState = useAppState();
+  const { files, quota } = useStorageState();
   const fileRef = useRef<HTMLInputElement>(null);
-  const storageKB = Math.round(new Blob([exportData()]).size / 1024);
+  const storageKB = useMemo(() => Math.round(new Blob([exportData()]).size / 1024), [appState, files]);
   const legacyAvailable = hasUnmigratedLegacyData();
   const [importingLegacy, setImportingLegacy] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
+
+  const fileList = useMemo(
+    () => Object.values(files).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [files],
+  );
+
+  const linkedRefs = useMemo(() => {
+    const refs = new Set<string>();
+    for (const g of appState.savings) if (g.image) refs.add(g.image);
+    for (const w of appState.wishlist) if (w.image) refs.add(w.image);
+    for (const g of appState.goals) if (g.image) refs.add(g.image);
+    return refs;
+  }, [appState.savings, appState.wishlist, appState.goals]);
+
+  const breakdown = useMemo(() => {
+    const sums: Record<FileParentKind, { count: number; bytes: number }> = {
+      savings: { count: 0, bytes: 0 },
+      wishlist: { count: 0, bytes: 0 },
+      goals: { count: 0, bytes: 0 },
+    };
+    let unlinkedCount = 0;
+    let unlinkedBytes = 0;
+    for (const f of fileList) {
+      sums[f.parentKind].count += 1;
+      sums[f.parentKind].bytes += f.sizeBytes;
+      if (!linkedRefs.has(toFileRef(f.id))) {
+        unlinkedCount += 1;
+        unlinkedBytes += f.sizeBytes;
+      }
+    }
+    return { sums, unlinkedCount, unlinkedBytes };
+  }, [fileList, linkedRefs]);
+
+  // Shown: the actual size of the stored images. Available space also respects the usage counter
+  // the cloud enforces (the two are equal unless older data left the counter behind).
+  const effectiveUsed = quota.actualBytes + quota.legacyOverflowBytes;
+  const pct = Math.min(100, (effectiveUsed / quota.limitBytes) * 100);
+  const remainingBytes = Math.max(0, quota.limitBytes - Math.max(quota.usedBytes, quota.actualBytes) - quota.legacyOverflowBytes);
+  const [cleaningUp, setCleaningUp] = useState(false);
+  const barColor = pct >= 95 ? "#e05b73" : pct >= 80 ? "#e59a3a" : "var(--c-primary)";
 
   return (
-    <Card title="Data & backup" description={`Synced privately with your Cloud Firestore account and cached locally (${storageKB} KB).`}>
-      {getStorageError() && <p className="field-error mb-3">{getStorageError()}</p>}
-      {legacyAvailable && (
-        <div className="glass-soft mb-4 flex flex-wrap items-center justify-between gap-3 !rounded-[var(--r-md)] p-4">
-          <div>
-            <p className="font-medium">Pre-login browser data detected</p>
-            <p className="text-soft text-xs">
-              Import data saved in this browser before accounts were enabled without deleting your original local copy.
-            </p>
+    <div className="grid gap-5">
+      <Card
+        title="Cloud storage"
+        description="Every registered account shares a 5 MB cloud allowance across uploaded images in Savings, Wishlist, and Goals."
+      >
+        <div className="glass-soft mb-4 !rounded-[var(--r-md)] p-4">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive size={16} className="text-primary" />
+              <span className="num text-base font-semibold">
+                {formatQuotaSummary(effectiveUsed, quota.limitBytes)}
+              </span>
+              <span className="text-soft text-xs">({Math.round(pct)}% used)</span>
+            </div>
+            <span className="text-soft text-xs tabular-nums">
+              {formatFileSize(remainingBytes)} available · {fileList.length} {fileList.length === 1 ? "file" : "files"}
+            </span>
           </div>
+          <ProgressBar value={pct} color={barColor} label="Cloud storage allowance" />
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {(["savings", "wishlist", "goals"] as const).map((kind) => (
+              <span key={kind} className="chip">
+                {PARENT_KIND_LABEL[kind]}: {breakdown.sums[kind].count} ({formatFileSize(breakdown.sums[kind].bytes)})
+              </span>
+            ))}
+            {breakdown.unlinkedCount > 0 && (
+              <>
+                <span className="chip">
+                  Unlinked: {breakdown.unlinkedCount} ({formatFileSize(breakdown.unlinkedBytes)})
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={cleaningUp}
+                  onClick={async () => {
+                    setCleaningUp(true);
+                    try {
+                      const res = await sweepUnlinkedFiles(MANUAL_CLEANUP_GRACE_MS);
+                      toast(
+                        res.deleted > 0
+                          ? { title: "Unlinked images removed", body: `${res.deleted} image${res.deleted === 1 ? "" : "s"} no item was using.`, tone: "info" }
+                          : {
+                              title: "Nothing removed yet",
+                              body: "Images uploaded in the last 10 minutes, or while offline, are kept for now in case an item on another device still uses them.",
+                              tone: "info",
+                            },
+                      );
+                    } finally {
+                      setCleaningUp(false);
+                    }
+                  }}
+                >
+                  {cleaningUp ? "Cleaning up…" : "Clean up"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {quota.legacyOverflowBytes > 0 && (
+          <div className="glass-soft mb-4 flex items-start gap-2.5 !rounded-[var(--r-md)] border border-amber-400/40 p-3.5 text-sm">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-500" />
+            <div>
+              <p className="font-medium">Existing images exceed 5 MB ({formatFileSize(quota.legacyOverflowBytes)} still inline)</p>
+              <p className="text-soft text-xs leading-relaxed">
+                None of your existing images were deleted. Remove unused images from Savings, Wishlist, or Goals to free space before uploading new files.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {fileList.length === 0 ? (
+          <p className="text-soft text-sm">
+            0 MB / 5 MB used. No uploaded images yet — pictures added in Savings, Wishlist, or Goals will appear here so you can manage your space anytime.
+          </p>
+        ) : (
+          <ul className="grid gap-2">
+            {fileList.map((file) => {
+              const isLinked = linkedRefs.has(toFileRef(file.id));
+              return (
+                <li
+                  key={file.id}
+                  className="glass-soft flex flex-wrap items-center justify-between gap-3 !rounded-[var(--r-sm)] px-3 py-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <img
+                      src={file.data}
+                      alt=""
+                      className="size-10 shrink-0 rounded-[var(--r-xs)] border border-[var(--line)] object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{file.name}</p>
+                      <p className="text-soft text-xs">
+                        {PARENT_KIND_LABEL[file.parentKind]} · {formatFileSize(file.sizeBytes)}
+                        {!isLinked ? " · Unlinked" : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm text-rose-500"
+                    disabled={deletingFileId === file.id || busyAction}
+                    onClick={async () => {
+                      if (
+                        !(await confirm({
+                          title: "Delete uploaded image?",
+                          body: `"${file.name}" (${formatFileSize(file.sizeBytes)}) will be removed from cloud storage and detached from its ${PARENT_KIND_LABEL[file.parentKind].toLowerCase()} item.`,
+                          confirmLabel: "Delete image",
+                        }))
+                      ) {
+                        return;
+                      }
+                      setDeletingFileId(file.id);
+                      try {
+                        const done = await deleteUploadedFile(file.id);
+                        toast(
+                          done
+                            ? { title: "Image deleted", body: `Freed ${formatFileSize(file.sizeBytes)}.`, tone: "info" }
+                            : { title: "Image removed from its item", body: "It will be deleted from cloud storage as soon as the connection allows.", tone: "info" },
+                        );
+                      } catch {
+                        toast({ title: "Couldn't delete image", tone: "error" });
+                      } finally {
+                        setDeletingFileId(null);
+                      }
+                    }}
+                  >
+                    <Trash size={14} /> {deletingFileId === file.id ? "Deleting…" : "Delete"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
+      <Card title="Data & backup" description={`Synced privately with your Cloud Firestore account and cached locally (${storageKB} KB).`}>
+        {getStorageError() && <p className="field-error mb-3">{getStorageError()}</p>}
+        {legacyAvailable && (
+          <div className="glass-soft mb-4 flex flex-wrap items-center justify-between gap-3 !rounded-[var(--r-md)] p-4">
+            <div>
+              <p className="font-medium">Pre-login browser data detected</p>
+              <p className="text-soft text-xs">
+                Import data saved in this browser before accounts were enabled without deleting your original local copy.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-tint btn-sm"
+              disabled={importingLegacy || busyAction}
+              onClick={async () => {
+                if (
+                  !(await confirm({
+                    title: "Import pre-login browser data?",
+                    body: "This replaces your current cloud workspace with the local data found in this browser while keeping the original local copy intact.",
+                    confirmLabel: "Import data",
+                    tone: "default",
+                  }))
+                ) {
+                  return;
+                }
+                setImportingLegacy(true);
+                try {
+                  const ok = await importLegacyBrowserData();
+                  toast(ok ? { title: "Local data imported to your account" } : { title: "Nothing to import", tone: "info" });
+                } catch (err) {
+                  toast({
+                    title: "Could not import local data",
+                    body: err instanceof Error ? err.message : undefined,
+                    tone: "error",
+                  });
+                } finally {
+                  setImportingLegacy(false);
+                }
+              }}
+            >
+              <Upload size={14} /> {importingLegacy ? "Importing..." : "Import local data"}
+            </button>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="glass-soft !rounded-[var(--r-md)] p-4">
+            <p className="font-medium">Back up</p>
+            <p className="text-soft mb-3 text-sm">Download a copy you can keep or move to another browser.</p>
+            <button
+              className="btn btn-primary"
+              disabled={busyAction}
+              onClick={() => {
+                const blob = new Blob([exportData()], { type: "application/json" });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = `mylifehub-backup-${todayISO()}.json`;
+                a.click();
+                URL.revokeObjectURL(a.href);
+                toast({ title: "Backup downloaded" });
+              }}
+            >
+              <Download size={16} /> Download backup
+            </button>
+          </div>
+          <div className="glass-soft !rounded-[var(--r-md)] p-4">
+            <p className="font-medium">Restore</p>
+            <p className="text-soft mb-3 text-sm">Replace everything here with a backup file (images must fit within 5 MB).</p>
+            <button className="btn" disabled={busyAction} onClick={() => fileRef.current?.click()}>
+              <Upload size={16} /> {busyAction ? "Working..." : "Restore from backup"}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                if (!(await confirm({ title: "Replace everything with this backup?", body: "Your current tasks, savings, notes and settings will be replaced by the ones in the file.", confirmLabel: "Restore backup", tone: "default" }))) return;
+                setBusyAction(true);
+                try {
+                  const err = await importData(await f.text());
+                  toast(err ? { title: "Couldn't restore", body: err, tone: "error" } : { title: "Backup restored" });
+                } finally {
+                  setBusyAction(false);
+                }
+              }}
+            />
+          </div>
+        </div>
+        <div className="mt-5 grid gap-2 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
           <button
-            type="button"
-            className="btn btn-tint btn-sm"
-            disabled={importingLegacy}
+            className="btn"
+            disabled={busyAction}
             onClick={async () => {
-              if (
-                !(await confirm({
-                  title: "Import pre-login browser data?",
-                  body: "This replaces your current cloud workspace with the local data found in this browser while keeping the original local copy intact.",
-                  confirmLabel: "Import data",
-                  tone: "default",
-                }))
-              ) {
-                return;
-              }
-              setImportingLegacy(true);
-              try {
-                const ok = await importLegacyBrowserData();
-                toast(ok ? { title: "Local data imported to your account" } : { title: "Nothing to import", tone: "info" });
-              } catch {
-                toast({ title: "Could not import local data", tone: "error" });
-              } finally {
-                setImportingLegacy(false);
+              if (await confirm({ title: "Load the sample data?", body: "Your current items will be replaced with the example tasks, bills and savings. Uploaded images are cleared and your theme and settings stay.", confirmLabel: "Load sample data", tone: "default" })) {
+                setBusyAction(true);
+                try {
+                  const waiting = await resetToSample();
+                  toast({ title: "Sample data loaded", body: waiting ? `${waiting} old image${waiting === 1 ? "" : "s"} will be removed from cloud storage when the connection allows.` : undefined });
+                } finally {
+                  setBusyAction(false);
+                }
               }
             }}
           >
-            <Upload size={14} /> {importingLegacy ? "Importing..." : "Import local data"}
+            <RotateCcw size={16} /> Load sample data
           </button>
-        </div>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="glass-soft !rounded-[var(--r-md)] p-4">
-          <p className="font-medium">Back up</p>
-          <p className="text-soft mb-3 text-sm">Download a copy you can keep or move to another browser.</p>
           <button
-            className="btn btn-primary"
-            onClick={() => {
-              const blob = new Blob([exportData()], { type: "application/json" });
-              const a = document.createElement("a");
-              a.href = URL.createObjectURL(blob);
-              a.download = `mylifehub-backup-${todayISO()}.json`;
-              a.click();
-              URL.revokeObjectURL(a.href);
-              toast({ title: "Backup downloaded" });
+            className="btn btn-danger"
+            disabled={busyAction}
+            onClick={async () => {
+              if (await confirm({ title: "Start fresh?", body: "Every task, event, reminder, bill, savings goal, wishlist item, goal, uploaded image and note will be deleted. Your theme and settings stay. Download a backup first if you might want them back.", confirmLabel: "Delete everything" })) {
+                setBusyAction(true);
+                try {
+                  const waiting = await clearAllData();
+                  toast({
+                    title: "Everything cleared",
+                    body: waiting ? `A clean slate. ${waiting} image${waiting === 1 ? "" : "s"} will be removed from cloud storage when the connection allows.` : "A clean slate.",
+                    tone: "info",
+                  });
+                } finally {
+                  setBusyAction(false);
+                }
+              }
             }}
           >
-            <Download size={16} /> Download backup
+            <Trash size={16} /> Start fresh
           </button>
         </div>
-        <div className="glass-soft !rounded-[var(--r-md)] p-4">
-          <p className="font-medium">Restore</p>
-          <p className="text-soft mb-3 text-sm">Replace everything here with a backup file.</p>
-          <button className="btn" onClick={() => fileRef.current?.click()}>
-            <Upload size={16} /> Restore from backup
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (!f) return;
-              if (!(await confirm({ title: "Replace everything with this backup?", body: "Your current tasks, savings, notes and settings will be replaced by the ones in the file.", confirmLabel: "Restore backup", tone: "default" }))) return;
-              const err = importData(await f.text());
-              toast(err ? { title: "Couldn't restore", body: err, tone: "error" } : { title: "Backup restored" });
-            }}
-          />
-        </div>
-      </div>
-      <div className="mt-5 grid gap-2 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
-        <button
-          className="btn"
-          onClick={async () => {
-            if (await confirm({ title: "Load the sample data?", body: "Your current items will be replaced with the example tasks, bills and savings. Your theme and settings stay.", confirmLabel: "Load sample data", tone: "default" })) {
-              resetToSample();
-              toast({ title: "Sample data loaded" });
-            }
-          }}
-        >
-          <RotateCcw size={16} /> Load sample data
-        </button>
-        <button
-          className="btn btn-danger"
-          onClick={async () => {
-            if (await confirm({ title: "Start fresh?", body: "Every task, event, reminder, bill, savings goal, wishlist item, goal and note will be deleted. Your theme and settings stay. Download a backup first if you might want them back.", confirmLabel: "Delete everything" })) {
-              clearAllData();
-              toast({ title: "Everything cleared", body: "A clean slate.", tone: "info" });
-            }
-          }}
-        >
-          <Trash size={16} /> Start fresh
-        </button>
-      </div>
-    </Card>
+      </Card>
+    </div>
   );
 }
 

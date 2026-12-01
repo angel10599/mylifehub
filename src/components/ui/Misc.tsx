@@ -1,7 +1,17 @@
 import { ImagePlus, Link2, Trash, Upload, type LucideIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  MAX_SINGLE_FILE_BYTES,
+  canFitUpload,
+  formatFileSize,
+  formatQuotaSummary,
+  imageBytes,
+  isBase64Image,
+} from "../../data/storageQuota";
+import { resolveImageSrc, useStorageState } from "../../data/store";
 import { cx } from "../../lib/format";
 import { BagArt, CalendarArt, Cloud, EnvelopeArt, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
+import { ProgressBar } from "./Progress";
 
 const ART = {
   jar: JarArt,
@@ -69,7 +79,7 @@ export function Tag({ color, children, icon: Icon }: { color?: string; children:
   );
 }
 
-/** Downscale an uploaded image so it fits comfortably in local storage. */
+/** Downscale an uploaded image so it fits within Firestore's per-file ceiling and user storage budget. */
 export function resizeImage(file: File, max = 720, quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -78,14 +88,32 @@ export function resizeImage(file: File, max = 720, quality = 0.82): Promise<stri
       const img = new Image();
       img.onerror = () => reject(new Error("decode"));
       img.onload = () => {
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("canvas"));
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
+        const renderAt = (maxDim: number, q: number): string => {
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("canvas");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL("image/jpeg", q);
+        };
+
+        try {
+          let dataUrl = renderAt(max, quality);
+          if (imageBytes(dataUrl) > MAX_SINGLE_FILE_BYTES) {
+            dataUrl = renderAt(max, Math.min(quality, 0.65));
+          }
+          if (imageBytes(dataUrl) > MAX_SINGLE_FILE_BYTES) {
+            dataUrl = renderAt(Math.min(max, 560), 0.62);
+          }
+          if (imageBytes(dataUrl) > MAX_SINGLE_FILE_BYTES) {
+            return reject(new Error("too-large"));
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error("canvas"));
+        }
       };
       img.src = reader.result as string;
     };
@@ -93,12 +121,40 @@ export function resizeImage(file: File, max = 720, quality = 0.82): Promise<stri
   });
 }
 
-export function ImagePicker({ value, onChange, label = "Image" }: { value?: string; onChange: (v: string | undefined) => void; label?: string }) {
+export function ImagePicker({
+  value,
+  onChange,
+  label = "Image",
+  replacedBytes = 0,
+}: {
+  value?: string;
+  onChange: (v: string | undefined) => void;
+  label?: string;
+  /** Byte size already occupied in cloud storage by the item being edited, if any. */
+  replacedBytes?: number;
+}) {
   const [mode, setMode] = useState<"upload" | "link">("upload");
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const { files, quota } = useStorageState();
+
+  const resolvedPreview = resolveImageSrc(value, files);
+  const effectiveUsed = quota.usedBytes + quota.legacyOverflowBytes;
+  const pendingBytes = isBase64Image(value) ? imageBytes(value) : 0;
+  const isStagedUpload = pendingBytes > 0;
+  const isExternalLink = Boolean(value && !value.startsWith("file:") && !pendingBytes);
+  const projectedUsed = isStagedUpload
+    ? Math.max(0, effectiveUsed - replacedBytes) + pendingBytes
+    : !value && replacedBytes > 0
+      ? Math.max(0, effectiveUsed - replacedBytes)
+      : isExternalLink && replacedBytes > 0
+        ? Math.max(0, effectiveUsed - replacedBytes)
+        : effectiveUsed;
+  const quotaPct = Math.min(100, (projectedUsed / quota.limitBytes) * 100);
+  const barColor = quotaPct >= 95 ? "#e05b73" : quotaPct >= 80 ? "#e59a3a" : "var(--c-primary)";
+  const availableForItem = Math.max(0, quota.limitBytes - Math.max(0, effectiveUsed - replacedBytes));
 
   const onFile = async (f?: File) => {
     if (!f) return;
@@ -107,9 +163,22 @@ export function ImagePicker({ value, onChange, label = "Image" }: { value?: stri
     setBusy(true);
     setError(null);
     try {
-      onChange(await resizeImage(f));
-    } catch {
-      setError("That image couldn't be opened. Try a different file.");
+      const dataUrl = await resizeImage(f);
+      const bytes = imageBytes(dataUrl);
+      const fit = canFitUpload(effectiveUsed, bytes, replacedBytes, quota.limitBytes);
+      if (!fit.ok) {
+        setError(
+          `Not enough cloud storage (${formatQuotaSummary(effectiveUsed, quota.limitBytes)}). This image is ${formatFileSize(bytes)}, leaving ${formatFileSize(availableForItem)} free. Delete an existing image in Settings or choose a smaller one.`,
+        );
+        return;
+      }
+      onChange(dataUrl);
+    } catch (err) {
+      if (err instanceof Error && err.message === "too-large") {
+        setError(`That image is too detailed to fit under ${formatFileSize(MAX_SINGLE_FILE_BYTES)} per file.`);
+      } else {
+        setError("That image couldn't be opened. Try a different file.");
+      }
     } finally {
       setBusy(false);
     }
@@ -117,11 +186,35 @@ export function ImagePicker({ value, onChange, label = "Image" }: { value?: stri
 
   return (
     <div>
-      <span className="field-label">{label}</span>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <span className="field-label !mb-0">{label}</span>
+        <span className="text-soft text-[0.72rem] tabular-nums">
+          Cloud storage: {formatQuotaSummary(projectedUsed, quota.limitBytes)}
+          {isStagedUpload ? ` (+${formatFileSize(pendingBytes)})` : ""}
+        </span>
+      </div>
+      <div className="mb-2">
+        <ProgressBar value={quotaPct} color={barColor} thin label="Cloud storage usage" />
+        {isStagedUpload && (
+          <p className="text-soft mt-1 text-[0.72rem]">Image will be uploaded when you save.</p>
+        )}
+      </div>
       {value ? (
         <div className="relative overflow-hidden rounded-[var(--r-sm)] border border-[var(--line)]">
-          <img src={value} alt="" className="h-40 w-full object-cover" onError={() => setError("This image link didn't load. Check the address or upload a file.")} />
-          <button type="button" className="btn btn-sm glass-strong absolute top-2 right-2" onClick={() => onChange(undefined)}>
+          <img
+            src={resolvedPreview}
+            alt=""
+            className="h-40 w-full object-cover"
+            onError={() => setError("This image link didn't load. Check the address or upload a file.")}
+          />
+          <button
+            type="button"
+            className="btn btn-sm glass-strong absolute top-2 right-2"
+            onClick={() => {
+              onChange(undefined);
+              setError(null);
+            }}
+          >
             <Trash size={14} /> Remove
           </button>
         </div>
@@ -149,7 +242,9 @@ export function ImagePicker({ value, onChange, label = "Image" }: { value?: stri
             >
               <ImagePlus size={22} className="text-primary" />
               <span className="font-medium">{busy ? "Preparing image…" : "Choose or drop an image"}</span>
-              <span className="text-soft text-xs">It's resized and kept on this device</span>
+              <span className="text-soft text-xs">
+                Counts toward your 5 MB cloud quota ({formatFileSize(availableForItem)} left)
+              </span>
             </button>
           ) : (
             <div className="flex gap-2">
@@ -168,7 +263,16 @@ export function ImagePicker({ value, onChange, label = "Image" }: { value?: stri
               </button>
             </div>
           )}
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0] ?? undefined)} />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              onFile(e.target.files?.[0] ?? undefined);
+              e.target.value = "";
+            }}
+          />
         </div>
       )}
       {error && <p className="field-error">{error}</p>}
@@ -178,12 +282,17 @@ export function ImagePicker({ value, onChange, label = "Image" }: { value?: stri
 
 /** Image that shows a shimmer while loading and a soft illustrated fallback. */
 export function SoftImage({ src, alt, className, fallback }: { src?: string; alt: string; className?: string; fallback: ReactNode }) {
-  const [state, setState] = useState<"loading" | "ok" | "error">(src ? "loading" : "error");
-  if (!src || state === "error") return <>{fallback}</>;
+  const { files } = useStorageState();
+  const resolved = resolveImageSrc(src, files);
+  const [state, setState] = useState<"loading" | "ok" | "error">(resolved ? "loading" : "error");
+  useEffect(() => {
+    setState(resolved ? "loading" : "error");
+  }, [resolved]);
+  if (!resolved || state === "error") return <>{fallback}</>;
   return (
     <div className={cx("relative overflow-hidden", className)}>
       {state === "loading" && <div className="skeleton absolute inset-0" />}
-      <img src={src} alt={alt} className="h-full w-full object-cover" onLoad={() => setState("ok")} onError={() => setState("error")} />
+      <img src={resolved} alt={alt} className="h-full w-full object-cover" onLoad={() => setState("ok")} onError={() => setState("error")} />
     </div>
   );
 }

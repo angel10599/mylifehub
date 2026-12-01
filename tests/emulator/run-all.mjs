@@ -12,6 +12,9 @@ const suites = [
   ["Rules: new fields, both reminder shapes, real load and sync", "tests/emulator/rules-fields.mjs"],
   ["Account sessions and isolation", "tests/emulator/session.mjs"],
   ["Rules smoke test", "tests/firestore-rules-smoke.mjs"],
+  ["Storage quota (5 MiB, actual image bytes): rules & bypass prevention", "tests/storage-quota-emulator.mjs"],
+  ["Storage quota SDK transactions & concurrency", "tests/emulator/storage-quota-sdk.mjs"],
+  ["Storage lifecycle: replace, delete, Clear All, import/export, offline, orphans, reconcile", "tests/emulator/storage-lifecycle.mjs"],
 ];
 const results = [];
 for (const [name, file] of suites) {

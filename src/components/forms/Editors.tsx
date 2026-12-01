@@ -16,7 +16,16 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { addContribution, patch, remove, savedAmount, upsert, useAppState } from "../../data/store";
+import {
+  addContribution,
+  getFileSizeForImage,
+  patch,
+  remove,
+  saveItemImage,
+  savedAmount,
+  upsert,
+  useAppState,
+} from "../../data/store";
 import {
   defaultReminderConfig,
   resolveBillReminder,
@@ -527,7 +536,7 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
       accent={f.color}
       wide
       submitLabel={item ? "Save changes" : "Create goal"}
-      onSubmit={() => {
+      onSubmit={async () => {
         const t = parseMoney(target);
         const s0 = parseMoney(start);
         if (
@@ -538,7 +547,24 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
           ])
         )
           return;
-        let saved: SavingsGoal = { ...f, name: f.name.trim(), target: t!, targetDate: f.targetDate || undefined };
+        let image: string | undefined;
+        try {
+          image = await saveItemImage({
+            parentKind: "savings",
+            parentId: f.id,
+            prevImage: item?.image,
+            nextImage: f.image,
+            label: f.name.trim(),
+          });
+        } catch (err) {
+          toast({
+            title: "Couldn't save image",
+            body: err instanceof Error ? err.message : "Not enough cloud storage.",
+            tone: "error",
+          });
+          return;
+        }
+        let saved: SavingsGoal = { ...f, name: f.name.trim(), image, target: t!, targetDate: f.targetDate || undefined };
         if (!item && s0) saved = { ...saved, history: [{ id: uid("se_"), date: todayISO(), amount: s0, note: "Starting amount" }] };
         saved.achieved = savedAmount(saved) >= saved.target ? saved.achieved || !item : saved.achieved && savedAmount(saved) >= saved.target;
         upsert("savings", saved);
@@ -584,7 +610,7 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
           </div>
         </Field>
       </div>
-      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Picture (optional)" />
+      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Picture (optional)" replacedBytes={getFileSizeForImage(item?.image)} />
     </FormModal>
   );
 }
@@ -706,7 +732,7 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       accent={WISH_CATS[f.category].color}
       wide
       submitLabel={item ? "Save changes" : "Add item"}
-      onSubmit={() => {
+      onSubmit={async () => {
         const p = parseMoney(price);
         const link = f.link?.trim();
         if (
@@ -717,9 +743,27 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           ])
         )
           return;
+        let image: string | undefined;
+        try {
+          image = await saveItemImage({
+            parentKind: "wishlist",
+            parentId: f.id,
+            prevImage: item?.image,
+            nextImage: f.image,
+            label: f.name.trim(),
+          });
+        } catch (err) {
+          toast({
+            title: "Couldn't save image",
+            body: err instanceof Error ? err.message : "Not enough cloud storage.",
+            tone: "error",
+          });
+          return;
+        }
         const saved: WishItem = {
           ...f,
           name: f.name.trim(),
+          image,
           price: p!,
           link: link || undefined,
           plannedDate: f.plannedDate || undefined,
@@ -766,7 +810,7 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           />
         </Field>
       </div>
-      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Product image (optional)" />
+      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Product image (optional)" replacedBytes={getFileSizeForImage(item?.image)} />
       <Field label="Notes" hint="Optional" htmlFor="w-notes">
         <textarea id="w-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} placeholder="Size, color, wait for a sale…" />
       </Field>
@@ -818,7 +862,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       accent={GOAL_CATS[f.category].color}
       wide
       submitLabel={item ? "Save changes" : "Create goal"}
-      onSubmit={() => {
+      onSubmit={async () => {
         if (
           !check([
             ["title", !f.title.trim(), "Name your goal."],
@@ -827,8 +871,25 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           ])
         )
           return;
+        let image: string | undefined;
+        try {
+          image = await saveItemImage({
+            parentKind: "goals",
+            parentId: f.id,
+            prevImage: item?.image,
+            nextImage: f.image,
+            label: f.title.trim(),
+          });
+        } catch (err) {
+          toast({
+            title: "Couldn't save image",
+            body: err instanceof Error ? err.message : "Not enough cloud storage.",
+            tone: "error",
+          });
+          return;
+        }
         const pending = draft.trim() ? [...f.milestones, { id: uid("m_"), title: draft.trim(), done: false }] : f.milestones;
-        const saved = { ...f, title: f.title.trim(), targetDate: f.targetDate || undefined, milestones: pending };
+        const saved = { ...f, title: f.title.trim(), image, targetDate: f.targetDate || undefined, milestones: pending };
         upsert("goals", saved);
         toast({ title: item ? "Goal updated" : "Goal created", body: saved.title });
         onSaved?.(saved);
@@ -908,7 +969,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           </div>
         )}
       </div>
-      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Cover picture (optional)" />
+      <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Cover picture (optional)" replacedBytes={getFileSizeForImage(item?.image)} />
       <Field label="Notes" hint="Optional" htmlFor="g-notes">
         <textarea id="g-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
       </Field>

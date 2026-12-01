@@ -129,7 +129,7 @@ const full = {
   events: { id: "e-full", title: "Dentist", date: "2026-12-02", allDay: false, startTime: "10:00", endTime: "11:00", category: "appointment", location: "Clinic", notes: "Bring card",
     reminder: { enabled: true, minutesBefore: [60], alarmEnabled: false, alarmLeadMinutes: 5, preset: "gentle", soundEnabled: false, sound: "chime", volume: 0.5, snoozeMinutes: 10, repeatAlarm: true } },
   reminders: { id: "r-full", title: "Mom's birthday", date: "2026-12-20", time: "08:00", category: "birthday", offsets: [0, 7], customDates: ["2026-12-10"], repeat: "yearly", notes: "Cake", done: false },
-  savings: { id: "s-full", name: "Japan trip", target: 120000, targetDate: "2027-06-01", description: "Spring", image: "data:image/jpeg;base64,/9j/4AAQSkZJRg==", color: "#9c7ff0", icon: "plane",
+  savings: { id: "s-full", name: "Japan trip", target: 120000, targetDate: "2027-06-01", description: "Spring", image: "file:img_s_full", color: "#9c7ff0", icon: "plane",
     history: [{ id: "se1", date: "2026-11-01", amount: 5000, note: "first" }, { id: "se2", date: "2026-11-15", amount: -500 }], achieved: false, createdAt: nowIso() },
   bills: { id: "b-full", name: "Rent", amount: 15000, dueDate: "2026-12-05", dueTime: "12:00", category: "rent", frequency: "monthly", offsets: [3, 1], notes: "Landlord", paidAt: "2026-11-04",
     history: [{ id: "bp1", paidOn: "2026-11-04", amount: 15000, forDue: "2026-11-05" }] },
@@ -138,7 +138,7 @@ const full = {
     plannedDate: "2026-12-24", savingsGoalId: "s-full", notes: "on sale", purchased: true, purchasedOn: "2026-11-29", createdAt: nowIso() },
   goals: { id: "g-full", title: "Learn guitar", description: "basics", category: "personal", startDate: "2026-11-01", targetDate: "2027-03-01",
     milestones: [{ id: "m1", title: "Chords", done: true, doneOn: "2026-11-20" }, { id: "m2", title: "Song", done: false, due: "2026-12-31" }], manualProgress: 0, status: "active",
-    image: "data:image/png;base64,iVBORw0KGgo=", notes: "daily 15 min", createdAt: nowIso() },
+    image: "file:img_g_full", notes: "daily 15 min", createdAt: nowIso() },
   notes: { id: "n-full", kind: "note", title: "Groceries list", body: "eggs\nmilk", tags: ["home"], pinned: true, color: "peach", date: "2026-11-29", createdAt: nowIso(), updatedAt: nowIso() },
 };
 next = clone(prev);
@@ -254,6 +254,9 @@ await expectDenied("write to an unknown collection under her own uid", () => set
 await expectDenied("write to appData/other (only appData/workspace exists)", () => setDoc(doc(A.db, "users", ua.uid, "appData", "other"), { a: 1 }));
 await expectDenied("delete own profile", () => deleteDoc(doc(A.db, "users", ua.uid)));
 await expectDenied("delete own workspace", () => deleteDoc(doc(A.db, "users", ua.uid, "appData", "workspace")));
+await expectDenied("creating savings goal with raw inline data:image base64 bypass is blocked", () =>
+  setDoc(doc(A.db, "users", ua.uid, "savings", "s-inline-bypass"), recordPayload(ua.uid, { ...full.savings, id: "s-inline-bypass", image: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" })),
+);
 await expectOk("delete own task (allowed)", () => deleteDoc(doc(A.db, "users", ua.uid, "tasks", "t-full")));
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

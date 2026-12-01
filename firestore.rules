@@ -13,6 +13,13 @@ rules_version = '2';
 //                                   themes, captures, storedNotifs, notifRead, notifCleared,
 //                                   notifToasted, announcementRead, alarmStates,
 //                                   alarmHistory, lastOpened, migratedFromLocal, updatedAt
+//   users/{uid}/appData/storage     Usage counter for uploaded images, in actual image bytes,
+//                                   per user at most 5 MiB (5,242,880 B): uid, usedBytes,
+//                                   limitBytes, fileCount, lastOp, lastFileId, updatedAt
+//   users/{uid}/files/{fileId}      One uploaded image: id, uid, name, mimeType, data (the
+//                                   base64 payload, <= 1,000,000 chars), sizeBytes (its actual
+//                                   decoded size, <= 750,000 B), parentKind, parentId,
+//                                   createdAt, syncedAt
 //   users/{uid}/{collection}/{id}   One document per record in tasks, events, reminders,
 //                                   savings, bills, expenses, wishlist, goals and notes:
 //                                   the record's own fields plus uid and syncedAt
@@ -77,10 +84,23 @@ service cloud.firestore {
     }
     function isUrl(v) { return v is string && v.size() <= 8192 && v.matches('https?://.+'); }
     function isOptUrl(d, f) { return !(f in d) || d[f] == '' || isUrl(d[f]); }
-    // A web link, or a photo resized by the app and stored as a data URL
-    function isOptImage(d, f) {
-      return !(f in d) || d[f] == '' || isUrl(d[f])
-        || (d[f] is string && d[f].size() <= 750000 && d[f].matches('data:image/(jpeg|jpg|png|webp|gif);base64,.+'));
+    function isFileId(v) {
+      return v is string && v.size() >= 1 && v.size() <= 64 && v.matches('[A-Za-z0-9_-]{1,64}');
+    }
+    function isFileRef(v) {
+      return v is string && v.size() >= 6 && v.size() <= 70 && v.matches('file:[A-Za-z0-9_-]{1,64}');
+    }
+    // A web link or a file: reference pointing to users/{uid}/files/{fileId}.
+    // Inline data:image/... strings are blocked on create so uploads go through the 5 MiB quota ledger.
+    function isOptImageCreate(d, f) {
+      return !(f in d) || d[f] == '' || isUrl(d[f]) || isFileRef(d[f]);
+    }
+    // On update, allow an unchanged legacy inline data:image/... string so existing
+    // over-quota legacy items remain editable without blocking unrelated fields.
+    function isOptImageUpdate(d, prev, f) {
+      return isOptImageCreate(d, f)
+        || ((f in d) && (f in prev) && d[f] == prev[f] && d[f] is string && d[f].size() <= 750000
+            && d[f].matches('data:image/(jpeg|jpg|png|webp|gif);base64,.+'));
     }
 
     function isPriority(v) { return v in ['low', 'medium', 'high']; }
@@ -180,7 +200,6 @@ service cloud.firestore {
         && isPositiveMoney(d.target)
         && isOptDate(d, 'targetDate')
         && isOptLong(d, 'description')
-        && isOptImage(d, 'image')
         && isText(d.color, 64) && d.color.size() > 0
         && isText(d.icon, 64) && d.icon.size() > 0
         && isList(d.history, 10000)
@@ -223,7 +242,6 @@ service cloud.firestore {
            'savingsGoalId', 'notes', 'purchased', 'purchasedOn', 'expenseId', 'createdAt'],
           ['name', 'price', 'category', 'priority', 'purchased', 'createdAt'])
         && isTitle(d.name)
-        && isOptImage(d, 'image')
         && isMoney(d.price)
         && (!('previousPrice' in d) || isMoney(d.previousPrice))
         && isOptUrl(d, 'link')
@@ -251,7 +269,6 @@ service cloud.firestore {
         && isList(d.milestones, 1000)
         && isNum(d.manualProgress, 0, 100)
         && d.status in ['planned', 'active', 'paused', 'archived', 'done']
-        && isOptImage(d, 'image')
         && isOptLong(d, 'notes')
         && isDateTime(d.createdAt);
     }
@@ -409,6 +426,121 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------
+    // Cloud storage quota & files: users/{uid}/appData/storage & users/{uid}/files/{fileId}
+    // ---------------------------------------------------------------
+
+    function userFilePath(userId, fileId) {
+      return /databases/$(database)/documents/users/$(userId)/files/$(fileId);
+    }
+
+    function userStoragePath(userId) {
+      return /databases/$(database)/documents/users/$(userId)/appData/storage;
+    }
+
+    function isStorageQuotaDoc(d, userId) {
+      let keys = ['uid', 'usedBytes', 'limitBytes', 'fileCount', 'lastOp', 'lastFileId', 'updatedAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.uid == userId
+        && d.usedBytes is int && d.usedBytes >= 0 && d.usedBytes <= 5242880
+        && d.limitBytes is int && d.limitBytes == 5242880
+        && d.fileCount is int && d.fileCount >= 0 && d.fileCount <= 1000
+        && d.lastOp in ['init', 'create', 'replace', 'delete', 'reconcile']
+        && d.lastFileId is string && d.lastFileId.size() <= 64
+        && isServerTime(d.updatedAt);
+    }
+
+    function isStorageQuotaCreateFromFile(d, userId) {
+      let fp = userFilePath(userId, d.lastFileId);
+      return !exists(fp)
+        && existsAfter(fp)
+        && d.usedBytes == getAfter(fp).data.sizeBytes
+        && d.fileCount == 1;
+    }
+
+    function isStorageQuotaCreate(d, userId) {
+      return (d.lastOp == 'init' && d.lastFileId == '' && d.usedBytes == 0 && d.fileCount == 0)
+        || (d.lastOp == 'create' && isFileId(d.lastFileId) && isStorageQuotaCreateFromFile(d, userId));
+    }
+
+    function isStorageQuotaUpdateWithFile(d, prev, userId) {
+      let fp = userFilePath(userId, d.lastFileId);
+      return (d.lastOp == 'create'
+          && !exists(fp)
+          && existsAfter(fp)
+          && d.usedBytes == prev.usedBytes + getAfter(fp).data.sizeBytes
+          && d.fileCount == prev.fileCount + 1)
+        || (d.lastOp == 'replace'
+          && exists(fp)
+          && existsAfter(fp)
+          && d.usedBytes == prev.usedBytes - get(fp).data.sizeBytes + getAfter(fp).data.sizeBytes
+          && d.fileCount == prev.fileCount)
+        || (d.lastOp == 'delete'
+          && exists(fp)
+          && !existsAfter(fp)
+          && d.usedBytes == prev.usedBytes - get(fp).data.sizeBytes
+          && d.fileCount == prev.fileCount - 1);
+    }
+
+    // 'reconcile' raises the counter to what the stored files really add up to. It may only go
+    // up (that never grants extra space), and it authorises no file write: file writes need
+    // their own operation and file id recorded by the same request (isStorageAfterOp).
+    function isStorageQuotaReconcile(d, prev) {
+      return d.lastOp == 'reconcile' && d.lastFileId == ''
+        && d.usedBytes >= prev.usedBytes && d.fileCount >= prev.fileCount;
+    }
+
+    function isStorageQuotaUpdate(d, prev, userId) {
+      return (isFileId(d.lastFileId) && isStorageQuotaUpdateWithFile(d, prev, userId))
+        || isStorageQuotaReconcile(d, prev);
+    }
+
+    // sizeBytes must be exactly the decoded size of the base64 payload: 3 bytes per 4 characters,
+    // minus one byte per '=' of padding. Checked with whole numbers only, so it can't be rounded
+    // in the uploader's favour.
+    function isDecodedSize(data, size) {
+      return (data.matches('[A-Za-z0-9+/]+==') && size * 4 == data.size() * 3 - 8)
+        || (data.matches('[A-Za-z0-9+/]+[A-Za-z0-9+/]=') && size * 4 == data.size() * 3 - 4)
+        || (data.matches('[A-Za-z0-9+/]+') && size * 4 == data.size() * 3);
+    }
+
+    function isUserFile(d, userId, fileId) {
+      let keys = ['id', 'uid', 'name', 'mimeType', 'data', 'sizeBytes', 'parentKind', 'parentId', 'createdAt', 'syncedAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.uid == userId
+        && d.id == fileId
+        && isFileId(fileId)
+        && isText(d.name, 200) && d.name.size() > 0
+        && d.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+        && d.data is string && d.data.size() >= 4 && d.data.size() <= 1000000 && d.data.size() % 4 == 0
+        && d.sizeBytes is int && d.sizeBytes > 0 && d.sizeBytes <= 750000
+        && isDecodedSize(d.data, d.sizeBytes)
+        && d.parentKind in ['savings', 'wishlist', 'goals']
+        && isText(d.parentId, 128) && d.parentId.size() > 0
+        && isDateTime(d.createdAt)
+        && isServerTime(d.syncedAt);
+    }
+
+    function matchesStorageOp(s, op, fileId) {
+      return s.lastOp == op && s.lastFileId == fileId;
+    }
+
+    // A file write is allowed only when the SAME request also writes the usage counter for this
+    // operation and file: the counter's updatedAt must be this request's time. Without that, a
+    // counter left at e.g. replace/f1 by an earlier request would authorise rewriting f1 again
+    // (at any size) with no counter update.
+    function isStorageAfterOp(userId, op, fileId) {
+      let sp = userStoragePath(userId);
+      return existsAfter(sp) && matchesStorageOp(getAfter(sp).data, op, fileId)
+        && getAfter(sp).data.updatedAt == request.time;
+    }
+
+    function isStorageBeforeAndAfterOp(userId, op, fileId) {
+      let sp = userStoragePath(userId);
+      return exists(sp) && existsAfter(sp) && matchesStorageOp(getAfter(sp).data, op, fileId)
+        && getAfter(sp).data.updatedAt == request.time;
+    }
+
+    // ---------------------------------------------------------------
     // Access rules
     // ---------------------------------------------------------------
 
@@ -422,12 +554,38 @@ service cloud.firestore {
       // The app never deletes profiles.
       allow delete: if false;
 
-      match /appData/{docId} {
-        allow read: if isOwner(userId) && docId == 'workspace';
-        allow create, update: if isOwner(userId) && docId == 'workspace'
+      match /appData/workspace {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
                               && isWorkspace(request.resource.data, userId);
         // The app never deletes the workspace.
         allow delete: if false;
+      }
+
+      match /appData/storage {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+                      && isStorageQuotaDoc(request.resource.data, userId)
+                      && isStorageQuotaCreate(request.resource.data, userId);
+        allow update: if isOwner(userId)
+                      && isStorageQuotaDoc(request.resource.data, userId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid'])
+                      && isStorageQuotaUpdate(request.resource.data, resource.data, userId);
+        // The app never deletes the storage quota ledger.
+        allow delete: if false;
+      }
+
+      match /files/{fileId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+                      && isUserFile(request.resource.data, userId, fileId)
+                      && isStorageAfterOp(userId, 'create', fileId);
+        allow update: if isOwner(userId)
+                      && isUserFile(request.resource.data, userId, fileId)
+                      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt'])
+                      && isStorageAfterOp(userId, 'replace', fileId);
+        allow delete: if isOwner(userId)
+                      && isStorageBeforeAndAfterOp(userId, 'delete', fileId);
       }
 
       // Records. Deleting needs only ownership of the path, so removing a record that
@@ -448,8 +606,12 @@ service cloud.firestore {
       }
       match /savings/{docId} {
         allow read, delete: if isOwner(userId);
-        allow create: if isOwner(userId) && isSavingsGoal(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isSavingsGoal(request.resource.data, userId, docId)
+        allow create: if isOwner(userId)
+                      && isSavingsGoal(request.resource.data, userId, docId)
+                      && isOptImageCreate(request.resource.data, 'image');
+        allow update: if isOwner(userId)
+                      && isSavingsGoal(request.resource.data, userId, docId)
+                      && isOptImageUpdate(request.resource.data, resource.data, 'image')
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /bills/{docId} {
@@ -462,14 +624,22 @@ service cloud.firestore {
       }
       match /wishlist/{docId} {
         allow read, delete: if isOwner(userId);
-        allow create: if isOwner(userId) && isWishItem(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isWishItem(request.resource.data, userId, docId)
+        allow create: if isOwner(userId)
+                      && isWishItem(request.resource.data, userId, docId)
+                      && isOptImageCreate(request.resource.data, 'image');
+        allow update: if isOwner(userId)
+                      && isWishItem(request.resource.data, userId, docId)
+                      && isOptImageUpdate(request.resource.data, resource.data, 'image')
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /goals/{docId} {
         allow read, delete: if isOwner(userId);
-        allow create: if isOwner(userId) && isGoal(request.resource.data, userId, docId);
-        allow update: if isOwner(userId) && isGoal(request.resource.data, userId, docId)
+        allow create: if isOwner(userId)
+                      && isGoal(request.resource.data, userId, docId)
+                      && isOptImageCreate(request.resource.data, 'image');
+        allow update: if isOwner(userId)
+                      && isGoal(request.resource.data, userId, docId)
+                      && isOptImageUpdate(request.resource.data, resource.data, 'image')
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /notes/{docId} {

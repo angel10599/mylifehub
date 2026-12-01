@@ -1,5 +1,5 @@
 import { Trash, type LucideIcon } from "lucide-react";
-import { useId, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "../ui/Overlay";
 import { useConfirm } from "../ui/Feedback";
 
@@ -25,7 +25,7 @@ export function FormModal({
   description?: string;
   icon?: LucideIcon;
   accent?: string;
-  onSubmit: () => boolean | void;
+  onSubmit: () => boolean | void | Promise<boolean | void>;
   submitLabel: string;
   children: ReactNode;
   onDelete?: () => void;
@@ -35,9 +35,16 @@ export function FormModal({
 }) {
   const formId = useId();
   const confirm = useConfirm();
-  const submit = (e: FormEvent) => {
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    onSubmit();
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onSubmit();
+    } finally {
+      setSubmitting(false);
+    }
   };
   return (
     <Modal
@@ -54,6 +61,7 @@ export function FormModal({
             <button
               type="button"
               className="btn btn-danger mr-auto"
+              disabled={submitting}
               onClick={async () => {
                 const ok = deleteConfirm ? await confirm({ ...deleteConfirm, confirmLabel: deleteLabel }) : true;
                 if (ok) onDelete();
@@ -62,11 +70,11 @@ export function FormModal({
               <Trash size={16} /> {deleteLabel}
             </button>
           )}
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button type="submit" form={formId} className="btn btn-primary">
-            {submitLabel}
+          <button type="submit" form={formId} className="btn btn-primary" disabled={submitting}>
+            {submitting ? "Saving…" : submitLabel}
           </button>
         </>
       }

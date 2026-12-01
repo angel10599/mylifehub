@@ -7,11 +7,16 @@ import { migrateReminderConfig, occBaseKey, type LegacyReminderInput, type Sched
 import { ensureMonthlyBudgets, monthKeyOf, withMonthBudget } from "./budgets";
 import {
   createWorkspaceIfMissing,
+  deleteUserFileTx,
   DOMAIN_COLLECTIONS,
+  fetchUserFilesAndQuota,
   fetchUserWorkspace,
+  reconcileStorageLedger,
   saveUserOnboarding,
+  StorageLedgerDriftError,
   syncUserProfile,
   syncWorkspaceDiff,
+  uploadUserFileTx,
   writeFullWorkspace,
 } from "./firestoreSync";
 import { DEFAULT_WIDGETS, emptyState, seedState } from "./mock";
@@ -23,6 +28,23 @@ import {
   saveOnboardingDraft,
 } from "./onboarding";
 import { MAX_STICKERS, STICKERS_BY_ID } from "./stickers";
+import {
+  FILE_ID_RE,
+  MAX_SINGLE_FILE_BYTES,
+  MAX_USER_STORAGE_BYTES,
+  ORPHAN_GRACE_MS,
+  StorageQuotaError,
+  canFitUpload,
+  extractMimeType,
+  fileIdFromRef,
+  formatFileSize,
+  imageBytes,
+  isBase64Image,
+  isStorableImage,
+  migrationFileId,
+  toFileRef,
+  validateBackupImages,
+} from "./storageQuota";
 import { applyTaskRetention, isUntouchedNextOccurrence, nextOccurrenceTemplate, nextTaskDueDate, taskAnchorDay } from "./taskLifecycle";
 import type {
   AlarmEventStatus,
@@ -34,12 +56,15 @@ import type {
   Bill,
   Expense,
   ExpenseCategory,
+  FileParentKind,
   OnboardingProfile,
   Recurrence,
   SavingsGoal,
   Settings,
+  StorageQuotaState,
   Task,
   Theme,
+  UserFileRecord,
   WidgetId,
   WishCategory,
 } from "./types";
@@ -441,6 +466,669 @@ export function useAppState(): AppState {
 }
 
 /* ------------------------------------------------------------------ */
+/* Cloud storage for uploaded images: state, uploads and cleanup       */
+/* ------------------------------------------------------------------ */
+
+let userFiles: Record<string, UserFileRecord> = {};
+let storageQuota: StorageQuotaState = {
+  usedBytes: 0,
+  limitBytes: MAX_USER_STORAGE_BYTES,
+  fileCount: 0,
+  legacyOverflowBytes: 0,
+  actualBytes: 0,
+  loaded: false,
+  migrating: false,
+};
+let storageSnapshot = { files: userFiles, quota: storageQuota };
+const storageListeners = new Set<() => void>();
+
+function sumFileBytes(files: Record<string, UserFileRecord>): number {
+  let total = 0;
+  for (const f of Object.values(files)) total += f.sizeBytes;
+  return total;
+}
+
+function emitStorage() {
+  storageQuota = { ...storageQuota, actualBytes: sumFileBytes(userFiles) };
+  storageSnapshot = { files: userFiles, quota: storageQuota };
+  storageListeners.forEach((fn) => fn());
+}
+
+export function useStorageState() {
+  return useSyncExternalStore(
+    (cb) => {
+      storageListeners.add(cb);
+      return () => storageListeners.delete(cb);
+    },
+    () => storageSnapshot,
+    () => storageSnapshot,
+  );
+}
+
+export function getStorageState() {
+  return storageSnapshot;
+}
+
+export function resolveImageSrc(value?: string, filesMap: Record<string, UserFileRecord> = userFiles): string | undefined {
+  if (!value) return undefined;
+  const id = fileIdFromRef(value);
+  if (id) return filesMap[id]?.data;
+  return value;
+}
+
+/** Actual bytes an item's image occupies (uploaded file, or an older inline image). */
+export function getFileSizeForImage(value?: string): number {
+  const id = fileIdFromRef(value);
+  if (id) return userFiles[id]?.sizeBytes ?? 0;
+  if (isBase64Image(value)) return imageBytes(value);
+  return 0;
+}
+
+const IMAGE_KINDS: FileParentKind[] = ["savings", "wishlist", "goals"];
+
+function computeLegacyOverflowBytes(
+  s: Pick<AppState, "savings" | "wishlist" | "goals">,
+  exclude?: { kind: FileParentKind; id: string },
+): number {
+  let total = 0;
+  for (const kind of IMAGE_KINDS) {
+    for (const item of s[kind]) {
+      if (exclude && exclude.kind === kind && item.id === exclude.id) continue;
+      if (isBase64Image(item.image)) total += imageBytes(item.image);
+    }
+  }
+  return total;
+}
+
+/** Ids of the uploaded files that some savings goal, wishlist item or goal points at. */
+function referencedFileIds(s: Pick<AppState, "savings" | "wishlist" | "goals">): Set<string> {
+  const ids = new Set<string>();
+  for (const kind of IMAGE_KINDS) {
+    for (const item of s[kind]) {
+      const id = fileIdFromRef(item.image);
+      if (id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function resetStorageMemory(loaded = false) {
+  userFiles = {};
+  pendingUploads.clear();
+  storageQuota = {
+    usedBytes: 0,
+    limitBytes: MAX_USER_STORAGE_BYTES,
+    fileCount: 0,
+    legacyOverflowBytes: 0,
+    actualBytes: 0,
+    loaded,
+    migrating: false,
+  };
+  emitStorage();
+}
+
+/* ---- Cleanup queue ------------------------------------------------ */
+/*
+ * Files that may no longer be needed go on a per-account cleanup queue, kept in localStorage so
+ * it survives reloads, crashes and going offline. A queued file is deleted only when:
+ *  - no savings goal, wishlist item or goal in the workspace points at it,
+ *  - it isn't a fresh upload whose record is still being saved, and
+ *  - the workspace's latest changes have reached the cloud, so no device can still load a record
+ *    pointing at it from there.
+ * Files that turn out to be in use are just dropped from the queue. Entries are added when an
+ * image is removed or replaced by a link, a record with an image is deleted, Clear All / Reset /
+ * Import replace the workspace, and before every new upload (so an upload whose record never got
+ * saved, or whose result was lost with the connection, is removed later).
+ */
+type CleanupReason = "released" | "upload-unconfirmed";
+interface CleanupEntry {
+  id: string;
+  reason: CleanupReason;
+  at: number;
+}
+
+/** How long a new upload is given for its record to be saved before it counts as orphaned. */
+const UNCONFIRMED_UPLOAD_GRACE_MS = 10 * 60 * 1000;
+/** Uploads started in this session, by id → start time, protected while their record is saved. */
+const pendingUploads = new Map<string, number>();
+
+const cleanupKey = (userId: string) => `mylifehub:file-cleanup:${userId}`;
+
+function readCleanupQueue(userId: string): CleanupEntry[] {
+  try {
+    const raw = localStorage.getItem(cleanupKey(userId));
+    const parsed = raw ? (JSON.parse(raw) as CleanupEntry[]) : [];
+    return Array.isArray(parsed) ? parsed.filter((e) => e && typeof e.id === "string" && FILE_ID_RE.test(e.id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCleanupQueue(userId: string, entries: CleanupEntry[]) {
+  try {
+    if (entries.length) localStorage.setItem(cleanupKey(userId), JSON.stringify(entries));
+    else localStorage.removeItem(cleanupKey(userId));
+  } catch {
+    /* storage full or unavailable: the unlinked-file sweep still finds these files later */
+  }
+}
+
+function enqueueCleanup(userId: string, ids: string[], reason: CleanupReason) {
+  if (!ids.length) return;
+  const queue = readCleanupQueue(userId);
+  const now = Date.now();
+  for (const id of ids) {
+    const existing = queue.find((e) => e.id === id);
+    if (!existing) queue.push({ id, reason, at: now });
+    else if (reason === "released") existing.reason = "released";
+  }
+  writeCleanupQueue(userId, queue);
+}
+
+/** Files waiting to be cleaned up for the signed-in account (for the UI and tests). */
+export function pendingCleanupCount(): number {
+  return activeUid ? readCleanupQueue(activeUid).length : 0;
+}
+
+function isUploadPending(id: string, now: number): boolean {
+  const started = pendingUploads.get(id);
+  if (started === undefined) return false;
+  if (now - started < UNCONFIRMED_UPLOAD_GRACE_MS) return true;
+  pendingUploads.delete(id);
+  return false;
+}
+
+function withTimeout<T>(job: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    job.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
+/** Deletes a file; if the usage counter is behind the files, corrects it once and tries again. */
+async function deleteFileWithRepair(userId: string, fileId: string) {
+  try {
+    return await deleteUserFileTx(userId, fileId);
+  } catch (err) {
+    if (!(err instanceof StorageLedgerDriftError)) throw err;
+    await reconcileStorageLedger(userId);
+    return deleteUserFileTx(userId, fileId);
+  }
+}
+
+/** Uploads a file; if the usage counter is behind the files, corrects it once and tries again. */
+async function uploadWithRepair(userId: string, params: Parameters<typeof uploadUserFileTx>[1]) {
+  try {
+    return await uploadUserFileTx(userId, params);
+  } catch (err) {
+    if (!(err instanceof StorageLedgerDriftError)) throw err;
+    await reconcileStorageLedger(userId);
+    return uploadUserFileTx(userId, params);
+  }
+}
+
+export interface CleanupResult {
+  deleted: number;
+  /** Entries still queued (in use elsewhere, waiting for the cloud, or failed). */
+  remaining: number;
+}
+
+let cleanupChain: Promise<CleanupResult> = Promise.resolve({ deleted: 0, remaining: 0 });
+
+/** Processes the cleanup queue (one run at a time). Safe to call any time; never throws. */
+export function processCleanupQueue(): Promise<CleanupResult> {
+  cleanupChain = cleanupChain.then(runCleanup, runCleanup);
+  return cleanupChain;
+}
+
+let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+/** Runs the cleanup shortly, after the change that queued a file has been applied. */
+function scheduleCleanupSoon() {
+  clearTimeout(cleanupTimer);
+  cleanupTimer = setTimeout(() => void processCleanupQueue(), 1500);
+}
+
+async function runCleanup(): Promise<CleanupResult> {
+  const userId = activeUid;
+  const epoch = sessionEpoch;
+  if (!userId || !cloudReady) return { deleted: 0, remaining: userId ? readCleanupQueue(userId).length : 0 };
+  let queue = readCleanupQueue(userId);
+  if (!queue.length) return { deleted: 0, remaining: 0 };
+
+  // "released": explicitly no longer needed, deleted as soon as nothing points at it.
+  // "upload-unconfirmed": a new upload whose record may still be on its way; given time first.
+  const isDue = (e: CleanupEntry, refs: Set<string>, now: number) =>
+    !refs.has(e.id) && (e.reason === "released" || (!isUploadPending(e.id, now) && now - e.at >= UNCONFIRMED_UPLOAD_GRACE_MS));
+
+  // Files that are in use are no longer cleanup candidates (and their uploads are confirmed).
+  let refs = referencedFileIds(state);
+  for (const id of refs) pendingUploads.delete(id);
+  queue = queue.filter((e) => !refs.has(e.id));
+  writeCleanupQueue(userId, queue);
+  if (!queue.some((e) => isDue(e, refs, Date.now()))) return { deleted: 0, remaining: queue.length };
+
+  // The cloud copy of the workspace must not still point at a file before it is deleted.
+  const synced = await withTimeout(flushCloudSync(), 20_000, false);
+  if (!synced || epoch !== sessionEpoch || activeUid !== userId) return { deleted: 0, remaining: readCleanupQueue(userId).length };
+
+  let deleted = 0;
+  refs = referencedFileIds(state);
+  for (const entry of readCleanupQueue(userId)) {
+    if (epoch !== sessionEpoch || activeUid !== userId) break;
+    if (refs.has(entry.id)) {
+      writeCleanupQueue(userId, readCleanupQueue(userId).filter((e) => e.id !== entry.id));
+      continue;
+    }
+    if (!isDue(entry, refs, Date.now())) continue;
+    try {
+      const res = await deleteFileWithRepair(userId, entry.id);
+      if (epoch !== sessionEpoch || activeUid !== userId) break;
+      writeCleanupQueue(userId, readCleanupQueue(userId).filter((e) => e.id !== entry.id));
+      if (userFiles[entry.id]) {
+        const next = { ...userFiles };
+        delete next[entry.id];
+        userFiles = next;
+      }
+      storageQuota = { ...storageQuota, usedBytes: res.usedBytes, fileCount: res.fileCount };
+      emitStorage();
+      if (res.deleted) deleted += 1;
+    } catch (err) {
+      // Offline or refused: keep it queued and try again later (next sign-in, or back online).
+      if ((err as { code?: string })?.code === "unavailable") break;
+    }
+  }
+  return { deleted, remaining: readCleanupQueue(userId).length };
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    if (activeUid && cloudReady) void processCleanupQueue();
+  });
+}
+
+/**
+ * Queues every uploaded file that nothing points at and that was last written at least `graceMs`
+ * ago, then cleans them up. The default (24 hours) leaves time for a record saved on another
+ * device to arrive; Settings uses 10 minutes when the user asks for a cleanup.
+ */
+export async function sweepUnlinkedFiles(graceMs = ORPHAN_GRACE_MS): Promise<CleanupResult> {
+  if (!activeUid || !cloudReady) return { deleted: 0, remaining: 0 };
+  const refs = referencedFileIds(state);
+  const now = Date.now();
+  const stale = Object.values(userFiles)
+    .filter((f) => !refs.has(f.id) && !isUploadPending(f.id, now) && (f.syncedAtMs ?? now) + graceMs <= now)
+    .map((f) => f.id);
+  enqueueCleanup(activeUid, stale, "released");
+  return processCleanupQueue();
+}
+
+/** Uploaded files that no record points at (shown in Settings). */
+export function unlinkedFiles(): UserFileRecord[] {
+  const refs = referencedFileIds(state);
+  return Object.values(userFiles).filter((f) => !refs.has(f.id));
+}
+
+/**
+ * Reloads the file list and counter from the server (best effort), so operations that replace
+ * the whole workspace also cover images uploaded from another device since sign-in.
+ */
+async function refreshFileList() {
+  if (!(activeUid && cloudReady)) return;
+  const userId = activeUid;
+  try {
+    const snap = await fetchUserFilesAndQuota(userId);
+    if (activeUid !== userId) return;
+    userFiles = snap.files;
+    storageQuota = { ...storageQuota, usedBytes: snap.usedBytes, fileCount: snap.fileCount };
+    emitStorage();
+  } catch {
+    /* offline: work with what this session knows; the sweep finds the rest later */
+  }
+}
+
+/* ---- Moving older inline images into cloud storage ----------------- */
+
+async function migrateInlineImages(
+  userId: string,
+  epoch: number,
+  source: AppState,
+): Promise<{ next: AppState; migratedCount: number; legacyOverflowBytes: number }> {
+  let migratedCount = 0;
+  let legacyOverflowBytes = 0;
+
+  const migrateList = async <T extends { id: string; image?: string }>(kind: FileParentKind, list: T[], getLabel: (item: T) => string): Promise<T[]> => {
+    let changed = false;
+    const out: T[] = [];
+    for (const item of list) {
+      if (!isBase64Image(item.image)) {
+        out.push(item);
+        continue;
+      }
+      const bytes = imageBytes(item.image);
+      // The file id comes from the record, so a migration interrupted after uploading is resumed
+      // by reusing that file rather than uploading a duplicate.
+      const fileId = migrationFileId(kind, item.id);
+      const existing = userFiles[fileId];
+      if (existing && existing.data === item.image) {
+        out.push({ ...item, image: toFileRef(fileId) });
+        migratedCount += 1;
+        changed = true;
+        continue;
+      }
+      const fits =
+        isStorableImage(item.image) &&
+        bytes <= MAX_SINGLE_FILE_BYTES &&
+        storageQuota.usedBytes - (existing?.sizeBytes ?? 0) + bytes <= MAX_USER_STORAGE_BYTES;
+      if (!fits) {
+        legacyOverflowBytes += bytes;
+        out.push(item);
+        continue;
+      }
+      const res = await uploadWithRepair(userId, { fileId, name: getLabel(item), data: item.image, parentKind: kind, parentId: item.id });
+      assertCurrentSession(epoch);
+      userFiles = { ...userFiles, [res.file.id]: { ...res.file, syncedAtMs: Date.now() } };
+      storageQuota = { ...storageQuota, usedBytes: res.usedBytes, fileCount: res.fileCount };
+      emitStorage();
+      migratedCount += 1;
+      changed = true;
+      out.push({ ...item, image: toFileRef(res.file.id) });
+    }
+    return changed ? out : list;
+  };
+
+  const savings = await migrateList("savings", source.savings, (g) => g.name || "Savings image");
+  const wishlist = await migrateList("wishlist", source.wishlist, (w) => w.name || "Wishlist image");
+  const goals = await migrateList("goals", source.goals, (g) => g.title || "Goal image");
+  if (migratedCount === 0) return { next: source, migratedCount: 0, legacyOverflowBytes };
+  return { next: { ...source, savings, wishlist, goals }, migratedCount, legacyOverflowBytes };
+}
+
+/* ---- Saving an item's image ----------------------------------------- */
+
+/**
+ * Saves (uploads, replaces, or removes) an item's image when its editor is submitted, and returns
+ * the value to store on the record. Cancelled editors never call this, so cancelled uploads use no
+ * storage. An item that already has an uploaded file has it replaced in place: the record keeps
+ * pointing at the same file, so nothing can be left behind whatever fails. A file that is no
+ * longer needed (image removed or replaced by a link) is queued and deleted once the saved record
+ * has reached the cloud.
+ */
+export async function saveItemImage(params: {
+  parentKind: FileParentKind;
+  parentId: string;
+  prevImage?: string;
+  nextImage?: string;
+  label: string;
+}): Promise<string | undefined> {
+  const cleanNext = params.nextImage?.trim() || undefined;
+  const cleanPrev = params.prevImage?.trim() || undefined;
+  if (cleanNext === cleanPrev) return cleanNext;
+  const prevFileId = fileIdFromRef(cleanPrev);
+  const exclude = { kind: params.parentKind, id: params.parentId };
+
+  if (isBase64Image(cleanNext)) {
+    if (!isStorableImage(cleanNext)) {
+      throw new StorageQuotaError("invalid-file", "That image couldn't be read. Try a different file.");
+    }
+    const sizeBytes = imageBytes(cleanNext);
+    const replacedBytes = prevFileId ? (userFiles[prevFileId]?.sizeBytes ?? 0) : isBase64Image(cleanPrev) ? imageBytes(cleanPrev) : 0;
+    const effectiveUsed = storageQuota.usedBytes + storageQuota.legacyOverflowBytes;
+    const fit = canFitUpload(effectiveUsed, sizeBytes, replacedBytes, storageQuota.limitBytes);
+    if (!fit.ok) {
+      if (sizeBytes > MAX_SINGLE_FILE_BYTES) {
+        throw new StorageQuotaError(
+          "file-too-large",
+          `This image (${formatFileSize(sizeBytes)}) is larger than the ${formatFileSize(MAX_SINGLE_FILE_BYTES)} per-image limit.`,
+          sizeBytes,
+        );
+      }
+      const available = Math.max(0, storageQuota.limitBytes - Math.max(0, effectiveUsed - replacedBytes));
+      throw new StorageQuotaError(
+        "quota-exceeded",
+        `Not enough cloud storage. This image needs ${formatFileSize(sizeBytes)}, and you have ${formatFileSize(available)} available.`,
+        sizeBytes,
+        available,
+      );
+    }
+
+    const replaceInPlace = Boolean(prevFileId && userFiles[prevFileId]);
+    const targetFileId = replaceInPlace ? prevFileId! : uid("img_");
+    const nextLegacyOverflow = computeLegacyOverflowBytes(state, exclude);
+
+    if (activeUid && cloudReady) {
+      const userId = activeUid;
+      if (!replaceInPlace) {
+        pendingUploads.set(targetFileId, Date.now());
+        enqueueCleanup(userId, [targetFileId], "upload-unconfirmed");
+      }
+      let res: Awaited<ReturnType<typeof uploadUserFileTx>>;
+      try {
+        res = await uploadWithRepair(userId, {
+          fileId: targetFileId,
+          name: params.label,
+          data: cleanNext,
+          parentKind: params.parentKind,
+          parentId: params.parentId,
+        });
+      } catch (err) {
+        // Nothing points at this new file (the editor stops here), so if it was stored anyway and
+        // only the result was lost with the connection, it is removed by the queue.
+        pendingUploads.delete(targetFileId);
+        enqueueCleanup(userId, [targetFileId], "released");
+        scheduleCleanupSoon();
+        throw err;
+      }
+      if (activeUid !== userId) return toFileRef(targetFileId);
+      userFiles = { ...userFiles, [res.file.id]: { ...res.file, syncedAtMs: Date.now() } };
+      storageQuota = { ...storageQuota, usedBytes: res.usedBytes, fileCount: res.fileCount, legacyOverflowBytes: nextLegacyOverflow };
+      emitStorage();
+    } else {
+      const prevRecord = userFiles[targetFileId];
+      const record: UserFileRecord = {
+        id: targetFileId,
+        name: (params.label || "Image").trim().slice(0, 200) || "Image",
+        mimeType: extractMimeType(cleanNext),
+        data: cleanNext,
+        sizeBytes,
+        parentKind: params.parentKind,
+        parentId: params.parentId,
+        createdAt: prevRecord?.createdAt ?? new Date().toISOString(),
+      };
+      userFiles = { ...userFiles, [targetFileId]: record };
+      storageQuota = {
+        ...storageQuota,
+        usedBytes: Math.max(0, storageQuota.usedBytes + sizeBytes - (prevRecord?.sizeBytes ?? 0)),
+        fileCount: prevRecord ? storageQuota.fileCount : storageQuota.fileCount + 1,
+        legacyOverflowBytes: nextLegacyOverflow,
+      };
+      emitStorage();
+    }
+    return toFileRef(targetFileId);
+  }
+
+  // Image removed or replaced by a web link.
+  if (prevFileId) releaseFiles([prevFileId]);
+  else if (isBase64Image(cleanPrev)) {
+    storageQuota = { ...storageQuota, legacyOverflowBytes: computeLegacyOverflowBytes(state, exclude) };
+    emitStorage();
+  }
+  return cleanNext;
+}
+
+/** Marks files as no longer needed: queued in cloud mode, dropped from memory otherwise. */
+function releaseFiles(ids: string[]) {
+  if (!ids.length) return;
+  if (activeUid && cloudReady) {
+    enqueueCleanup(activeUid, ids, "released");
+    scheduleCleanupSoon();
+    return;
+  }
+  const next = { ...userFiles };
+  let freed = 0;
+  for (const id of ids) {
+    if (next[id]) {
+      freed += next[id].sizeBytes;
+      delete next[id];
+    }
+  }
+  userFiles = next;
+  storageQuota = {
+    ...storageQuota,
+    usedBytes: Math.max(0, storageQuota.usedBytes - freed),
+    fileCount: Object.keys(next).length,
+  };
+  emitStorage();
+}
+
+/**
+ * Deletes an uploaded file from Settings: first detaches it from any item, then deletes it once
+ * that change has reached the cloud. Returns false if the deletion has to wait (e.g. offline);
+ * it then happens automatically later.
+ */
+export async function deleteUploadedFile(fileId: string): Promise<boolean> {
+  const ref = toFileRef(fileId);
+  setState((s) => ({
+    ...s,
+    savings: s.savings.map((g) => (g.image === ref ? { ...g, image: undefined } : g)),
+    wishlist: s.wishlist.map((w) => (w.image === ref ? { ...w, image: undefined } : w)),
+    goals: s.goals.map((g) => (g.image === ref ? { ...g, image: undefined } : g)),
+  }));
+  if (!(activeUid && cloudReady)) {
+    releaseFiles([fileId]);
+    return true;
+  }
+  enqueueCleanup(activeUid, [fileId], "released");
+  await processCleanupQueue();
+  return !userFiles[fileId];
+}
+
+/**
+ * Replaces the whole workspace with `candidate` (a backup or older local data whose images are
+ * inline data URLs), moving its images into cloud storage without ever leaving a record that
+ * points at a missing file:
+ * - If the new images fit next to the current ones, they are all uploaded FIRST; the workspace is
+ *   switched only when every upload succeeded (otherwise nothing changes), and the old files are
+ *   deleted afterwards.
+ * - Otherwise the workspace is switched with those images detached, the old files are deleted
+ *   once that has reached the cloud, and the images are then uploaded and re-attached one by one.
+ *   An interruption leaves records without their picture (import again to restore them).
+ * Leftover uploads and old files are always on the cleanup queue, so nothing stays orphaned.
+ * Returns null on success, or a message for the user.
+ */
+const NOTHING_CHANGED = "The backup couldn't be restored, so nothing was changed.";
+
+async function replaceWorkspaceInCloud(candidate: AppState): Promise<string | null> {
+  const userId = activeUid!;
+  const epoch = sessionEpoch;
+  await refreshFileList();
+  assertCurrentSession(epoch);
+  type Pending = { kind: FileParentKind; id: string; label: string; data: string };
+  const images: Pending[] = [];
+  for (const g of candidate.savings) if (isBase64Image(g.image)) images.push({ kind: "savings", id: g.id, label: g.name, data: g.image });
+  for (const w of candidate.wishlist) if (isBase64Image(w.image)) images.push({ kind: "wishlist", id: w.id, label: w.name, data: w.image });
+  for (const g of candidate.goals) if (isBase64Image(g.image)) images.push({ kind: "goals", id: g.id, label: g.title, data: g.image });
+  const oldFileIds = Object.keys(userFiles);
+  const newBytes = images.reduce((n, it) => n + imageBytes(it.data), 0);
+  const free = storageQuota.limitBytes - storageQuota.usedBytes;
+  const key = (kind: FileParentKind, id: string) => `${kind}:${id}`;
+  const attached = new Map<string, string>();
+  const attempted: string[] = [];
+
+  const upload = async (it: Pending) => {
+    const fileId = uid("img_");
+    attempted.push(fileId);
+    pendingUploads.set(fileId, Date.now());
+    enqueueCleanup(userId, [fileId], "upload-unconfirmed");
+    const res = await uploadWithRepair(userId, { fileId, name: it.label || "Image", data: it.data, parentKind: it.kind, parentId: it.id });
+    assertCurrentSession(epoch);
+    userFiles = { ...userFiles, [fileId]: { ...res.file, syncedAtMs: Date.now() } };
+    storageQuota = { ...storageQuota, usedBytes: res.usedBytes, fileCount: res.fileCount };
+    emitStorage();
+    attached.set(key(it.kind, it.id), fileId);
+    return fileId;
+  };
+  const withImages = (s: AppState, mode: "attach" | "detach"): AppState => {
+    const map = <T extends { id: string; image?: string }>(kind: FileParentKind, list: T[]) =>
+      list.map((item) => {
+        if (!isBase64Image(item.image)) return item;
+        const fileId = attached.get(key(kind, item.id));
+        if (fileId) return { ...item, image: toFileRef(fileId) };
+        return mode === "detach" ? { ...item, image: undefined } : item;
+      });
+    return { ...s, savings: map("savings", s.savings), wishlist: map("wishlist", s.wishlist), goals: map("goals", s.goals) };
+  };
+  const releaseUploads = () => {
+    for (const fileId of attempted) pendingUploads.delete(fileId);
+  };
+  /** Uploads from this import that no record points at are deleted right away. */
+  const releaseUnattached = () => {
+    const used = new Set(attached.values());
+    enqueueCleanup(userId, attempted.filter((id) => !used.has(id)), "released");
+  };
+
+  if (newBytes <= free) {
+    try {
+      for (const it of images) await upload(it);
+    } catch (err) {
+      if (err instanceof StaleSessionError) throw err;
+      releaseUploads();
+      enqueueCleanup(userId, attempted, "released");
+      void processCleanupQueue();
+      const reason = err instanceof StorageQuotaError ? err.message : describeCloudError(err);
+      return `${NOTHING_CHANGED} ${reason}`;
+    }
+    setState(() => withImages(candidate, "attach"));
+    releaseUploads();
+    enqueueCleanup(userId, oldFileIds, "released");
+    await processCleanupQueue();
+    assertCurrentSession(epoch);
+    if (cloudSyncError) {
+      return "Your backup was restored on this device but hasn't reached the cloud yet. It will upload automatically when the connection is back.";
+    }
+    return null;
+  }
+
+  // Not enough room for the old and new images at once.
+  setState(() => withImages(candidate, "detach"));
+  enqueueCleanup(userId, oldFileIds, "released");
+  const cleaned = await processCleanupQueue();
+  assertCurrentSession(epoch);
+  if (oldFileIds.some((id) => userFiles[id])) {
+    return `Your records were restored, but ${images.length} image${images.length === 1 ? "" : "s"} couldn't be yet because the old images couldn't be removed from the cloud (${cleaned.remaining} waiting). Import the backup again once you're online to add them.`;
+  }
+  let missing = 0;
+  for (const it of images) {
+    try {
+      const fileId = await upload(it);
+      const ref = toFileRef(fileId);
+      setState((s) => ({
+        ...s,
+        [it.kind]: (s[it.kind] as Array<{ id: string; image?: string }>).map((x) => (x.id === it.id ? { ...x, image: ref } : x)),
+      }));
+    } catch (err) {
+      if (err instanceof StaleSessionError) throw err;
+      missing += 1;
+    }
+  }
+  releaseUploads();
+  releaseUnattached();
+  await processCleanupQueue();
+  if (missing) {
+    return `Your backup was restored, but ${missing} of ${images.length} images couldn't be uploaded. Import the backup again to add them.`;
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
 /* Authenticated session: sign-in, new accounts, account switching     */
 /* ------------------------------------------------------------------ */
 
@@ -529,6 +1217,7 @@ export async function bindAuthenticatedUser(user: User): Promise<AuthenticatedBi
   pendingNewWorkspace = false;
   lastSyncedSnapshot = null;
   cloudSyncError = null;
+  resetStorageMemory(false);
   updateSyncStatus();
 
   const cached = readLocalJson(userCacheKey(userId));
@@ -554,12 +1243,48 @@ function adoptWorkspace(userId: string, fromCloud: AppState, hydrated: AppState)
   writeUserCache(userId, state);
   emit();
   if (hydrated !== fromCloud) scheduleCloudSync();
+  // Finish any cleanup left from an earlier session, then remove long-unlinked files.
+  const epoch = sessionEpoch;
+  setTimeout(() => {
+    if (epoch !== sessionEpoch || activeUid !== userId) return;
+    void processCleanupQueue().then(() => {
+      if (epoch === sessionEpoch && activeUid === userId) return sweepUnlinkedFiles(ORPHAN_GRACE_MS);
+    });
+  }, 2000);
 }
 
 async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppState | null): Promise<AuthenticatedBindResult> {
   const userId = user.uid;
-  const [profileRes, remote] = await Promise.all([syncUserProfile(user), fetchUserWorkspace(userId)]);
+  const [profileRes, remote, filesRes] = await Promise.all([
+    syncUserProfile(user),
+    fetchUserWorkspace(userId),
+    fetchUserFilesAndQuota(userId),
+  ]);
   assertCurrentSession(epoch);
+  userFiles = filesRes.files;
+  storageQuota = {
+    usedBytes: filesRes.usedBytes,
+    limitBytes: filesRes.limitBytes,
+    fileCount: filesRes.fileCount,
+    legacyOverflowBytes: 0,
+    actualBytes: filesRes.actualBytes,
+    loaded: true,
+    migrating: false,
+  };
+  emitStorage();
+  // Reconcile the usage counter with the stored files. With the current rules they always match;
+  // a counter left behind by older data is raised to the real total (it can only go up).
+  if (filesRes.ledgerExists && (filesRes.actualBytes > filesRes.usedBytes || filesRes.actualCount > filesRes.fileCount)) {
+    try {
+      const fixed = await reconcileStorageLedger(userId);
+      assertCurrentSession(epoch);
+      storageQuota = { ...storageQuota, usedBytes: fixed.usedBytes, fileCount: fixed.fileCount };
+      emitStorage();
+    } catch (err) {
+      if (err instanceof StaleSessionError) throw err;
+    }
+  }
+
   const localDraft = loadOnboardingDraft(userId);
   const onboardingFor = (currency: string | null) => {
     const merged = mergeOnboardingProfiles(profileRes.onboarding, localDraft) ?? createInitialOnboardingProfile(currency);
@@ -583,6 +1308,33 @@ async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppStat
     if (!hydrated.settings.name && user.displayName) {
       hydrated = { ...hydrated, settings: { ...hydrated.settings, name: user.displayName.slice(0, 30) } };
     }
+    const hasInlineLegacy =
+      hydrated.savings.some((g) => isBase64Image(g.image)) ||
+      hydrated.wishlist.some((w) => isBase64Image(w.image)) ||
+      hydrated.goals.some((g) => isBase64Image(g.image));
+    if (hasInlineLegacy) {
+      storageQuota = { ...storageQuota, migrating: true };
+      emitStorage();
+      try {
+        const migrated = await migrateInlineImages(userId, epoch, hydrated);
+        assertCurrentSession(epoch);
+        hydrated = migrated.next;
+        storageQuota = {
+          ...storageQuota,
+          migrating: false,
+          legacyOverflowBytes: migrated.legacyOverflowBytes,
+        };
+        emitStorage();
+      } catch (err) {
+        storageQuota = {
+          ...storageQuota,
+          migrating: false,
+          legacyOverflowBytes: computeLegacyOverflowBytes(hydrated),
+        };
+        emitStorage();
+        if (err instanceof StaleSessionError) throw err;
+      }
+    }
     adoptWorkspace(userId, fromCloud, hydrated);
     return { onboarding: onboardingFor(hydrated.settings.currency || null), hadExistingWorkspace: true, workspaceReady: true };
   }
@@ -592,10 +1344,25 @@ async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppStat
     const created = await createWorkspaceIfMissing(userId, ownLocalWork, false);
     assertCurrentSession(epoch);
     if (!created) return hydrateFromCloud(user, epoch, null); // appeared meanwhile: load it instead
-    await writeFullWorkspace(userId, ownLocalWork, false, { includeWorkspace: false });
+    storageQuota = { ...storageQuota, migrating: true };
+    emitStorage();
+    const migrated = await migrateInlineImages(userId, epoch, ownLocalWork);
     assertCurrentSession(epoch);
-    adoptWorkspace(userId, ownLocalWork, ownLocalWork);
-    return { onboarding: onboardingFor(ownLocalWork.settings.currency || null), hadExistingWorkspace: true, workspaceReady: true };
+    const toUpload: AppState =
+      migrated.legacyOverflowBytes > 0
+        ? {
+            ...migrated.next,
+            savings: migrated.next.savings.map((g) => (isBase64Image(g.image) ? { ...g, image: undefined } : g)),
+            wishlist: migrated.next.wishlist.map((w) => (isBase64Image(w.image) ? { ...w, image: undefined } : w)),
+            goals: migrated.next.goals.map((g) => (isBase64Image(g.image) ? { ...g, image: undefined } : g)),
+          }
+        : migrated.next;
+    storageQuota = { ...storageQuota, migrating: false, legacyOverflowBytes: 0 };
+    emitStorage();
+    await writeFullWorkspace(userId, toUpload, false, { includeWorkspace: false });
+    assertCurrentSession(epoch);
+    adoptWorkspace(userId, toUpload, toUpload);
+    return { onboarding: onboardingFor(toUpload.settings.currency || null), hadExistingWorkspace: true, workspaceReady: true };
   }
 
   // Genuinely new account: a clean workspace, created when onboarding finishes.
@@ -654,19 +1421,22 @@ export async function importLegacyBrowserData(): Promise<boolean> {
   const legacyRaw = readLocalJson(LEGACY_KEY);
   if (!legacyRaw) return false;
   const next = normalizeState(legacyRaw, emptyState);
-  await writeFullWorkspace(userId, next, true);
+  const check = validateBackupImages(next, MAX_USER_STORAGE_BYTES);
+  if (!check.ok) {
+    throw new StorageQuotaError("quota-exceeded", check.error ?? "Legacy data exceeds the 5 MB cloud storage limit.");
+  }
+  // Same path as importing a backup: never deletes the current images before the new ones are safe.
+  const problem = await replaceWorkspaceInCloud(next);
   assertCurrentSession(epoch);
-  state = next;
-  lastSyncedSnapshot = next;
-  cloudSyncError = null;
+  if (problem?.startsWith(NOTHING_CHANGED)) throw new Error(problem.replace("The backup", "Your local data"));
   setCurrency(state.settings.currency);
-  emit();
   try {
     localStorage.setItem(MIGRATED_OWNER_KEY, userId);
   } catch {
     /* ignore */
   }
   writeUserCache(userId, state);
+  if (problem) throw new Error(problem.replace("backup", "local data"));
   return true;
 }
 
@@ -687,6 +1457,7 @@ export async function clearAuthenticatedSession(): Promise<void> {
   activeUid = null;
   lastSyncedSnapshot = null;
   cloudSyncError = null;
+  resetStorageMemory(false);
   updateSyncStatus();
   state = loadInitialUnauthenticatedState();
   setCurrency(state.settings.currency);
@@ -763,6 +1534,14 @@ export function upsert<K extends Collections>(key: K, item: ItemOf<K>) {
 }
 
 export function remove<K extends Collections>(key: K, id: string) {
+  let releasedFileId: string | null = null;
+  let hadInlineImage = false;
+  if (key === "savings" || key === "wishlist" || key === "goals") {
+    const existing = (state[key] as Array<{ id: string; image?: string }>).find((x) => x.id === id);
+    releasedFileId = fileIdFromRef(existing?.image);
+    hadInlineImage = isBase64Image(existing?.image);
+  }
+
   setState((s) => {
     const schedKind = SCHEDULE_KIND[key];
     const alarmStates = schedKind ? pruneAlarmStatesForItem(s.alarmStates, schedKind, id) : s.alarmStates;
@@ -772,6 +1551,14 @@ export function remove<K extends Collections>(key: K, id: string) {
       alarmStates,
     };
   });
+
+  // The record's image is deleted once the removal has reached the cloud (queued, so a failure or
+  // going offline only delays it).
+  if (releasedFileId) releaseFiles([releasedFileId]);
+  if (hadInlineImage) {
+    storageQuota = { ...storageQuota, legacyOverflowBytes: computeLegacyOverflowBytes(state) };
+    emitStorage();
+  }
 }
 
 export function patch<K extends Collections>(key: K, id: string, changes: Partial<ItemOf<K>>) {
@@ -1440,28 +2227,138 @@ export function markAnnouncementsRead(ids: string[]) {
 }
 
 /* Data management */
-export function resetToSample() {
-  const keepThemes = state.themes;
-  const keepSettings = state.settings;
-  setState(() => ({ ...seedState(), themes: keepThemes, settings: keepSettings }));
+/**
+ * Replaces the records first and only then deletes the images they used, once that change has
+ * reached the cloud. An interruption therefore never leaves a record pointing at a deleted image;
+ * at worst some files wait on the cleanup queue (deleted at the next opportunity).
+ * Returns how many image files are still waiting to be deleted (0 normally).
+ */
+async function replaceRecordsThenReleaseFiles(next: AppState): Promise<number> {
+  await refreshFileList();
+  const fileIds = Object.keys(userFiles);
+  setState(() => next);
+  storageQuota = { ...storageQuota, legacyOverflowBytes: computeLegacyOverflowBytes(state) };
+  emitStorage();
+  if (!(activeUid && cloudReady)) {
+    releaseFiles(fileIds);
+    return 0;
+  }
+  enqueueCleanup(activeUid, fileIds, "released");
+  const res = await processCleanupQueue();
+  return res.remaining;
 }
-export function clearAllData() {
-  const keepThemes = state.themes;
-  const keepSettings = state.settings;
-  const keepAnnouncements = state.announcements;
-  setState(() => ({ ...emptyState(), themes: keepThemes, settings: keepSettings, announcements: keepAnnouncements }));
+
+export async function resetToSample(): Promise<number> {
+  return replaceRecordsThenReleaseFiles({ ...seedState(), themes: state.themes, settings: state.settings });
 }
+
+export async function clearAllData(): Promise<number> {
+  return replaceRecordsThenReleaseFiles({ ...emptyState(), themes: state.themes, settings: state.settings, announcements: state.announcements });
+}
+
 export function exportData() {
-  return JSON.stringify(state, null, 2);
+  const resolveList = <T extends { image?: string }>(list: T[]) =>
+    list.map((item) => {
+      const fid = fileIdFromRef(item.image);
+      if (!fid || !userFiles[fid]?.data) return item;
+      return { ...item, image: userFiles[fid].data };
+    });
+
+  const portable: AppState = {
+    ...state,
+    savings: resolveList(state.savings),
+    wishlist: resolveList(state.wishlist),
+    goals: resolveList(state.goals),
+  };
+  return JSON.stringify(portable, null, 2);
 }
-export function importData(json: string): string | null {
+
+export async function importData(json: string): Promise<string | null> {
   try {
     const parsed = JSON.parse(json) as Partial<AppState>;
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.tasks)) return "That file doesn't look like a MyLifeHub backup.";
-    setState(() => normalizeState(parsed, emptyState));
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.tasks)) {
+      return "That file doesn't look like a MyLifeHub backup.";
+    }
+    let candidate = normalizeState(parsed, emptyState);
+
+    // Resolve any `file:{id}` references currently known in memory before validating quota.
+    const resolveIncoming = <T extends { image?: string }>(list: T[]): T[] =>
+      list.map((item) => {
+        const fid = fileIdFromRef(item.image);
+        if (!fid) return item;
+        return userFiles[fid]?.data ? { ...item, image: userFiles[fid].data } : { ...item, image: undefined };
+      });
+
+    candidate = {
+      ...candidate,
+      savings: resolveIncoming(candidate.savings),
+      wishlist: resolveIncoming(candidate.wishlist),
+      goals: resolveIncoming(candidate.goals),
+    };
+
+    const validation = validateBackupImages(candidate, MAX_USER_STORAGE_BYTES);
+    if (!validation.ok) {
+      return validation.error ?? "Backup images exceed the 5 MB cloud storage limit.";
+    }
+
+    if (activeUid && cloudReady) {
+      const problem = await replaceWorkspaceInCloud(candidate);
+      if (!problem?.startsWith(NOTHING_CHANGED) && parsed.settings?.currency) setCurrency(parsed.settings.currency);
+      return problem;
+    }
+
+    // Local / unauthenticated mode: rebuild in-memory files & accounting cleanly.
+    const nextFiles: Record<string, UserFileRecord> = {};
+    let nextBytes = 0;
+    let nextCount = 0;
+    const storeLocalList = <T extends { id: string; image?: string }>(
+      kind: FileParentKind,
+      list: T[],
+      getLabel: (x: T) => string,
+    ): T[] =>
+      list.map((item) => {
+        if (!isBase64Image(item.image)) return item;
+        const fileId = uid("img_");
+        const sizeBytes = imageBytes(item.image);
+        nextFiles[fileId] = {
+          id: fileId,
+          name: (getLabel(item) || "Image").trim().slice(0, 200) || "Image",
+          mimeType: extractMimeType(item.image),
+          data: item.image,
+          sizeBytes,
+          parentKind: kind,
+          parentId: item.id,
+          createdAt: new Date().toISOString(),
+        };
+        nextBytes += sizeBytes;
+        nextCount += 1;
+        return { ...item, image: toFileRef(fileId) };
+      });
+
+    candidate = {
+      ...candidate,
+      savings: storeLocalList("savings", candidate.savings, (g) => g.name),
+      wishlist: storeLocalList("wishlist", candidate.wishlist, (w) => w.name),
+      goals: storeLocalList("goals", candidate.goals, (g) => g.title),
+    };
+
+    userFiles = nextFiles;
+    storageQuota = {
+      ...storageQuota,
+      usedBytes: nextBytes,
+      fileCount: nextCount,
+      legacyOverflowBytes: 0,
+    };
+    emitStorage();
+
+    setState(() => candidate);
     if (parsed.settings?.currency) setCurrency(parsed.settings.currency);
     return null;
-  } catch {
-    return "That file couldn't be read. Choose a .json backup exported from MyLifeHub.";
+  } catch (err) {
+    if (err instanceof StorageQuotaError) return err.message;
+    if (err instanceof SyntaxError) {
+      return "That file couldn't be read. Choose a .json backup exported from MyLifeHub.";
+    }
+    return err instanceof Error && err.message ? err.message : "That backup couldn't be restored.";
   }
 }

@@ -407,3 +407,30 @@ export interface AppState {
   themes: { activeId: string; custom: Theme[] };
   lastOpened: string;
 }
+
+export type FileParentKind = "savings" | "wishlist" | "goals";
+
+export interface UserFileRecord {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string;
+  sizeBytes: number;
+  parentKind: FileParentKind;
+  parentId: string;
+  createdAt: string;
+  /** Server time the file was last written (from the file's `syncedAt`), when known. */
+  syncedAtMs?: number;
+}
+
+export interface StorageQuotaState {
+  usedBytes: number;
+  limitBytes: number;
+  fileCount: number;
+  /** Bytes still held as unmigrated inline base64 because legacy account exceeded 5 MiB. */
+  legacyOverflowBytes: number;
+  /** What the stored files actually add up to (shown in the UI). */
+  actualBytes: number;
+  loaded: boolean;
+  migrating: boolean;
+}

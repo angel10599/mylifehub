@@ -13,7 +13,19 @@ import {
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { normalizeOnboardingProfile } from "./onboarding";
-import type { AppState, OnboardingProfile } from "./types";
+import {
+  MAX_ENCODED_PAYLOAD_CHARS,
+  MAX_SINGLE_FILE_BYTES,
+  MAX_USER_STORAGE_BYTES,
+  StorageQuotaError,
+  decodedLengthOfPayload,
+  extractMimeType,
+  formatFileSize,
+  isStorableImage,
+  joinDataUrl,
+  splitDataUrl,
+} from "./storageQuota";
+import type { AppState, FileParentKind, OnboardingProfile, UserFileRecord } from "./types";
 
 export const DOMAIN_COLLECTIONS = [
   "tasks",
@@ -302,4 +314,283 @@ export async function syncWorkspaceDiff(
   }
 
   await commitOpsInChunks(ops);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cloud storage for uploaded images                                   */
+/*   users/{uid}/files/{fileId}     one image: base64 payload + its     */
+/*                                  actual (decoded) size in bytes      */
+/*   users/{uid}/appData/storage    the usage counter ("ledger"): total */
+/*                                  bytes and file count, updated in    */
+/*                                  the same transaction as each file   */
+/* ------------------------------------------------------------------ */
+
+/** The counter can't be updated without first correcting it (see reconcileStorageLedger). */
+export class StorageLedgerDriftError extends Error {
+  constructor() {
+    super("The storage usage counter is out of step with your files.");
+    this.name = "StorageLedgerDriftError";
+  }
+}
+
+type TimestampLike = { toMillis(): number; isEqual?(other: unknown): boolean };
+
+/**
+ * Two devices writing the usage counter at the same moment: Firestore can evaluate the slower
+ * transaction's write against the newer counter and refuse it as permission-denied instead of
+ * asking it to retry. A genuine refusal is refused again, so a couple of quick retries (each
+ * re-reading the counter) tell the two apart.
+ */
+async function retryCounterRace<T>(op: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await op();
+    } catch (err) {
+      if ((err as { code?: string })?.code !== "permission-denied" || attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 120 * attempt + Math.random() * 200));
+    }
+  }
+}
+
+function timestampMs(v: unknown): number | undefined {
+  return v && typeof (v as TimestampLike).toMillis === "function" ? (v as TimestampLike).toMillis() : undefined;
+}
+
+function sameTimestamp(a: unknown, b: unknown): boolean {
+  if (!a || !b) return a === b;
+  const ta = a as TimestampLike;
+  return typeof ta.isEqual === "function" ? ta.isEqual(b) : timestampMs(a) === timestampMs(b);
+}
+
+/** Turns a stored file document into the in-memory record, whose `data` is a ready-to-show data URL. */
+function fileFromDoc(docId: string, raw: Record<string, unknown>): UserFileRecord {
+  const stored = typeof raw.data === "string" ? raw.data : "";
+  const legacyUrl = stored.startsWith("data:");
+  const mimeType =
+    typeof raw.mimeType === "string" && raw.mimeType ? raw.mimeType : legacyUrl ? extractMimeType(stored) : "image/jpeg";
+  const payload = legacyUrl ? splitDataUrl(stored).payload : stored;
+  const sizeBytes =
+    typeof raw.sizeBytes === "number" && Number.isInteger(raw.sizeBytes) && raw.sizeBytes > 0
+      ? raw.sizeBytes
+      : decodedLengthOfPayload(payload);
+  const parentKind: FileParentKind = raw.parentKind === "wishlist" || raw.parentKind === "goals" ? raw.parentKind : "savings";
+  return {
+    id: typeof raw.id === "string" && raw.id ? raw.id : docId,
+    name: typeof raw.name === "string" && raw.name ? raw.name : "Image",
+    mimeType,
+    data: legacyUrl ? stored : joinDataUrl(mimeType, payload),
+    sizeBytes,
+    parentKind,
+    parentId: typeof raw.parentId === "string" ? raw.parentId : "",
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+    syncedAtMs: timestampMs(raw.syncedAt),
+  };
+}
+
+export interface StorageSnapshot {
+  files: Record<string, UserFileRecord>;
+  /** What the usage counter says (this is what the security rules enforce). */
+  usedBytes: number;
+  fileCount: number;
+  limitBytes: number;
+  /** What the stored files actually add up to. */
+  actualBytes: number;
+  actualCount: number;
+  ledgerExists: boolean;
+}
+
+/** Loads every stored image and the usage counter, straight from the server. */
+export async function fetchUserFilesAndQuota(uid: string): Promise<StorageSnapshot> {
+  if (!db) {
+    return { files: {}, usedBytes: 0, fileCount: 0, limitBytes: MAX_USER_STORAGE_BYTES, actualBytes: 0, actualCount: 0, ledgerExists: false };
+  }
+  const [storageSnap, filesSnap] = await Promise.all([
+    getDocFromServer(doc(db, "users", uid, "appData", "storage")),
+    getDocsFromServer(collection(db, "users", uid, "files")),
+  ]);
+  const files: Record<string, UserFileRecord> = {};
+  let actualBytes = 0;
+  for (const snap of filesSnap.docs) {
+    const file = fileFromDoc(snap.id, snap.data() as Record<string, unknown>);
+    files[file.id] = file;
+    actualBytes += file.sizeBytes;
+  }
+  const actualCount = filesSnap.size;
+  const ledger = storageSnap.exists() ? (storageSnap.data() as Record<string, unknown>) : null;
+  return {
+    files,
+    usedBytes: typeof ledger?.usedBytes === "number" ? ledger.usedBytes : actualBytes,
+    fileCount: typeof ledger?.fileCount === "number" ? ledger.fileCount : actualCount,
+    limitBytes: MAX_USER_STORAGE_BYTES,
+    actualBytes,
+    actualCount,
+    ledgerExists: Boolean(ledger),
+  };
+}
+
+/**
+ * Stores one image (a new file, or an in-place replacement of an existing one) and updates the
+ * usage counter in the same transaction. Sizes are actual image bytes. Throws StorageQuotaError
+ * when the image is invalid, too large, or doesn't fit; nothing is written in that case.
+ */
+export async function uploadUserFileTx(
+  uid: string,
+  params: { fileId: string; name: string; data: string; parentKind: FileParentKind; parentId: string; createdAt?: string },
+): Promise<{ file: UserFileRecord; usedBytes: number; fileCount: number; replaced: boolean }> {
+  if (!isStorableImage(params.data)) {
+    throw new StorageQuotaError("invalid-file", "Only JPEG, PNG, WebP, or GIF images can be uploaded.");
+  }
+  const { mimeType, payload } = splitDataUrl(params.data);
+  const sizeBytes = decodedLengthOfPayload(payload);
+  if (sizeBytes <= 0 || sizeBytes > MAX_SINGLE_FILE_BYTES || payload.length > MAX_ENCODED_PAYLOAD_CHARS) {
+    throw new StorageQuotaError(
+      "file-too-large",
+      `This image (${formatFileSize(sizeBytes)}) is larger than the ${formatFileSize(MAX_SINGLE_FILE_BYTES)} per-image limit.`,
+      sizeBytes,
+    );
+  }
+  const safeName = (params.name || "Image").trim().slice(0, 200) || "Image";
+  const record = (createdAt: string): UserFileRecord => ({
+    id: params.fileId,
+    name: safeName,
+    mimeType,
+    data: joinDataUrl(mimeType, payload),
+    sizeBytes,
+    parentKind: params.parentKind,
+    parentId: params.parentId,
+    createdAt,
+  });
+
+  if (!db) {
+    return { file: record(params.createdAt ?? new Date().toISOString()), usedBytes: sizeBytes, fileCount: 1, replaced: false };
+  }
+  const database = db;
+  return retryCounterRace(() => runTransaction(database, async (tx) => {
+    const storageRef = doc(database, "users", uid, "appData", "storage");
+    const fileRef = doc(database, "users", uid, "files", params.fileId);
+    const [storageSnap, fileSnap] = await Promise.all([tx.get(storageRef), tx.get(fileRef)]);
+    const prevUsed = storageSnap.exists() ? Number(storageSnap.data()?.usedBytes ?? 0) : 0;
+    const prevCount = storageSnap.exists() ? Number(storageSnap.data()?.fileCount ?? 0) : 0;
+    const existing = fileSnap.exists() ? (fileSnap.data() as Record<string, unknown>) : null;
+    const oldSize = existing ? Number(existing.sizeBytes ?? 0) : 0;
+    if (existing && prevUsed < oldSize) throw new StorageLedgerDriftError();
+    const nextUsed = prevUsed - oldSize + sizeBytes;
+    const nextCount = existing ? prevCount : prevCount + 1;
+
+    if (nextUsed > MAX_USER_STORAGE_BYTES) {
+      const available = Math.max(0, MAX_USER_STORAGE_BYTES - (prevUsed - oldSize));
+      throw new StorageQuotaError(
+        "quota-exceeded",
+        `Not enough cloud storage. This image needs ${formatFileSize(sizeBytes)}, and you have ${formatFileSize(available)} available.`,
+        sizeBytes,
+        available,
+      );
+    }
+    const createdAt = existing && typeof existing.createdAt === "string" ? existing.createdAt : (params.createdAt ?? new Date().toISOString());
+    tx.set(fileRef, {
+      id: params.fileId,
+      uid,
+      name: safeName,
+      mimeType,
+      data: payload,
+      sizeBytes,
+      parentKind: params.parentKind,
+      parentId: params.parentId,
+      createdAt,
+      syncedAt: serverTimestamp(),
+    });
+    tx.set(storageRef, {
+      uid,
+      usedBytes: nextUsed,
+      limitBytes: MAX_USER_STORAGE_BYTES,
+      fileCount: nextCount,
+      lastOp: existing ? "replace" : "create",
+      lastFileId: params.fileId,
+      updatedAt: serverTimestamp(),
+    });
+    return { file: record(createdAt), usedBytes: nextUsed, fileCount: nextCount, replaced: Boolean(existing) };
+  }));
+}
+
+/** Deletes one image and updates the usage counter in the same transaction. A missing file is a no-op. */
+export async function deleteUserFileTx(uid: string, fileId: string): Promise<{ deleted: boolean; usedBytes: number; fileCount: number }> {
+  if (!db) return { deleted: false, usedBytes: 0, fileCount: 0 };
+  const database = db;
+  return retryCounterRace(() => runTransaction(database, async (tx) => {
+    const storageRef = doc(database, "users", uid, "appData", "storage");
+    const fileRef = doc(database, "users", uid, "files", fileId);
+    const [storageSnap, fileSnap] = await Promise.all([tx.get(storageRef), tx.get(fileRef)]);
+    const prevUsed = storageSnap.exists() ? Number(storageSnap.data()?.usedBytes ?? 0) : 0;
+    const prevCount = storageSnap.exists() ? Number(storageSnap.data()?.fileCount ?? 0) : 0;
+    if (!fileSnap.exists()) return { deleted: false, usedBytes: prevUsed, fileCount: prevCount };
+    const fileSize = Number(fileSnap.data()?.sizeBytes ?? 0);
+    if (!storageSnap.exists() || prevUsed < fileSize || prevCount < 1) throw new StorageLedgerDriftError();
+    const nextUsed = prevUsed - fileSize;
+    const nextCount = prevCount - 1;
+    tx.delete(fileRef);
+    tx.set(storageRef, {
+      uid,
+      usedBytes: nextUsed,
+      limitBytes: MAX_USER_STORAGE_BYTES,
+      fileCount: nextCount,
+      lastOp: "delete",
+      lastFileId: fileId,
+      updatedAt: serverTimestamp(),
+    });
+    return { deleted: true, usedBytes: nextUsed, fileCount: nextCount };
+  }));
+}
+
+/**
+ * Brings the usage counter up to what the stored files actually add up to. The security rules only
+ * let the counter go UP this way (raising it never grants extra space), so a counter that is too
+ * high can't be lowered by a client. With the current rules neither can happen, because every file
+ * change must move the counter by exactly its size; this repairs data written before that.
+ * The files are listed first and the counter is only written if it hasn't changed since (every
+ * file change rewrites it), so a concurrent upload or deletion can't be miscounted.
+ */
+export async function reconcileStorageLedger(uid: string): Promise<{
+  changed: boolean;
+  usedBytes: number;
+  fileCount: number;
+  actualBytes: number;
+  actualCount: number;
+}> {
+  if (!db) return { changed: false, usedBytes: 0, fileCount: 0, actualBytes: 0, actualCount: 0 };
+  const database = db;
+  const storageRef = doc(database, "users", uid, "appData", "storage");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = await getDocFromServer(storageRef);
+    const filesSnap = await getDocsFromServer(collection(database, "users", uid, "files"));
+    let actualBytes = 0;
+    for (const snap of filesSnap.docs) actualBytes += fileFromDoc(snap.id, snap.data() as Record<string, unknown>).sizeBytes;
+    const actualCount = filesSnap.size;
+    if (!before.exists()) {
+      return { changed: false, usedBytes: actualBytes, fileCount: actualCount, actualBytes, actualCount };
+    }
+    const seenAt = before.data()?.updatedAt;
+    const used = Number(before.data()?.usedBytes ?? 0);
+    const count = Number(before.data()?.fileCount ?? 0);
+    const targetUsed = Math.min(MAX_USER_STORAGE_BYTES, Math.max(used, actualBytes));
+    const targetCount = Math.min(1000, Math.max(count, actualCount));
+    if (targetUsed === used && targetCount === count) {
+      return { changed: false, usedBytes: used, fileCount: count, actualBytes, actualCount };
+    }
+    const result = await retryCounterRace(() => runTransaction(database, async (tx) => {
+      const now = await tx.get(storageRef);
+      if (!now.exists() || !sameTimestamp(now.data()?.updatedAt, seenAt)) return null; // changed meanwhile: list again
+      tx.set(storageRef, {
+        uid,
+        usedBytes: targetUsed,
+        limitBytes: MAX_USER_STORAGE_BYTES,
+        fileCount: targetCount,
+        lastOp: "reconcile",
+        lastFileId: "",
+        updatedAt: serverTimestamp(),
+      });
+      return { changed: true, usedBytes: targetUsed, fileCount: targetCount, actualBytes, actualCount };
+    }));
+    if (result) return result;
+  }
+  throw new Error("Storage usage kept changing while it was being checked. Try again.");
 }
