@@ -356,6 +356,84 @@ check("without a build ID (development) no update checks run", () => upd.current
 }
 
 // ------------------------------------------------------------------
+console.log("\n[Installing MyLifeHub] which steps each device gets, and asking at most once");
+{
+  // The browser events need a window that can dispatch them (the stub above can't).
+  const { addEventListener: _a, removeEventListener: _r, ...timers } = globalThis.window;
+  const win = Object.assign(new EventTarget(), timers, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  globalThis.window = win;
+  const inst = await src("lib/install.ts");
+  const UA = {
+    iPhoneSafari: "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1",
+    iPhoneChrome: "Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.0.0 Mobile/15E148 Safari/604.1",
+    iPadDesktopMode: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Safari/605.1.15",
+    androidChrome: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+    androidTablet: "Mozilla/5.0 (Linux; Android 16; SM-X910) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    androidEdge: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36 EdgA/158.0.0.0",
+    androidFirefox: "Mozilla/5.0 (Android 16; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0",
+    macSafari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Safari/605.1.15",
+    macChrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    winChrome: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    winEdge: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    winFirefox: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0",
+  };
+  const cases = [
+    ["iPhone Safari", UA.iPhoneSafari, 5, "ios"],
+    ["iPhone Chrome", UA.iPhoneChrome, 5, "ios"],
+    ["iPad (presents itself as a Mac, but has touch)", UA.iPadDesktopMode, 5, "ios"],
+    ["Android phone, Chrome", UA.androidChrome, 5, "android"],
+    ["Android tablet, Chrome", UA.androidTablet, 10, "android"],
+    ["Android, Edge", UA.androidEdge, 5, "android"],
+    ["Android, Firefox", UA.androidFirefox, 5, "android"],
+    ["Mac, Safari", UA.macSafari, 0, "mac-safari"],
+    ["Mac, Chrome", UA.macChrome, 0, "desktop"],
+    ["Windows, Chrome", UA.winChrome, 0, "desktop"],
+    ["Windows, Edge", UA.winEdge, 0, "desktop"],
+    ["Windows, Firefox (can't install apps)", UA.winFirefox, 0, "unsupported"],
+  ];
+  for (const [label, ua, touch, want] of cases) check(`${label}: ${want} steps`, () => eq(inst.detectInstallPlatform(ua, touch), want));
+  check("iPhone instructions are never Android ones (and the other way round)", () =>
+    inst.detectInstallPlatform(UA.iPhoneChrome, 5) !== "android" && inst.detectInstallPlatform(UA.androidChrome, 5) !== "ios");
+
+  const st = (over) => ({ platform: "desktop", standalone: false, installedHere: false, canPrompt: false, ...over });
+  check("the browser offers a prompt: suggested once", () => inst.shouldSuggestInstall(st({ canPrompt: true }), false) === true);
+  check("iPhone/iPad (no prompt there): suggested once, with the steps", () => inst.shouldSuggestInstall(st({ platform: "ios" }), false) === true);
+  check("already suggested in this browser: never again", () => inst.shouldSuggestInstall(st({ canPrompt: true }), true) === false);
+  check("inside the installed app: never suggested or offered", () =>
+    !inst.shouldSuggestInstall(st({ canPrompt: true, standalone: true }), false) && !inst.installOffered(st({ canPrompt: true, standalone: true, platform: "ios" })));
+  check("installed from this browser: never suggested or offered", () =>
+    !inst.shouldSuggestInstall(st({ platform: "ios", installedHere: true }), false) && !inst.installOffered(st({ platform: "android", installedHere: true })));
+  check("no prompt on a computer (or Firefox): no suggestion and no menu item (Settings explains)", () =>
+    !inst.shouldSuggestInstall(st({}), false) && !inst.installOffered(st({})) && !inst.installOffered(st({ platform: "unsupported" })));
+  check("Android without a prompt (e.g. Firefox): offered in the menu with steps, not suggested", () =>
+    inst.installOffered(st({ platform: "android" })) && !inst.shouldSuggestInstall(st({ platform: "android" }), false));
+
+  // The real browser events, through the module's listeners.
+  inst.startInstallTracking();
+  let prompted = 0;
+  const offer = (outcome) => {
+    const e = new Event("beforeinstallprompt", { cancelable: true });
+    Object.assign(e, { prompt: async () => void prompted++, userChoice: Promise.resolve({ outcome }) });
+    window.dispatchEvent(e);
+    return e;
+  };
+  const e1 = offer("dismissed");
+  check("the browser's own install mini-bar is replaced by MyLifeHub's button (event kept)", () => e1.defaultPrevented && inst.getInstallState().canPrompt);
+  const r1 = await inst.promptInstall();
+  check("Install opens the native prompt; declining it leaves MyLifeHub not installed", () => r1 === "dismissed" && prompted === 1 && !inst.getInstallState().installedHere && !inst.getInstallState().canPrompt);
+  const r0 = await inst.promptInstall();
+  check("a used prompt isn't reused (the steps show instead)", () => r0 === "unavailable" && prompted === 1);
+  offer("accepted");
+  const r2 = await inst.promptInstall();
+  check("accepting installs: the option disappears and is remembered", () => r2 === "accepted" && inst.getInstallState().installedHere && localStorage.getItem("mylifehub:app-installed") === "1");
+  offer("dismissed");
+  check("uninstalled later (the browser offers it again): the option comes back", () => !inst.getInstallState().installedHere && localStorage.getItem("mylifehub:app-installed") === null);
+  window.dispatchEvent(new Event("appinstalled"));
+  check("installed from the browser's own menu: the option disappears too", () => inst.getInstallState().installedHere && !inst.getInstallState().canPrompt);
+  check("the one-time suggestion is remembered once shown", () => (inst.markInstallSuggested(), inst.installSuggested()));
+}
+
+// ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 process.exit(fail ? 1 : 0);

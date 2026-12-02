@@ -13,6 +13,7 @@ const suites = [
   ["Browser: tasks, wishlist purchases and budgets", "tests/browser/behaviour.mjs"],
   ["Browser: confirmation dialogs and account deletion", "tests/browser/confirmations.mjs"],
   ["Browser: update notice, outdated pages and error screens", "tests/browser/updates.mjs"],
+  ["Browser: installable app (PWA), service worker, offline, install steps", "tests/browser/pwa.mjs"],
 ];
 const results = [];
 for (const [name, file] of suites) {

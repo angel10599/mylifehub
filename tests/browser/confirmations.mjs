@@ -375,9 +375,12 @@ try {
   await waitFor(alertGone, 4000);
   await sleep(500);
   ok("Cancel keeps you signed in", (await ev(`location.pathname`)) === "/" && (await ev(`!!document.querySelector('main#main')`)));
+  const cachedCopy = `localStorage.getItem('mylifehub:cache:${U.uid}')`;
+  const hadCopy = await ev(`${cachedCopy} !== null`);
   await openLogout();
   await realClick("Log Out", alertDialog);
   ok("Log Out signs out", await waitFor(`location.pathname === '/login' && !!document.querySelector('#auth-email')`, 15000));
+  ok("…and leaves no copy of the account's workspace in this browser (the cloud had everything)", hadCopy === true && (await waitFor(`${cachedCopy} === null`, 5000)));
 
   console.log("\n[C7] Deleting an account (Dana)");
   const uBefore = await snapshot(U.uid);

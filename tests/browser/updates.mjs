@@ -262,6 +262,9 @@ const navClick = (path) => realClick(`css:aside.sidebar a.nav-item[href="${path}
 await send("Runtime.enable");
 await send("Page.enable");
 await send("Network.enable");
+// These steps cover a tab without the service worker (a first visit, or a browser without one),
+// where files that a deployment removed are really gone. The worker's side is tests/browser/pwa.mjs.
+await send("Network.setBypassServiceWorker", { bypass: true });
 
 try {
   // ======================================================== signed out

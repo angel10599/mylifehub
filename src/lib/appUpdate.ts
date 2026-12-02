@@ -15,6 +15,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { flushCloudSync } from "../data/store";
+import { refreshServiceWorker } from "./serviceWorker";
 
 export const BUILD_META_NAME = "mylifehub-build";
 const VERSION_URL = "/version.json";
@@ -125,6 +126,8 @@ export function checkForUpdate(opts: { force?: boolean } = {}): Promise<LatestBu
   inFlight = fetchLatest().then((res) => {
     inFlight = null;
     if (res.status === "ok") {
+      // A version not seen before: let the service worker get its files ready for offline use.
+      if (res.version !== current && res.version !== latest) refreshServiceWorker();
       latest = res.version;
       recompute();
     }

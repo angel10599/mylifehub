@@ -10,6 +10,8 @@ import { PageSkeleton } from "../ui/Skeleton";
 import { Ambient } from "./Ambient";
 import { ALL_NAV, NAV_MAIN, isNavActive, useNotifications } from "./nav";
 import { AlarmManager } from "./AlarmManager";
+import { ConnectionToasts } from "./Connection";
+import { InstallNotice } from "./InstallApp";
 import { CaptureProvider, useCapture } from "./QuickCapture";
 import { SearchPalette } from "./SearchPalette";
 import { Sidebar } from "./Sidebar";
@@ -196,6 +198,8 @@ export function AppShell() {
       <MobileNav />
       <SearchPalette open={search} onClose={() => setSearch(false)} />
       <ArrivalToasts />
+      <ConnectionToasts />
+      <InstallNotice />
       <AlarmManager />
     </CaptureProvider>
   );

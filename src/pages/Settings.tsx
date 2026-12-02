@@ -35,6 +35,7 @@ import { useConfirm, useToast } from "../components/ui/Feedback";
 import { RESET_LAYOUT_QUESTION } from "../components/ui/confirmations";
 import { PageHeader } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
+import { INSTALL_CARD_DESCRIPTION, InstallSection } from "../components/shell/InstallApp";
 import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
 import { ProgressBar } from "../components/ui/Progress";
 import { REMINDER_PRESETS } from "../data/alarms";
@@ -284,6 +285,9 @@ function General() {
           </div>
         </Card>
       )}
+      <Card title="MyLifeHub app" description={INSTALL_CARD_DESCRIPTION}>
+        <InstallSection />
+      </Card>
       <DangerZone />
     </div>
   );

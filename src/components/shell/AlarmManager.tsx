@@ -36,6 +36,7 @@ import {
 } from "../../data/store";
 import { playToneOnce, startAlarmSound, stopAlarmSound, unlockAlarmAudio } from "../../lib/alarmAudio";
 import { addDays, formatDate, formatTime, todayISO } from "../../lib/date";
+import { showSystemNotification } from "../../lib/serviceWorker";
 import { useEditor } from "../forms/EditorContext";
 import { Flower, Sparkle } from "../illustrations/Shapes";
 import { useToast } from "../ui/Feedback";
@@ -43,14 +44,9 @@ import { Tag } from "../ui/Misc";
 
 const SNOOZE_PRESETS = [5, 10, 15];
 
+/** Through the service worker when there is one (required on Android; tapping it opens MyLifeHub). */
 function sendBrowserNotification(title: string, body: string, tag: string) {
-  if (typeof window === "undefined" || !("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
-  try {
-    new Notification(title, { body, tag });
-  } catch {
-    /* ignore restricted environments */
-  }
+  void showSystemNotification(title, { body, tag, icon: "/icons/icon-192.png" });
 }
 
 export function AlarmManager() {

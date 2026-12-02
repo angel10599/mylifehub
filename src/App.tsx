@@ -10,6 +10,7 @@ import { UpdateNotice } from "./components/shell/UpdateNotice";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ConfirmProvider, ToastProvider } from "./components/ui/Feedback";
 import { AppBootScreen, LoadingScreen, WorkspaceErrorScreen } from "./components/ui/LoadingScreen";
+import { useOnline } from "./lib/network";
 import { ThemeRuntime } from "./theme/runtime";
 
 // Each page is its own chunk; the themed loader shows while one downloads.
@@ -104,6 +105,13 @@ function RequireAuth({ children, allowOnboarding = false }: { children: ReactNod
   const { user, loading, phase, loadingReason, workspaceError, onboarding, retryWorkspace } = useAuth();
   const confirmedLogout = useConfirmedLogout();
   const loc = useLocation();
+  const online = useOnline();
+  // Opened without a connection: load the account by itself as soon as the connection is back.
+  useEffect(() => {
+    if (phase !== "error") return;
+    window.addEventListener("online", retryWorkspace);
+    return () => window.removeEventListener("online", retryWorkspace);
+  }, [phase, retryWorkspace]);
   if (loading) {
     return <AccountLoading label={LOADING_LABEL["sign-in"]} />;
   }
@@ -119,8 +127,12 @@ function RequireAuth({ children, allowOnboarding = false }: { children: ReactNod
   if (phase === "error" || !onboarding) {
     return (
       <WorkspaceErrorScreen
-        title="We couldn't open your space"
-        message={workspaceError ?? "Your account's data couldn't be loaded."}
+        title={online ? "We couldn't open your space" : "You're offline"}
+        message={
+          online
+            ? workspaceError ?? "Your account's data couldn't be loaded."
+            : "MyLifeHub needs an internet connection to open your space. It will open by itself as soon as you're back online."
+        }
         onRetry={retryWorkspace}
         onSignOut={() => void confirmedLogout()}
       />

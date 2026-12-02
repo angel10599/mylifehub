@@ -4,6 +4,7 @@ import {
   CalendarDays,
   CheckCheck,
   CloudOff,
+  Download,
   HandCoins,
   Heart,
   Lightbulb,
@@ -22,6 +23,7 @@ import {
   Trash,
   UserRound,
   Wallet,
+  WifiOff,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -34,12 +36,15 @@ import { clearAlarmHistory, clearNotifs, markNotifRead, useAppState, useSyncStat
 import type { AppNotification, NotifKind } from "../../data/types";
 import { todayISO } from "../../lib/date";
 import { cx } from "../../lib/format";
+import { useOnline } from "../../lib/network";
 import "../../styles/navbar.css";
 import { useEditor, type EditorKind } from "../forms/EditorContext";
 import { Segmented } from "../ui/Controls";
 import { useConfirm, useToast } from "../ui/Feedback";
 import { EmptyState } from "../ui/Misc";
 import { Popover } from "../ui/Overlay";
+import { OFFLINE_MESSAGE } from "./Connection";
+import { INSTALL_LABEL, useInstallMyLifeHub } from "./InstallApp";
 import { pageTitle, useNotifications } from "./nav";
 import { useCapture } from "./QuickCapture";
 import { useWhatsNew, WhatsNewPopover } from "./WhatsNew";
@@ -412,7 +417,7 @@ function NotificationCenter() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Account menu: What's new, Settings, Log out                         */
+/* Account menu: What's new, Install (when offered), Settings, Log out */
 /* ------------------------------------------------------------------ */
 
 interface AccountItem {
@@ -456,8 +461,11 @@ function AccountMenu() {
     }
   };
 
+  const installApp = useInstallMyLifeHub();
+
   const items: AccountItem[] = [
     { id: "news", label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => setNews(true) },
+    ...(installApp.offered ? [{ id: "install", label: INSTALL_LABEL, icon: Download, onSelect: () => void installApp.install() }] : []),
     { id: "settings", label: "Settings", icon: Settings, onSelect: () => nav("/settings") },
     { id: "logout", label: signingOut ? "Signing out..." : "Log out", icon: signingOut ? Loader2 : LogOut, disabled: signingOut, onSelect: () => void handleLogout() },
   ];
@@ -561,6 +569,7 @@ function AccountMenu() {
         </div>
       </Popover>
       <WhatsNewPopover anchor={ref} open={news} onClose={() => setNews(false)} />
+      {installApp.dialog}
     </>
   );
 }
@@ -570,13 +579,14 @@ function AccountMenu() {
 /* ------------------------------------------------------------------ */
 
 /**
- * Small inline cloud-sync indicator next to the page title: "Saving..." while edits are being
- * uploaded, and a clear "Not synced" note if an upload failed. Nothing is shown when everything
- * is saved. To avoid flicker it appears only if an upload takes more than a moment, and once
- * shown it stays briefly (it never delays or blocks anything).
+ * Small inline cloud-sync indicator next to the page title: "Offline" without a connection,
+ * "Saving..." while edits are being uploaded, and a clear "Not synced" note if an upload failed.
+ * Nothing is shown when everything is saved. To avoid flicker it appears only if an upload takes
+ * more than a moment, and once shown it stays briefly (it never delays or blocks anything).
  */
 function SyncIndicator() {
   const { saving, error } = useSyncStatus();
+  const online = useOnline();
   const [showSaving, setShowSaving] = useState(false);
   const shownAt = useRef(0);
   useEffect(() => {
@@ -593,6 +603,13 @@ function SyncIndicator() {
     return () => window.clearTimeout(t);
   }, [saving, showSaving]);
 
+  if (!online) {
+    return (
+      <span className="nav-sync is-error" role="status" title={OFFLINE_MESSAGE} data-tip={OFFLINE_MESSAGE} data-tip-side="bottom">
+        <WifiOff size={13} aria-hidden /> Offline
+      </span>
+    );
+  }
   if (error) {
     return (
       <span className="nav-sync is-error" role="status" title={error} data-tip={error} data-tip-side="bottom">

@@ -353,6 +353,14 @@ function writeUserCache(userId: string, s: AppState) {
   }
 }
 
+function removeCachedWorkspace(userId: string) {
+  try {
+    localStorage.removeItem(userCacheKey(userId));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 function persistLocalCache() {
   if (!activeUid || !workspaceIsLive()) return;
   const uidSnapshot = activeUid;
@@ -1634,14 +1642,35 @@ export function forgetAccountLocally(userId: string): void {
   if (activeUid === userId) suspendForAccountDeletion();
 }
 
+/** True when the cloud has confirmed every change in the open workspace (nothing waiting or uploading). */
+function workspaceFullySynced(): boolean {
+  return cloudReady && lastSyncedSnapshot === state && cloudSyncTimer === undefined && !syncInFlight && !cloudSyncError;
+}
+
+/**
+ * Signs the store out. Pending edits are uploaded first. When the cloud confirms it has everything,
+ * this device's copy of the account's workspace is removed (it loads from the cloud at the next
+ * sign-in). When it doesn't (an error, or another tab's sign-out cut the upload short), the copy is
+ * kept under the account's own key, as before, so signing out never deletes edits the cloud
+ * doesn't have. While offline, signing out waits for the upload.
+ */
 export async function clearAuthenticatedSession(): Promise<void> {
   const epoch = sessionEpoch;
-  if (activeUid && cloudReady) await flushCloudSync();
+  const uid = activeUid;
+  // Keep unconfirmed edits on this device before uploading, in case the upload fails or never ends.
+  if (uid && workspaceIsLive() && !workspaceFullySynced()) writeUserCache(uid, state);
+  if (uid && cloudReady) await flushCloudSync();
   // A new sign-in started while the last edits were uploading: it already reset the store.
   if (epoch !== sessionEpoch) return;
+  const live = workspaceIsLive();
+  const synced = workspaceFullySynced();
   sessionEpoch += 1;
   window.clearTimeout(saveTimer);
   cancelScheduledSync();
+  if (uid && live) {
+    if (synced) removeCachedWorkspace(uid);
+    else writeUserCache(uid, state);
+  }
   cloudReady = false;
   pendingNewWorkspace = false;
   activeUid = null;

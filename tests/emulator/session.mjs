@@ -333,6 +333,58 @@ await check("Alice's cloud workspace still has all her original records (plus he
   return c.total === aCloudBefore.total + 1 && c.records.notes.some((x) => x.id === "a-note") && c.ws.settings.name === "Alice";
 });
 
+// ------------------------------------------------------------------
+console.log("\n[S9] Signing out: no copy is left on the device once the cloud has everything");
+const cacheOf = (acc) => storage.getItem(`mylifehub:cache:${acc.uid}`);
+await check("signed in: this device keeps a copy of Alice's workspace", async () => {
+  await store.clearAuthenticatedSession();
+  as(A);
+  await store.bindAuthenticatedUser(A.user);
+  return (cacheOf(A) ?? "").includes("a-note");
+});
+await check("sign out right after an edit: the edit is uploaded first, then the copy is removed", async () => {
+  store.patch("notes", "a-note", { title: "Uploaded at sign-out" });
+  await store.clearAuthenticatedSession();
+  const c = await cloudOf(A);
+  return cacheOf(A) === null && c.records.notes.some((x) => x.id === "a-note" && x.title === "Uploaded at sign-out");
+});
+await check("signing back in loads everything from the cloud", async () => {
+  await store.bindAuthenticatedUser(A.user);
+  const s = store.getState();
+  return s.notes.some((x) => x.title === "Uploaded at sign-out") && s.settings.name === "Alice" && (cacheOf(A) ?? "").includes("Uploaded at sign-out");
+});
+await check("sign out while offline: the copy (with the edit) stays until the cloud confirms the upload", async () => {
+  await disableNetwork(A.db);
+  store.patch("notes", "a-note", { title: "Edited offline" });
+  const out = store.clearAuthenticatedSession();
+  await sleep(800);
+  const keptOffline = (cacheOf(A) ?? "").includes("Edited offline");
+  await enableNetwork(A.db);
+  const finished = await Promise.race([out.then(() => true), sleep(20_000).then(() => false)]);
+  const c = await cloudOf(A);
+  return keptOffline && finished && cacheOf(A) === null && c.records.notes.some((x) => x.title === "Edited offline");
+});
+await check("an upload the cloud refuses: the copy (with the edit) is kept", async () => {
+  await store.bindAuthenticatedUser(A.user);
+  as(B); // the cloud now answers as Bob, so Alice's upload is refused
+  store.patch("notes", "a-note", { title: "Refused upload" });
+  await store.clearAuthenticatedSession();
+  as(A);
+  return (cacheOf(A) ?? "").includes("Refused upload") ? "kept" : false;
+});
+await check("Bob signing out removes only Bob's copy, never Alice's", async () => {
+  as(B);
+  await store.bindAuthenticatedUser(B.user);
+  const bobHad = cacheOf(B) !== null;
+  await store.clearAuthenticatedSession();
+  return bobHad && cacheOf(B) === null && (cacheOf(A) ?? "").includes("Refused upload");
+});
+await check("Alice's cloud still has her last confirmed edit", async () => {
+  as(A);
+  const c = await cloudOf(A);
+  return c.records.notes.some((x) => x.id === "a-note" && x.title === "Edited offline");
+});
+
 await store.clearAuthenticatedSession();
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
