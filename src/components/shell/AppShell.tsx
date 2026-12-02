@@ -3,6 +3,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { markToasted, runRollover, runTaskRetention, useAppState } from "../../data/store";
 import { todayISO } from "../../lib/date";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { useToast } from "../ui/Feedback";
 import { Modal } from "../ui/Overlay";
 import { PageSkeleton } from "../ui/Skeleton";
@@ -180,11 +181,15 @@ export function AppShell() {
           <main id="main" className="content" tabIndex={-1}>
             {/* Keyed per page: a new boundary shows the page's skeleton right away while the page
                 loads, even during a router transition (pages already loaded render instantly). */}
-            <Suspense key={loc.pathname} fallback={<PageSkeleton path={loc.pathname} />}>
-              <div className="page-enter">
-                <Outlet />
-              </div>
-            </Suspense>
+            {/* A page that fails (e.g. its code is gone after an update) shows a message with Reload
+                here, and the sidebar keeps working. */}
+            <ErrorBoundary variant="page" resetKey={loc.pathname}>
+              <Suspense key={loc.pathname} fallback={<PageSkeleton path={loc.pathname} />}>
+                <div className="page-enter">
+                  <Outlet />
+                </div>
+              </Suspense>
+            </ErrorBoundary>
           </main>
         </div>
       </div>

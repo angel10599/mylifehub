@@ -327,6 +327,34 @@ store.linkExpenseToWish(free.id, "x-typed");
 check("an expense entered by hand is linked to the item", () => base().wishlist.find((i) => i.id === free.id).expenseId === "x-typed");
 check("expense draft uses the purchase date", () => store.wishExpenseDraft({ ...w, purchasedOn: "2026-11-02" }).date === "2026-11-02");
 
+// ------------------------------------------------------------------ update notice: which errors mean "page code is gone"
+console.log("\n[Update notice] recognising a page whose code couldn't be downloaded");
+const upd = await src("lib/appUpdate.ts");
+const chunkErrors = [
+  ["Chrome", new TypeError("Failed to fetch dynamically imported module: https://app.example/assets/Tasks-abc.js")],
+  ["Firefox", new TypeError("error loading dynamically imported module: https://app.example/assets/Tasks-abc.js")],
+  ["Safari", new TypeError("Importing a module script failed.")],
+  ["Vite CSS preload", new Error("Unable to preload CSS for /assets/Tasks-abc.css")],
+  ["MIME check", new TypeError('Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".')],
+  ["webpack-style name", Object.assign(new Error("Loading chunk 12 failed."), { name: "ChunkLoadError" })],
+];
+for (const [label, err] of chunkErrors) check(`${label}: treated as a page that couldn't be downloaded`, () => upd.isChunkLoadError(err));
+for (const [label, err] of [
+  ["a bug in a page", new TypeError("Cannot read properties of undefined (reading 'map')")],
+  ["a Firestore error", Object.assign(new Error("Missing or insufficient permissions."), { code: "permission-denied" })],
+  ["nothing", null],
+  ["a number", 42],
+]) check(`${label}: not mistaken for one (shows "Something went wrong" instead)`, () => !upd.isChunkLoadError(err));
+check("without a build ID (development) no update checks run", () => upd.currentBuild() === null);
+{
+  let fetched = false;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetched = true; throw new Error("no network in this test"); };
+  const res = await upd.checkForUpdate({ force: true });
+  globalThis.fetch = realFetch;
+  check("a forced check in development asks nothing and reports 'unknown'", () => res.status === "unknown" && !fetched);
+}
+
 // ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));

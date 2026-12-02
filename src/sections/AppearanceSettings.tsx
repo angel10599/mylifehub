@@ -11,6 +11,7 @@ import { deleteCustomTheme, saveCustomTheme, setActiveTheme, updateSettings, use
 import type { BackgroundStyle, FontStyle, Palette as Pal, Theme } from "../data/types";
 import { isHex, normalizeHex, randomPastelPalette } from "../lib/color";
 import { cx, uid } from "../lib/format";
+import { registerUnsavedChanges } from "../lib/unsavedChanges";
 import { deriveDark, loadAllFonts, resolveMode } from "../theme/applyTheme";
 import { DEFAULT_STYLE, FONT_STYLES, PALETTE_FIELDS, PRESETS, findTheme } from "../theme/presets";
 import { setPreviewTheme } from "../theme/runtime";
@@ -401,6 +402,10 @@ export function AppearanceSettings() {
     setPreviewTheme(peek ?? (dirty ? draft : null));
   }, [peek, draft, dirty]);
   useEffect(() => () => setPreviewTheme(null), []);
+  // App-wide actions (e.g. "Reload MyLifeHub" after an update) ask before discarding theme edits.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => registerUnsavedChanges(() => dirtyRef.current), []);
 
   const setPal = (k: keyof Pal, v: string) => setDraft((d) => ({ ...d, palette: { ...d.palette, [k]: v } }));
   const setStyle = <K extends keyof Theme["style"]>(k: K, v: Theme["style"][K]) => setDraft((d) => ({ ...d, style: { ...d.style, [k]: v } }));

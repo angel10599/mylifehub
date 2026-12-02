@@ -1,5 +1,6 @@
 import { Trash, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { registerUnsavedChanges } from "../../lib/unsavedChanges";
 import { Modal } from "../ui/Overlay";
 import { useConfirm } from "../ui/Feedback";
 
@@ -81,6 +82,9 @@ export function FormModal({
     if (baseline.current === null) baseline.current = formFingerprint(formRef.current);
   };
   const hasUnsavedChanges = () => baseline.current !== null && baseline.current !== formFingerprint(formRef.current);
+  // App-wide actions (e.g. "Reload MyLifeHub" after an update) ask before discarding these edits.
+  // (It only reads refs, so the copy registered when the editor opened stays accurate.)
+  useEffect(() => (open ? registerUnsavedChanges(hasUnsavedChanges) : undefined), [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const requestClose = async () => {
     if (submitting || deleting || asking.current) return;
