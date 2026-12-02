@@ -1,4 +1,4 @@
-import { Blend, Check, Copy, Eraser, Eye, Moon, Palette, Pencil, Pipette, RotateCcw, Save, Shuffle, Sun, Trash, WandSparkles, X } from "lucide-react";
+import { Blend, Check, Copy, Eraser, Eye, Moon, Palette, Pencil, Pipette, RotateCcw, Save, Shuffle, Sun, Trash, TriangleAlert, WandSparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Checkbox, Range, Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
@@ -29,6 +29,7 @@ const BG_STYLES: { value: BackgroundStyle; label: string }[] = [
 function StickerDecorSection() {
   const s = useAppState();
   const toast = useToast();
+  const confirm = useConfirm();
   const sd = s.settings.stickerDecor;
   const [col, setCol] = useState<StickerCollectionId | "all">("all");
   const selectedSet = useMemo(() => new Set(sd.selected), [sd.selected]);
@@ -78,7 +79,17 @@ function StickerDecorSection() {
     toast({ title: `Picked ${picked.length} favorite stickers`, body: "Updated your global background decorations." });
   };
 
-  const clearSelection = () => {
+  const clearSelection = async () => {
+    if (
+      !(await confirm({
+        title: "Are you sure you want to remove all selected stickers?",
+        body: `The ${sd.selected.length} sticker${sd.selected.length === 1 ? "" : "s"} on your background will be removed. You can pick them again anytime.`,
+        confirmLabel: "Clear Selection",
+        icon: Eraser,
+      }))
+    ) {
+      return;
+    }
     patchDecor({ selected: [] });
     toast({ title: "Decorations cleared", body: "Removed all selected stickers from your background.", tone: "info" });
   };
@@ -394,8 +405,17 @@ export function AppearanceSettings() {
   const setPal = (k: keyof Pal, v: string) => setDraft((d) => ({ ...d, palette: { ...d.palette, [k]: v } }));
   const setStyle = <K extends keyof Theme["style"]>(k: K, v: Theme["style"][K]) => setDraft((d) => ({ ...d, style: { ...d.style, [k]: v } }));
 
+  const confirmDiscard = () =>
+    confirm({
+      title: "You have unsaved changes. Are you sure you want to discard them?",
+      body: `Your edits to "${draft.name}" haven't been saved.`,
+      confirmLabel: "Discard Changes",
+      cancelLabel: "Keep Editing",
+      icon: TriangleAlert,
+    });
+
   const load = async (t: Theme, apply = true) => {
-    if (dirty && !(await confirm({ title: "Discard your changes?", body: `Your edits to "${draft.name}" haven't been saved.`, confirmLabel: "Discard changes", tone: "default" }))) return false;
+    if (dirty && !(await confirmDiscard())) return false;
     setPeek(null);
     if (apply) setActiveTheme(t.id);
     setBase(clone(t));
@@ -441,6 +461,16 @@ export function AppearanceSettings() {
         <button
           className="btn btn-ghost"
           onClick={async () => {
+            if (
+              !(await confirm({
+                title: "Are you sure you want to reset your theme?",
+                body: "MyLifeHub switches back to the default Dreamy Blossom theme. Your saved custom themes stay.",
+                confirmLabel: "Reset Theme",
+                icon: RotateCcw,
+              }))
+            ) {
+              return;
+            }
             if (await load(PRESETS[0])) toast({ title: "Back to Dreamy Blossom", tone: "info" });
           }}
         >
@@ -473,7 +503,12 @@ export function AppearanceSettings() {
             </>
           ) : (
             <>
-              <button className="btn btn-ghost btn-sm" onClick={() => setDraft(clone(base))}>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={async () => {
+                  if (await confirmDiscard()) setDraft(clone(base));
+                }}
+              >
                 Discard
               </button>
               {isCustom && (
@@ -533,7 +568,7 @@ export function AppearanceSettings() {
                         aria-label={`Delete ${t.name}`}
                         data-tip="Delete"
                         onClick={async () => {
-                          if (await confirm({ title: `Delete "${t.name}"?`, body: on ? "You're using it now, so MyLifeHub will switch back to Dreamy Blossom." : "This theme will be removed." })) {
+                          if (await confirm({ title: "Are you sure you want to delete this theme?", body: on ? `"${t.name}" will be removed. You're using it now, so MyLifeHub will switch back to Dreamy Blossom.` : `"${t.name}" will be removed.`, confirmLabel: "Delete Theme" })) {
                             deleteCustomTheme(t.id);
                             if (draft.id === t.id) {
                               setBase(clone(PRESETS[0]));
@@ -707,7 +742,17 @@ export function AppearanceSettings() {
             </div>
             <button
               className="btn btn-ghost btn-sm mt-4"
-              onClick={() => {
+              onClick={async () => {
+                if (
+                  !(await confirm({
+                    title: "Are you sure you want to reset your settings?",
+                    body: "Glass, corner shape and sticker decorations go back to their defaults. Your colours and themes stay.",
+                    confirmLabel: "Reset Settings",
+                    icon: RotateCcw,
+                  }))
+                ) {
+                  return;
+                }
                 setDraft((d) => ({ ...d, style: { ...DEFAULT_STYLE } }));
                 updateSettings({ stickerDecor: { ...DEFAULT_STICKER_DECOR, selected: [...DEFAULT_STICKER_DECOR.selected] } });
               }}

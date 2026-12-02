@@ -195,7 +195,8 @@ const setVal = (sel, v) => ev(`(() => { const el = document.querySelector(${J(se
 const clickBtn = (text, scope = "document") => ev(`(() => { const b = [...${scope}.querySelectorAll('button')].find(b => b.textContent.replace(/\\s+/g,' ').trim().includes(${J(text)}) && !b.disabled); b?.click(); return !!b; })()`);
 const clickSel = (sel) => ev(`(() => { const el = document.querySelector(${J(sel)}); el?.click(); return !!el; })()`);
 const bodyHas = (text) => `document.body.innerText.includes(${J(text)})`;
-const dialog = `document.querySelector('[role=dialog]')`;
+// The top-most dialog: an editor (role=dialog) or a question (role=alertdialog, e.g. confirmations).
+const dialog = `[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].pop()`;
 const dialogHas = (text) => `!!${dialog} && ${dialog}.innerText.includes(${J(text)})`;
 const listHas = (text) => ev(`[...document.querySelectorAll('li')].some(li => li.innerText.includes(${J(text)}))`);
 const appState = () => ev(`import('/src/data/store.ts').then(m => JSON.parse(JSON.stringify(m.getState())))`);

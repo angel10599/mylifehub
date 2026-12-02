@@ -20,6 +20,11 @@ rules_version = '2';
 //                                   base64 payload, <= 1,000,000 chars), sizeBytes (its actual
 //                                   decoded size, <= 750,000 B), parentKind, parentId,
 //                                   createdAt, syncedAt
+//   accountDeletions/{uid}          Account deletion record: uid, status ('deleting-data' or
+//                                   'data-deleted'), startedAt, updatedAt; no personal data.
+//                                   Created by the owner to start deleting the account; it can't be
+//                                   removed or reset, and while it exists the account is locked
+//                                   (see "Account deletion" below).
 //   users/{uid}/{collection}/{id}   One document per record in tasks, events, reminders,
 //                                   savings, bills, expenses, wishlist, goals and notes:
 //                                   the record's own fields plus uid and syncedAt
@@ -40,9 +45,42 @@ service cloud.firestore {
     // Who is asking
     // ---------------------------------------------------------------
 
-    // The request comes from the signed-in owner of users/{userId}.
-    function isOwner(userId) {
+    // The request comes from the signed-in user whose id is {userId}.
+    function isSelf(userId) {
       return request.auth != null && request.auth.uid == userId;
+    }
+
+    // ---------------------------------------------------------------
+    // Account deletion (done by the owner in the app; no server needed)
+    // ---------------------------------------------------------------
+    // The owner starts deleting the account by creating accountDeletions/{uid}, which is allowed
+    // only within 5 minutes of signing in (the app asks the user to sign in again first). The
+    // record can't be removed or reset, so starting a deletion is final. From then on the account
+    // is locked: nothing under users/{uid} can be created or changed by anyone (isOwner is false),
+    // and its owner may only read and delete what's there (isDeletingOwner). Because the lock is
+    // permanent, deleting files without the usage counter during a deletion can't be used to get
+    // around the storage quota: the account can never upload again.
+
+    function deletionStarted(userId) {
+      return exists(/databases/$(database)/documents/accountDeletions/$(userId));
+    }
+
+    // The signed-in owner of users/{userId}, and the account isn't being (or hasn't been) deleted.
+    // Every create and update requires this.
+    function isOwner(userId) {
+      return isSelf(userId) && !deletionStarted(userId);
+    }
+
+    // The signed-in owner of users/{userId}, deleting the account (its deletion record exists).
+    function isDeletingOwner(userId) {
+      return isSelf(userId) && deletionStarted(userId);
+    }
+
+    // Signed in (or re-authenticated) within the last 5 minutes, by the sign-in time in the
+    // verified ID token. A stolen long-lived session can't start a deletion.
+    function signedInRecently() {
+      return request.auth.token.auth_time is number
+        && request.time.toMillis() - request.auth.token.auth_time * 1000 <= 300000;
     }
 
     // A server timestamp set by this very write (serverTimestamp() in the app),
@@ -557,24 +595,24 @@ service cloud.firestore {
 
     match /users/{userId} {
       // Written on every sign-in: created the first time, merged afterwards.
-      allow read: if isOwner(userId);
+      allow read: if isSelf(userId);
       allow create: if isOwner(userId) && isProfile(request.resource.data, userId)
                     && isServerTime(request.resource.data.createdAt);
       allow update: if isOwner(userId) && isProfile(request.resource.data, userId)
                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'createdAt']);
-      // The app never deletes profiles.
-      allow delete: if false;
+      // Deleted only as part of deleting the account.
+      allow delete: if isDeletingOwner(userId);
 
       match /appData/workspace {
-        allow read: if isOwner(userId);
+        allow read: if isSelf(userId);
         allow create, update: if isOwner(userId)
                               && isWorkspace(request.resource.data, userId);
-        // The app never deletes the workspace.
-        allow delete: if false;
+        // Deleted only as part of deleting the account.
+        allow delete: if isDeletingOwner(userId);
       }
 
       match /appData/storage {
-        allow read: if isOwner(userId);
+        allow read: if isSelf(userId);
         allow create: if isOwner(userId)
                       && isStorageQuotaDoc(request.resource.data, userId)
                       && isStorageQuotaCreate(request.resource.data, userId);
@@ -582,12 +620,12 @@ service cloud.firestore {
                       && isStorageQuotaDoc(request.resource.data, userId)
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid'])
                       && isStorageQuotaUpdate(request.resource.data, resource.data, userId);
-        // The app never deletes the storage quota ledger.
-        allow delete: if false;
+        // Deleted only as part of deleting the account (the account can't upload again then).
+        allow delete: if isDeletingOwner(userId);
       }
 
       match /files/{fileId} {
-        allow read: if isOwner(userId);
+        allow read: if isSelf(userId);
         allow create: if isOwner(userId)
                       && isUserFile(request.resource.data, userId, fileId)
                       && isStorageAfterOp(userId, 'create', fileId);
@@ -595,28 +633,29 @@ service cloud.firestore {
                       && isUserFile(request.resource.data, userId, fileId)
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt'])
                       && isStorageAfterOp(userId, 'replace', fileId);
-        allow delete: if isOwner(userId)
-                      && isStorageBeforeAndAfterOp(userId, 'delete', fileId);
+        allow delete: if (isOwner(userId) && isStorageBeforeAndAfterOp(userId, 'delete', fileId))
+                      || isDeletingOwner(userId);
       }
 
       // Records. Deleting needs only ownership of the path, so removing a record that
-      // never reached the server (nothing to inspect) doesn't fail the upload batch.
+      // never reached the server (nothing to inspect) doesn't fail the upload batch; it's also how
+      // the owner removes them while deleting the account. Creating and changing need isOwner.
       match /tasks/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create: if isOwner(userId) && isTask(request.resource.data, userId, docId);
         allow update: if isOwner(userId) && isTask(request.resource.data, userId, docId)
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /events/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create, update: if isOwner(userId) && isEvent(request.resource.data, userId, docId);
       }
       match /reminders/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create, update: if isOwner(userId) && isReminder(request.resource.data, userId, docId);
       }
       match /savings/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create: if isOwner(userId)
                       && isSavingsGoal(request.resource.data, userId, docId)
                       && isOptImageCreate(request.resource.data, 'image');
@@ -626,15 +665,15 @@ service cloud.firestore {
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /bills/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create, update: if isOwner(userId) && isBill(request.resource.data, userId, docId);
       }
       match /expenses/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create, update: if isOwner(userId) && isExpense(request.resource.data, userId, docId);
       }
       match /wishlist/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create: if isOwner(userId)
                       && isWishItem(request.resource.data, userId, docId)
                       && isOptImageCreate(request.resource.data, 'image');
@@ -644,7 +683,7 @@ service cloud.firestore {
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /goals/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create: if isOwner(userId)
                       && isGoal(request.resource.data, userId, docId)
                       && isOptImageCreate(request.resource.data, 'image');
@@ -654,11 +693,33 @@ service cloud.firestore {
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
       match /notes/{docId} {
-        allow read, delete: if isOwner(userId);
+        allow read, delete: if isSelf(userId);
         allow create: if isOwner(userId) && isNote(request.resource.data, userId, docId);
         allow update: if isOwner(userId) && isNote(request.resource.data, userId, docId)
                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'id', 'createdAt']);
       }
+    }
+
+    // Account deletion records (see "Account deletion" above). The owner reads it to finish an
+    // interrupted deletion. Created only by the owner, recently signed in, in its starting state
+    // with server times; it can only move forward to 'data-deleted' (the app sets this after
+    // checking that every document is gone) and can never be deleted.
+    match /accountDeletions/{userId} {
+      allow read: if isSelf(userId);
+      allow create: if isSelf(userId)
+                    && signedInRecently()
+                    && request.resource.data.keys().hasOnly(['uid', 'status', 'startedAt', 'updatedAt'])
+                    && request.resource.data.keys().hasAll(['uid', 'status', 'startedAt', 'updatedAt'])
+                    && request.resource.data.uid == userId
+                    && request.resource.data.status == 'deleting-data'
+                    && request.resource.data.startedAt == request.time
+                    && request.resource.data.updatedAt == request.time;
+      allow update: if isSelf(userId)
+                    && resource.data.status == 'deleting-data'
+                    && request.resource.data.status == 'data-deleted'
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+                    && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
     }
 
     // Everything else is denied, including any other collection under users/{uid}.

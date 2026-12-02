@@ -47,6 +47,8 @@ export function Modal({
   wide,
   icon: Icon,
   accent,
+  role = "dialog",
+  describedBy,
 }: {
   open: boolean;
   onClose: () => void;
@@ -57,6 +59,10 @@ export function Modal({
   wide?: boolean;
   icon?: LucideIcon;
   accent?: string;
+  /** "alertdialog" for questions that need an answer (confirmations). */
+  role?: "dialog" | "alertdialog";
+  /** Id of the element that explains the dialog (read out with the title). */
+  describedBy?: string;
 }) {
   const { mounted, closing } = usePresence(open, 210);
   const ref = useRef<HTMLDivElement>(null);
@@ -115,9 +121,10 @@ export function Modal({
       <div className={cx("scrim", closing && "closing")} onClick={onClose} />
       <div
         ref={ref}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={describedBy}
         tabIndex={-1}
         className={cx("modal glass-strong", wide && "wide", closing && "closing")}
       >

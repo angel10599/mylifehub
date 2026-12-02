@@ -87,7 +87,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
                 icon: Trash,
                 danger: true,
                 onSelect: async () => {
-                  if (await confirm({ title: "Delete this item?", body: `"${w.name}" will be taken off your wishlist.` })) {
+                  if (await confirm({ title: "Are you sure you want to remove this item from your wishlist?", body: `"${w.name}" will be taken off your wishlist.`, confirmLabel: "Remove Item" })) {
                     remove("wishlist", w.id);
                     toast({ title: "Deleted from wishlist", tone: "info" });
                   }

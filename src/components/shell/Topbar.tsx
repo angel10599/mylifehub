@@ -28,6 +28,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
+import { useConfirmedLogout } from "../../auth/useConfirmedLogout";
 import { ALARM_STATUS_META } from "../../data/alarms";
 import { clearAlarmHistory, clearNotifs, markNotifRead, useAppState, useSyncStatus } from "../../data/store";
 import type { AppNotification, NotifKind } from "../../data/types";
@@ -386,7 +387,7 @@ function NotificationCenter() {
               className="btn btn-ghost btn-sm"
               disabled={!list.length}
               onClick={async () => {
-                if (await confirm({ title: "Clear all notifications?", body: "Past alarm history will be cleared, and derived reminders will return only if still active.", confirmLabel: "Clear all" })) {
+                if (await confirm({ title: "Are you sure you want to clear all notifications?", body: "Past alarm history will be cleared, and derived reminders will return only if still active.", confirmLabel: "Clear All" })) {
                   clearNotifs(list.map((n) => n.id));
                   clearAlarmHistory();
                 }
@@ -427,7 +428,8 @@ interface AccountItem {
 
 function AccountMenu() {
   const s = useAppState();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
+  const confirmedLogout = useConfirmedLogout();
   const nav = useNavigate();
   const toast = useToast();
   const ref = useRef<HTMLButtonElement>(null);
@@ -444,7 +446,7 @@ function AccountMenu() {
     if (signingOut) return;
     setSigningOut(true);
     try {
-      await logout();
+      if (!(await confirmedLogout())) return;
       nav("/login", { replace: true });
       toast({ title: "Signed out", body: "Your data is safely saved in your account.", tone: "info" });
     } catch {

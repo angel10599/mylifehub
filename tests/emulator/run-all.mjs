@@ -15,6 +15,7 @@ const suites = [
   ["Storage quota (5 MiB, actual image bytes): rules & bypass prevention", "tests/storage-quota-emulator.mjs"],
   ["Storage quota SDK transactions & concurrency", "tests/emulator/storage-quota-sdk.mjs"],
   ["Storage lifecycle: replace, delete, Clear All, import/export, offline, orphans, reconcile", "tests/emulator/storage-lifecycle.mjs"],
+  ["Account deletion (Spark plan): rules, lock, interruption and resume, cleanup", "tests/emulator/account-deletion.mjs"],
 ];
 const results = [];
 for (const [name, file] of suites) {

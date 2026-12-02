@@ -5,13 +5,14 @@ import { useEditor } from "../components/forms/EditorContext";
 import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Checkbox, Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
+import { deleteQuestion, markUnpaidQuestion } from "../components/ui/confirmations";
 import { EmptyState, IconBadge, Tag } from "../components/ui/Misc";
 import { Menu } from "../components/ui/Overlay";
 import { Countdown } from "../components/widgets/shared";
 import { AGENDA_KINDS, agendaItems, pastAgendaItems, type AgendaItem, type AgendaKind } from "../data/agenda";
 import { PRIORITY } from "../data/meta";
 import { ACTION_LABEL, completionLabel } from "../data/options";
-import { patch, payBill, remove, reopenBill, setTaskCompleted, toggleTask, useAppState } from "../data/store";
+import { getState, patch, payBill, remove, reopenBill, setTaskCompleted, toggleTask, useAppState } from "../data/store";
 import { formatDate, formatTime, fromISO, relativeDay, todayISO } from "../lib/date";
 import { cx } from "../lib/format";
 
@@ -58,7 +59,7 @@ export function AgendaRow({ it, today, onOpen, showDate }: { it: AgendaItem; tod
   const { togglePurchased } = useWishPurchase();
   const isDone = Boolean(it.done);
 
-  const toggleCompletion = () => {
+  const toggleCompletion = async () => {
     if (it.kind === "task") {
       const r = toggleTask(it.refId);
       toast({
@@ -71,6 +72,7 @@ export function AgendaRow({ it, today, onOpen, showDate }: { it: AgendaItem; tod
       toast({ title: isDone ? "Reminder reopened" : "Reminder done", body: it.title });
     } else if (it.kind === "bill") {
       if (isDone) {
+        if (!(await confirm(markUnpaidQuestion(getState().bills.find((b) => b.id === it.refId))))) return;
         reopenBill(it.refId);
         toast({ title: `${it.title} marked unpaid`, tone: "info" });
       } else {
@@ -154,7 +156,7 @@ export function AgendaRow({ it, today, onOpen, showDate }: { it: AgendaItem; tod
               icon: Trash,
               danger: true,
               onSelect: async () => {
-                if (await confirm({ title: `Delete "${it.title}"?`, body: "This scheduled item will be removed." })) {
+                if (await confirm(deleteQuestion(it.kind, it.title))) {
                   remove(KIND_STORE[it.kind], it.refId);
                   toast({ title: "Scheduled item deleted", tone: "info" });
                 }

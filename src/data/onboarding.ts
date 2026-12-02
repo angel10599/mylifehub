@@ -149,6 +149,15 @@ export function loadOnboardingDraft(uid: string): OnboardingProfile | null {
   }
 }
 
+/** Removes the saved onboarding answers of one account from this browser. */
+export function clearOnboardingDraft(uid: string): void {
+  try {
+    localStorage.removeItem(`${ONBOARDING_DRAFT_PREFIX}${uid}`);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export function saveOnboardingDraft(uid: string, profile: OnboardingProfile): void {
   try {
     localStorage.setItem(`${ONBOARDING_DRAFT_PREFIX}${uid}`, JSON.stringify(profile));

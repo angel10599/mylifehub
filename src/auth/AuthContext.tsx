@@ -15,22 +15,34 @@ import {
   type AuthCredential,
   type User,
 } from "firebase/auth";
+import { clearIndexedDbPersistence, terminate } from "firebase/firestore";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { saveUserOnboarding, syncUserProfile } from "../data/firestoreSync";
-import { saveOnboardingDraft } from "../data/onboarding";
 import {
+  AccountDeletionError,
+  ACCOUNT_DELETED_PARAM,
+  deleteAccountCompletely,
+  reauthenticateForDeletion,
+  type DeletionStep,
+  type ReauthMethod,
+} from "../data/accountDeletion";
+import { saveUserOnboarding, syncUserProfile } from "../data/firestoreSync";
+import { clearOnboardingDraft, saveOnboardingDraft } from "../data/onboarding";
+import {
+  AccountDeletionPendingError,
   applyOnboardingPreferences,
   bindAuthenticatedUser,
   clearAuthenticatedSession,
   describeLoadError,
   flushCloudSync,
+  forgetAccountLocally,
+  suspendForAccountDeletion,
   getStorageError,
   initializeNewWorkspace,
   isWorkspacePending,
   StaleSessionError,
 } from "../data/store";
 import type { OnboardingProfile } from "../data/types";
-import { auth, googleProvider, isFirebaseConfigured, missingFirebaseEnvKeys } from "../lib/firebase";
+import { auth, db, googleProvider, isFirebaseConfigured, missingFirebaseEnvKeys } from "../lib/firebase";
 
 const REMEMBERED_EMAIL_KEY = "mylifehub:rememberedEmail";
 
@@ -100,8 +112,10 @@ function saveRememberedEmail(email: string, remember: boolean) {
  * - initializing: creating the workspace after onboarding
  * - ready: the account's own workspace is loaded
  * - error: loading or setup failed (see `workspaceError`); nothing is shown or saved until Retry
+ * - deletion-pending: the account's deletion started but didn't finish; its data is locked until
+ *   the user finishes deleting it
  */
-export type WorkspacePhase = "idle" | "loading" | "setup" | "initializing" | "ready" | "error";
+export type WorkspacePhase = "idle" | "loading" | "setup" | "initializing" | "ready" | "error" | "deletion-pending";
 export type LoadingReason = "sign-in" | "switch" | "restore";
 
 interface AuthContextValue {
@@ -131,6 +145,16 @@ interface AuthContextValue {
   saveOnboardingProgress: (profile: OnboardingProfile) => void;
   completeOnboarding: (profile: OnboardingProfile, options?: { preserveExistingFinancial?: boolean }) => Promise<void>;
   logout: () => Promise<void>;
+  /** Confirms it's really the signed-in owner (password or Google) right before deleting the account. */
+  reauthenticate: (method: ReauthMethod, password?: string) => Promise<void>;
+  /**
+   * Permanently deletes the signed-in account: all its data (verified gone), then this device's
+   * copy, then the sign-in account; then opens the sign-in page. Throws AccountDeletionError if
+   * any step didn't complete (never reports success otherwise). Resumes an unfinished deletion.
+   */
+  deleteAccount: (onProgress?: (step: DeletionStep) => void) => Promise<void>;
+  /** Why the last account deletion didn't finish (shown on the "finish deleting" screen). */
+  deletionError: string | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -144,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [onboarding, setOnboarding] = useState<OnboardingProfile | null>(null);
   const [hadExistingWorkspace, setHadExistingWorkspace] = useState<boolean>(false);
   const [hasPendingGoogleLink, setHasPendingGoogleLink] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
   const pendingCredentialRef = useRef<AuthCredential | null>(null);
   /**
    * Bumped on every sign-in, sign-out and account switch. A load or setup applies its result
@@ -165,6 +190,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPhase(res.workspaceReady ? "ready" : "setup");
     } catch (err) {
       if (generation !== generationRef.current || err instanceof StaleSessionError) return;
+      if (err instanceof AccountDeletionPendingError) {
+        setWorkspaceError(null);
+        setPhase("deletion-pending");
+        return;
+      }
       setWorkspaceError(describeLoadError(err));
       setPhase("error");
     }
@@ -389,6 +419,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await signOut(firebaseAuth);
   }, [ensureConfigured]);
 
+  const reauthenticate = useCallback(
+    async (method: ReauthMethod, password?: string) => {
+      const firebaseAuth = ensureConfigured();
+      const current = firebaseAuth.currentUser;
+      if (!current) throw new AccountDeletionError("signed-out", "You're signed out. Sign in again to delete your account.");
+      await reauthenticateForDeletion(current, method, password);
+    },
+    [ensureConfigured],
+  );
+
+  const deleteAccount = useCallback(
+    async (onProgress?: (step: DeletionStep) => void) => {
+      const firebaseAuth = ensureConfigured();
+      const current = firebaseAuth.currentUser;
+      if (!current) throw new AccountDeletionError("signed-out", "You're signed out. Sign in again to delete your account.");
+      const { uid, email } = current;
+      let locked = false;
+      setDeletionError(null);
+      try {
+        await deleteAccountCompletely(current, {
+          onProgress,
+          // From here the account can't be changed: stop syncing and ignore any load in flight.
+          onLocked: () => {
+            locked = true;
+            generationRef.current += 1;
+            suspendForAccountDeletion();
+          },
+          // All data is verified gone: forget the account on this device before its sign-in goes.
+          beforeSignInDeletion: () => {
+            forgetAccountLocally(uid);
+            clearOnboardingDraft(uid);
+            try {
+              if (email && localStorage.getItem(REMEMBERED_EMAIL_KEY)?.toLowerCase() === email.toLowerCase()) {
+                localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+              }
+            } catch {
+              /* ignore storage errors */
+            }
+          },
+        });
+      } catch (err) {
+        // Started but unfinished: the account is locked; the app offers to finish it.
+        if (locked && firebaseAuth.currentUser?.uid === uid) {
+          setDeletionError(err instanceof Error ? err.message : "The deletion didn't finish.");
+          setPhase("deletion-pending");
+        }
+        throw err;
+      }
+      // Deleted (deleting the sign-in account also signed it out). Clear the offline Firestore
+      // cache and start over from the sign-in page, with nothing of the account in memory.
+      try {
+        await signOut(firebaseAuth);
+      } catch {
+        /* already signed out */
+      }
+      if (db) {
+        try {
+          await terminate(db);
+          await clearIndexedDbPersistence(db);
+        } catch {
+          /* another open tab still uses the cache; it's cleared when that tab is closed and reopened */
+        }
+      }
+      window.location.replace(`/login?${ACCOUNT_DELETED_PARAM}=1`);
+    },
+    [ensureConfigured],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -413,6 +511,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       saveOnboardingProgress,
       completeOnboarding,
       logout,
+      reauthenticate,
+      deleteAccount,
+      deletionError,
     }),
     [
       user,
@@ -433,6 +534,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       saveOnboardingProgress,
       completeOnboarding,
       logout,
+      reauthenticate,
+      deleteAccount,
+      deletionError,
     ],
   );
 

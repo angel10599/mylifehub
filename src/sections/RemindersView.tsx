@@ -83,7 +83,7 @@ export function ReminderCard({ r, today }: { r: Reminder; today: string }) {
               icon: Trash,
               danger: true,
               onSelect: async () => {
-                if (await confirm({ title: "Delete this reminder?", body: `You won't get heads-ups for "${r.title}" anymore.` })) {
+                if (await confirm({ title: "Are you sure you want to delete this reminder?", body: `You won't get heads-ups for "${r.title}" anymore.`, confirmLabel: "Delete Reminder" })) {
                   remove("reminders", r.id);
                   toast({ title: "Reminder deleted", tone: "info" });
                 }

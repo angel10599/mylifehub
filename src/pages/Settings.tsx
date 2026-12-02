@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash,
+  TriangleAlert,
   Upload,
   Volume2,
   type LucideIcon,
@@ -26,9 +27,12 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { formatAuthError, useAuth } from "../auth/AuthContext";
+import { useConfirmedLogout } from "../auth/useConfirmedLogout";
+import { DangerZone } from "../components/account/DeleteAccount";
 import { NOTIF_KIND_LABEL } from "../components/shell/nav";
 import { Field, MoneyInput, Range, Segmented, SwitchRow, parseMoney } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
+import { RESET_LAYOUT_QUESTION } from "../components/ui/confirmations";
 import { PageHeader } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
 import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
@@ -104,7 +108,8 @@ function Card({ title, description, children }: { title: string; description?: s
 
 function General() {
   const st = useAppState().settings;
-  const { user, onboarding, linkGoogleAccount, logout } = useAuth();
+  const { user, onboarding, linkGoogleAccount } = useAuth();
+  const confirmedLogout = useConfirmedLogout();
   const nav = useNavigate();
   const toast = useToast();
   const [name, setName] = useState(st.name);
@@ -262,10 +267,10 @@ function General() {
                 className="btn btn-sm"
                 disabled={signingOut}
                 onClick={async () => {
+                  if (signingOut) return;
                   setSigningOut(true);
                   try {
-                    await logout();
-                    nav("/login", { replace: true });
+                    if (await confirmedLogout()) nav("/login", { replace: true });
                   } catch {
                     toast({ title: "Couldn't sign out", body: "Please try again.", tone: "error" });
                   } finally {
@@ -279,6 +284,7 @@ function General() {
           </div>
         </Card>
       )}
+      <DangerZone />
     </div>
   );
 }
@@ -286,6 +292,7 @@ function General() {
 function Layout() {
   const st = useAppState().settings;
   const toast = useToast();
+  const confirm = useConfirm();
   const { order, hidden } = st.dashboard;
   const save = (o: WidgetId[], h: WidgetId[]) => updateSettings({ dashboard: { order: o, hidden: h } });
   const move = (i: number, d: number) => {
@@ -322,7 +329,14 @@ function Layout() {
           })}
         </ul>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button className="btn btn-ghost btn-sm" onClick={() => (save([...DEFAULT_WIDGETS], []), toast({ title: "Home layout reset" }))}>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={async () => {
+              if (!(await confirm(RESET_LAYOUT_QUESTION))) return;
+              save([...DEFAULT_WIDGETS], []);
+              toast({ title: "Home layout reset" });
+            }}
+          >
             <RotateCcw size={14} /> Reset layout
           </button>
           <Link to="/" className="btn btn-tint btn-sm">
@@ -641,6 +655,15 @@ function Data() {
                   className="btn btn-ghost btn-sm"
                   disabled={cleaningUp}
                   onClick={async () => {
+                    if (
+                      !(await confirm({
+                        title: "Are you sure you want to remove unlinked images?",
+                        body: `${breakdown.unlinkedCount} image${breakdown.unlinkedCount === 1 ? "" : "s"} that no item uses will be deleted from cloud storage. Images uploaded in the last 10 minutes are kept in case another device still needs them.`,
+                        confirmLabel: "Remove Images",
+                      }))
+                    ) {
+                      return;
+                    }
                     setCleaningUp(true);
                     try {
                       const res = await sweepUnlinkedFiles(MANUAL_CLEANUP_GRACE_MS);
@@ -711,9 +734,9 @@ function Data() {
                     onClick={async () => {
                       if (
                         !(await confirm({
-                          title: "Delete uploaded image?",
+                          title: "Are you sure you want to delete this image?",
                           body: `"${file.name}" (${formatFileSize(file.sizeBytes)}) will be removed from cloud storage and detached from its ${PARENT_KIND_LABEL[file.parentKind].toLowerCase()} item.`,
-                          confirmLabel: "Delete image",
+                          confirmLabel: "Delete Image",
                         }))
                       ) {
                         return;
@@ -765,10 +788,10 @@ function Data() {
               onClick={async () => {
                 if (
                   !(await confirm({
-                    title: "Import pre-login browser data?",
-                    body: "This replaces your current cloud workspace with the local data found in this browser while keeping the original local copy intact.",
-                    confirmLabel: "Import data",
-                    tone: "default",
+                    title: "Are you sure you want to import this browser's data?",
+                    body: "This replaces your current cloud workspace with the local data found in this browser. The original local copy is kept.",
+                    confirmLabel: "Import Data",
+                    icon: TriangleAlert,
                   }))
                 ) {
                   return;
@@ -843,7 +866,7 @@ function Data() {
                 const f = e.target.files?.[0];
                 e.target.value = "";
                 if (!f) return;
-                if (!(await confirm({ title: "Replace everything with this backup?", body: "Your current tasks, savings, notes and settings will be replaced by the ones in the file.", confirmLabel: "Restore backup", tone: "default" }))) return;
+                if (!(await confirm({ title: "Are you sure you want to replace everything with this backup?", body: "Your current tasks, savings, notes and settings will be replaced by the ones in the file.", confirmLabel: "Restore Backup", icon: TriangleAlert }))) return;
                 setBusyAction(true);
                 try {
                   const err = await importData(await f.text());
@@ -860,7 +883,7 @@ function Data() {
             className="btn"
             disabled={busyAction}
             onClick={async () => {
-              if (await confirm({ title: "Load the sample data?", body: "Your current items will be replaced with the example tasks, bills and savings. Uploaded images are cleared and your theme and settings stay.", confirmLabel: "Load sample data", tone: "default" })) {
+              if (await confirm({ title: "Are you sure you want to replace your items with sample data?", body: "Your current items will be replaced with the example tasks, bills and savings. Uploaded images are cleared and your theme and settings stay.", confirmLabel: "Load Sample Data", icon: TriangleAlert })) {
                 setBusyAction(true);
                 try {
                   const waiting = await resetToSample();
@@ -879,7 +902,7 @@ function Data() {
             className="btn btn-danger"
             disabled={busyAction}
             onClick={async () => {
-              if (await confirm({ title: "Start fresh?", body: "Every task, event, reminder, bill, savings goal, wishlist item, goal, uploaded image and note will be deleted. Your theme and settings stay. Download a backup first if you might want them back.", confirmLabel: "Delete everything" })) {
+              if (await confirm({ title: "Are you sure you want to delete all your data?", body: "Every task, event, reminder, bill, savings goal, wishlist item, goal, uploaded image and note will be deleted. Your theme and settings stay. Download a backup first if you might want them back.", confirmLabel: "Delete Everything" })) {
                 setBusyAction(true);
                 try {
                   const waiting = await clearAllData();

@@ -53,7 +53,7 @@ function NoteCard({ n, i }: { n: Note; i: number }) {
               icon: Trash,
               danger: true,
               onSelect: async () => {
-                if (await confirm({ title: "Delete this note?", body: `"${n.title}" will be removed for good.` })) {
+                if (await confirm({ title: "Are you sure you want to delete this note?", body: `"${n.title}" will be removed for good.`, confirmLabel: "Delete Note" })) {
                   remove("notes", n.id);
                   toast({ title: "Note deleted", tone: "info" });
                 }

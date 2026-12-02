@@ -22,13 +22,14 @@ import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Flower } from "../components/illustrations/Shapes";
 import { Checkbox } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
+import { deleteQuestion, markUnpaidQuestion } from "../components/ui/confirmations";
 import { EmptyState, ExpandableText, IconBadge, PageHeader, Tag } from "../components/ui/Misc";
 import { Menu, Select } from "../components/ui/Overlay";
 import { ProgressBar, ProgressRing } from "../components/ui/Progress";
 import { formatShortOffset, resolveEventReminder, resolveTaskReminder } from "../data/alarms";
 import { BILL_CATS, EVENT_CATS, HUE, REMINDER_CATS, TASK_CATS, WISH_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, LIST_STATUS_LABEL, SORT_ICON, SORT_LABEL, completionLabel, metaOptions, withAll, withCounts } from "../data/options";
-import { patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
+import { getState, patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
 import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
 import type { BillCategory, EventCategory, ReminderCategory, Task, TaskCategory, WishCategory } from "../data/types";
 import { addDays, compareDeadlines, formatDate, formatLong, formatTime, relativeDay, todayISO } from "../lib/date";
@@ -137,7 +138,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
     }
   };
 
-  const toggleCompletion = () => {
+  const toggleCompletion = async () => {
     if (e.kind === "task") {
       const r = toggleTask(e.refId);
       if (r.completed) {
@@ -154,6 +155,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
       toast({ title: e.completed ? "Reminder reopened" : "Reminder done", body: e.title });
     } else if (e.kind === "bill") {
       if (e.completed) {
+        if (!(await confirm(markUnpaidQuestion(getState().bills.find((b) => b.id === e.refId))))) return;
         reopenBill(e.refId);
         toast({ title: `${e.title} marked unpaid`, tone: "info" });
       } else {
@@ -256,7 +258,7 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
             icon: Trash,
             danger: true,
             onSelect: async () => {
-              if (await confirm({ title: `Delete "${e.title}"?`, body: "This item will be removed for good." })) {
+              if (await confirm(deleteQuestion(e.kind === "wish" ? "wish" : e.kind, e.title))) {
                 remove(storeName, e.refId);
                 toast({ title: "Item deleted", tone: "info" });
               }
@@ -670,7 +672,7 @@ export default function Tasks() {
               <button
                 className="btn btn-ghost btn-sm mt-4 w-full"
                 onClick={async () => {
-                  if (await confirm({ title: `Clear ${completedTaskCount} completed tasks?`, body: "They'll be removed from your list. Open tasks stay.", confirmLabel: "Clear completed" })) {
+                  if (await confirm({ title: "Are you sure you want to remove all completed tasks?", body: `${completedTaskCount} completed task${completedTaskCount === 1 ? "" : "s"} will be removed from your list. Open tasks stay.`, confirmLabel: "Remove Completed Tasks" })) {
                     setState((st) => ({ ...st, tasks: st.tasks.filter((t) => !t.completed) }));
                     toast({ title: "Completed tasks cleared", tone: "info" });
                   }

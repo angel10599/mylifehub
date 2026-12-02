@@ -1,5 +1,5 @@
-import { CircleCheck, CircleExclamationPoint, Info, Sparkles, Trash, X } from "lucide-react";
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { CircleCheck, CircleExclamationPoint, Info, Sparkles, Trash, X, type LucideIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cx, uid } from "../../lib/format";
 import { Modal } from "./Overlay";
@@ -92,35 +92,66 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 /* Confirm dialog                                                      */
 /* ------------------------------------------------------------------ */
 
-interface ConfirmInput {
+/**
+ * One confirmation dialog for the whole app. Ask before anything significant (deleting, resetting,
+ * replacing data, logging out, discarding edits); never for navigation or viewing.
+ *
+ *   if (await confirm({ title: "Are you sure you want to delete this task?", body: "…",
+ *                       confirmLabel: "Delete Task" })) remove("tasks", id);
+ *
+ * - Resolves true only when the user presses the confirm button; Cancel, Escape, the close button
+ *   and the backdrop all resolve false, so the action never runs.
+ * - Cancel is focused first (the safe default). Destructive actions ("danger", the default) get
+ *   the warning colours; others ("default") a normal primary button.
+ * - Each question resolves exactly once: repeated clicks are ignored, and a new question asked
+ *   while one is open counts as a cancel of the earlier one.
+ */
+export interface ConfirmInput {
+  /** The question, e.g. "Are you sure you want to delete this task?" */
   title: string;
-  body?: string;
+  /** What will happen (and what won't), in plain words. */
+  body?: ReactNode;
+  /** The specific action, e.g. "Delete Task" or "Log Out". */
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: "danger" | "default";
+  /** Icon next to the title (a bin for deletions by default). */
+  icon?: LucideIcon;
 }
+type PendingConfirm = ConfirmInput & { resolve: (v: boolean) => void };
+
 const ConfirmCtx = createContext<(c: ConfirmInput) => Promise<boolean>>(async () => false);
 export const useConfirm = () => useContext(ConfirmCtx);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const [req, setReq] = useState<(ConfirmInput & { resolve: (v: boolean) => void }) | null>(null);
+  const [req, setReq] = useState<PendingConfirm | null>(null);
   const [open, setOpen] = useState(false);
+  /** The question still waiting for an answer (null once answered). */
+  const pending = useRef<PendingConfirm | null>(null);
+  const bodyId = useId();
 
   const confirm = useCallback(
     (c: ConfirmInput) =>
       new Promise<boolean>((resolve) => {
-        setReq({ ...c, resolve });
+        pending.current?.resolve(false);
+        const next: PendingConfirm = { ...c, resolve };
+        pending.current = next;
+        setReq(next);
         setOpen(true);
       }),
     [],
   );
 
   const finish = (v: boolean) => {
-    req?.resolve(v);
+    const current = pending.current;
+    if (!current) return; // already answered (double click, or clicked while closing)
+    pending.current = null;
     setOpen(false);
+    current.resolve(v);
   };
 
   const danger = (req?.tone ?? "danger") === "danger";
+  const Icon = req?.icon ?? (danger ? Trash : Info);
   return (
     <ConfirmCtx.Provider value={confirm}>
       {children}
@@ -128,20 +159,26 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         open={open}
         onClose={() => finish(false)}
         title={req?.title ?? ""}
-        icon={danger ? Trash : Info}
+        icon={Icon}
         accent={danger ? "#f08a8a" : undefined}
+        role="alertdialog"
+        describedBy={req?.body ? bodyId : undefined}
         footer={
           <>
-            <button className="btn btn-ghost" onClick={() => finish(false)}>
-              {req?.cancelLabel ?? "Keep it"}
+            <button type="button" className="btn btn-ghost" onClick={() => finish(false)} disabled={!open} data-autofocus>
+              {req?.cancelLabel ?? "Cancel"}
             </button>
-            <button className={cx("btn", danger ? "btn-danger" : "btn-primary")} onClick={() => finish(true)} data-autofocus>
-              {req?.confirmLabel ?? "Delete"}
+            <button type="button" className={cx("btn", danger ? "btn-danger" : "btn-primary")} onClick={() => finish(true)} disabled={!open}>
+              {req?.confirmLabel ?? "Confirm"}
             </button>
           </>
         }
       >
-        {req?.body && <p className="text-soft measure">{req.body}</p>}
+        {req?.body && (
+          <div id={bodyId} className="text-soft measure">
+            {typeof req.body === "string" ? <p>{req.body}</p> : req.body}
+          </div>
+        )}
       </Modal>
     </ConfirmCtx.Provider>
   );

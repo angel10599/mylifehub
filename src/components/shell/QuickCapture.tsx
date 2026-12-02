@@ -39,6 +39,7 @@ export function addCaptures(lines: string[]) {
 function CaptureRow({ c }: { c: Capture }) {
   const edit = useEditor();
   const toast = useToast();
+  const confirm = useConfirm();
   const s = suggest(c.text);
   const move = (target: (typeof TARGETS)[number]) =>
     edit(target.kind, {
@@ -68,7 +69,8 @@ function CaptureRow({ c }: { c: Capture }) {
         <button
           className="btn btn-ghost btn-icon btn-sm"
           aria-label={`Delete "${c.text}"`}
-          onClick={() => {
+          onClick={async () => {
+            if (!(await confirm({ title: "Are you sure you want to delete this captured item?", body: `"${c.text}" will be removed without being moved anywhere.`, confirmLabel: "Delete Item" }))) return;
             remove("captures", c.id);
             toast({ title: "Deleted", tone: "info", action: { label: "Undo", onClick: () => upsert("captures", c) } });
           }}
@@ -115,7 +117,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
               <button
                 className="btn btn-ghost btn-sm"
                 onClick={async () => {
-                  if (await confirm({ title: "Clear everything you've captured?", body: `All ${s.captures.length} items will be deleted without being moved anywhere.`, confirmLabel: "Clear all" })) {
+                  if (await confirm({ title: "Are you sure you want to clear everything you've captured?", body: `All ${s.captures.length} items will be deleted without being moved anywhere.`, confirmLabel: "Clear All" })) {
                     setState((st) => ({ ...st, captures: [] }));
                     toast({ title: "Quick capture cleared", tone: "info" });
                   }

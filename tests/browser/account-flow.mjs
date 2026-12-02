@@ -215,6 +215,9 @@ async function logout() {
   await ev(`document.querySelector('.nav-avatar')?.click(), true`);
   await sleep(300);
   await clickBtn("Log out");
+  // Logging out asks first; confirm in the dialog.
+  await waitFor(`!!document.querySelector('[role=alertdialog]')`, 8000);
+  await clickBtn("Log Out", `document.querySelector('[role=alertdialog]')`);
   await waitFor(`location.pathname === '/login' && !!document.querySelector('#auth-email')`, 15000);
 }
 /** Samples the screen while something loads, to catch any moment another account's data shows. */

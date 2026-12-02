@@ -25,7 +25,8 @@ import sunSticker from "../../IMAGE/STICKER BACKGROUND/new/mylifehub_sun.png";
 import { useEditor } from "../components/forms/EditorContext";
 import { Flower, MoodFace, Sparkle } from "../components/illustrations/Shapes";
 import { Checkbox } from "../components/ui/Controls";
-import { useToast } from "../components/ui/Feedback";
+import { useConfirm, useToast } from "../components/ui/Feedback";
+import { RESET_LAYOUT_QUESTION } from "../components/ui/confirmations";
 import { EmptyState, IconBadge, SoftImage, Tag } from "../components/ui/Misc";
 import { Jar, ProgressBar, ProgressRing } from "../components/ui/Progress";
 import { Countdown, WishArt } from "../components/widgets/shared";
@@ -1142,6 +1143,7 @@ function WidgetSlot({
 export default function Dashboard() {
   const s = useAppState();
   const toast = useToast();
+  const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
@@ -1170,7 +1172,8 @@ export default function Dashboard() {
         {editing && (
           <button
             className="btn btn-ghost btn-sm"
-            onClick={() => {
+            onClick={async () => {
+              if (!(await confirm(RESET_LAYOUT_QUESTION))) return;
               save([...DEFAULT_WIDGETS], []);
               toast({ title: "Layout reset" });
             }}

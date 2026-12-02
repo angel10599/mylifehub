@@ -16,7 +16,7 @@ export const appModule = (path) => import(pathToFileURL(`${PROJECT_DIR}/src/${pa
 
 /**
  * Registers the module hooks:
- * - `../lib/firebase` (imported by src/data/firestoreSync.ts) → `firebaseStandIn`
+ * - `../lib/firebase` (imported by src/data/firestoreSync.ts and src/data/accountDeletion.ts) → `firebaseStandIn`
  *   (support/emu-firebase.mjs for emulator tests, support/firebase-null.mjs for pure logic tests);
  * - `./stickers` (Vite's import.meta.glob) → support/stickers-stub.mjs;
  * - the app's extensionless relative imports → `.ts`.
@@ -24,11 +24,14 @@ export const appModule = (path) => import(pathToFileURL(`${PROJECT_DIR}/src/${pa
 export function registerAppHooks(firebaseStandIn) {
   const PROJECT_URL = pathToFileURL(PROJECT_DIR + "/").href;
   const SYNC_URL = pathToFileURL(PROJECT_DIR + "/src/data/firestoreSync.ts").href;
+  const DELETION_URL = pathToFileURL(PROJECT_DIR + "/src/data/accountDeletion.ts").href;
   const STICKERS_URL = new URL("./stickers-stub.mjs", import.meta.url).href;
   const FIREBASE_URL = new URL(firebaseStandIn, import.meta.url).href;
   registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === "../lib/firebase" && context.parentURL === SYNC_URL) return { url: FIREBASE_URL, shortCircuit: true };
+      if (specifier === "../lib/firebase" && (context.parentURL === SYNC_URL || context.parentURL === DELETION_URL)) {
+        return { url: FIREBASE_URL, shortCircuit: true };
+      }
       if (specifier === "./stickers" && context.parentURL?.startsWith(PROJECT_URL + "src/data/")) return { url: STICKERS_URL, shortCircuit: true };
       if (specifier.startsWith(".") && context.parentURL?.startsWith(PROJECT_URL + "src/") && !/\.[cm]?[jt]sx?$/.test(specifier)) {
         return nextResolve(specifier + ".ts", context);

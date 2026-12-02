@@ -5,9 +5,12 @@ import {
   getDoc,
   getDocFromServer,
   getDocsFromServer,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
   type WriteBatch,
 } from "firebase/firestore";
@@ -138,17 +141,21 @@ function buildBaseProfile(user: User) {
 export async function syncUserProfile(user: User): Promise<{ onboarding: OnboardingProfile | null }> {
   if (!db) return { onboarding: null };
   const ref = doc(db, "users", user.uid);
-  const snap = await getDoc(ref);
   const baseProfile = buildBaseProfile(user);
-
-  if (!snap.exists()) {
-    await setDoc(ref, { ...baseProfile, createdAt: serverTimestamp() });
-    return { onboarding: null };
-  }
-
-  const existing = snap.data() as Record<string, unknown> | undefined;
-  await setDoc(ref, baseProfile, { merge: true });
-  return { onboarding: normalizeOnboardingProfile(existing?.onboarding) };
+  // In a transaction: right after sign-up, the sign-up form and the account load both save the
+  // profile at the same moment. Only one of them may create it (with createdAt); the other then
+  // merges into it. Without this, both could try to create it and the second would be refused
+  // (the rules don't allow createdAt to change), failing the first load of a new account.
+  const existing = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      tx.set(ref, { ...baseProfile, createdAt: serverTimestamp() });
+      return null;
+    }
+    tx.set(ref, baseProfile, { merge: true });
+    return snap.data() as Record<string, unknown>;
+  });
+  return { onboarding: existing ? normalizeOnboardingProfile(existing.onboarding) : null };
 }
 
 /** Persists the authenticated user's onboarding answers and completion status on `users/{uid}`. */
@@ -164,6 +171,103 @@ export async function saveUserOnboarding(user: User, onboarding: OnboardingProfi
   } else {
     await setDoc(ref, payload, { merge: true });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Account deletion (run by the account's owner; see firestore.rules)  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Everything an account stores, all under users/{uid} (the rules allow nothing else): the record
+ * collections and image files (listed and deleted in batches), the two appData documents and the
+ * profile (deleted by name; the rules allow exactly these two appData documents, so that
+ * collection isn't listed).
+ */
+export const ACCOUNT_COLLECTIONS = [...DOMAIN_COLLECTIONS, "files"] as const;
+const ACCOUNT_SINGLE_DOCS = (uid: string): string[][] => [
+  ["users", uid, "appData", "workspace"],
+  ["users", uid, "appData", "storage"],
+  ["users", uid],
+];
+
+/**
+ * The account's deletion record, read from the server: null when no deletion was started.
+ * 'deleting-data' while documents are being deleted, 'data-deleted' once they all are.
+ */
+export async function fetchDeletionStatus(uid: string): Promise<{ status: string } | null> {
+  if (!db) return null;
+  const snap = await getDocFromServer(doc(db, "accountDeletions", uid));
+  if (!snap.exists()) return null;
+  const status = (snap.data() as { status?: unknown }).status;
+  return { status: typeof status === "string" ? status : "deleting-data" };
+}
+
+/**
+ * Starts deleting the signed-in account by creating its deletion record. The rules allow this only
+ * within 5 minutes of signing in, and from then on the account is locked (nothing can be created
+ * or changed) and can never be unlocked. An existing record means a deletion is being resumed.
+ */
+export async function startAccountDeletion(uid: string): Promise<"started" | "resumed"> {
+  if (!db) throw new Error("Firebase isn't configured.");
+  const ref = doc(db, "accountDeletions", uid);
+  if ((await getDocFromServer(ref)).exists()) return "resumed";
+  await setDoc(ref, { uid, status: "deleting-data", startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  return "started";
+}
+
+/**
+ * Deletes every document of the account: each collection in batches, then the profile. Safe to
+ * run again after an interruption (it deletes whatever is left). `afterBatch` is a test hook.
+ * Returns how many documents were deleted.
+ */
+export async function deleteAccountDocuments(uid: string, afterBatch?: (collection: string) => void | Promise<void>): Promise<number> {
+  if (!db) throw new Error("Firebase isn't configured.");
+  const database = db;
+  let deleted = 0;
+  for (const col of ACCOUNT_COLLECTIONS) {
+    for (;;) {
+      const snap = await getDocsFromServer(query(collection(database, "users", uid, col), limit(200)));
+      if (snap.empty) break;
+      const batch = writeBatch(database);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+      await afterBatch?.(col);
+    }
+  }
+  // The workspace, the storage counter, and last the profile.
+  for (const path of ACCOUNT_SINGLE_DOCS(uid)) {
+    const ref = doc(database, path[0], ...path.slice(1));
+    if ((await getDocFromServer(ref)).exists()) {
+      const batch = writeBatch(database);
+      batch.delete(ref);
+      await batch.commit();
+      deleted += 1;
+    }
+  }
+  return deleted;
+}
+
+/** What's still stored for the account (collection names, appData documents, "profile"), read from the server. */
+export async function remainingAccountData(uid: string): Promise<string[]> {
+  if (!db) return [];
+  const database = db;
+  const left: string[] = [];
+  for (const col of ACCOUNT_COLLECTIONS) {
+    if (!(await getDocsFromServer(query(collection(database, "users", uid, col), limit(1)))).empty) left.push(col);
+  }
+  for (const path of ACCOUNT_SINGLE_DOCS(uid)) {
+    if ((await getDocFromServer(doc(database, path[0], ...path.slice(1)))).exists()) left.push(path.length === 2 ? "profile" : path.slice(2).join("/"));
+  }
+  return left;
+}
+
+/** Records on the deletion record that all of the account's data is gone (only moves forward). */
+export async function markAccountDataDeleted(uid: string): Promise<void> {
+  if (!db) return;
+  const ref = doc(db, "accountDeletions", uid);
+  if ((await fetchDeletionStatus(uid))?.status === "data-deleted") return;
+  await updateDoc(ref, { status: "data-deleted", updatedAt: serverTimestamp() });
 }
 
 export interface RemoteLoadResult {

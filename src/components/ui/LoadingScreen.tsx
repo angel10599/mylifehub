@@ -55,7 +55,7 @@ export function PawWalk({ size = 24 }: { size?: number }) {
 }
 
 /** Full-screen backdrop shared by the opening (cat) screen and the account error screen. */
-function screenBackground(mode: "light" | "dark") {
+export function screenBackground(mode: "light" | "dark") {
   return mode === "dark"
     ? "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-primary, #9c7ff0) 16%, #1c162b), #120e1e 72%)"
     : "radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c-secondary, #f2a9dc) 18%, #f8f3fd), var(--c-bg1, #f4eff9) 70%)";
@@ -74,11 +74,17 @@ export function LoadingScreen({
   label = "Preparing your little space...",
   fullScreen = true,
   closing = false,
+  underDialogs = false,
   children,
 }: {
   label?: string;
   fullScreen?: boolean;
   closing?: boolean;
+  /**
+   * Shown instead of the app (not on top of it) with buttons that may ask for confirmation, e.g.
+   * "Sign out": sits just below dialogs (z 60/61) so those questions appear on top of it.
+   */
+  underDialogs?: boolean;
   children?: ReactNode;
 }) {
   const s = useAppState();
@@ -93,7 +99,7 @@ export function LoadingScreen({
       className={cx(
         "flex flex-col items-center justify-center px-6 text-center select-none",
         fullScreen
-          ? "fixed inset-0 z-[120] transition-opacity duration-300 ease-out"
+          ? cx("fixed inset-0 transition-opacity duration-300 ease-out", underDialogs ? "z-[59]" : "z-[120]")
           : "min-h-[52vh] w-full py-10",
         fullScreen && closing && "pointer-events-none opacity-0",
       )}
@@ -176,7 +182,8 @@ export function WorkspaceErrorScreen({
   const s = useAppState();
   const mode = resolveMode(s.settings.mode);
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center px-6" style={{ background: screenBackground(mode) }}>
+    // Shown instead of the app; just below dialogs (z 60/61) so "Sign out"'s question appears on top.
+    <div className="fixed inset-0 z-[59] flex items-center justify-center px-6" style={{ background: screenBackground(mode) }}>
       <section role="alert" aria-live="assertive" className="glass panel-pad w-full max-w-md text-center">
         <span
           className="mx-auto mb-3 grid size-12 place-items-center rounded-full"

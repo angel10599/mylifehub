@@ -10,6 +10,7 @@ import {
   deleteUserFileTx,
   DOMAIN_COLLECTIONS,
   fetchCloudImageRefs,
+  fetchDeletionStatus,
   fetchUserFilesAndQuota,
   fetchUserWorkspace,
   reconcileStorageLedger,
@@ -236,6 +237,14 @@ let pendingNewWorkspace = false;
 let sessionEpoch = 0;
 
 /** Thrown when the signed-in account changed while an operation for the previous one was running. */
+/** The signed-in account has an unfinished deletion: its data is locked until deletion completes. */
+export class AccountDeletionPendingError extends Error {
+  constructor() {
+    super("This account is being deleted.");
+    this.name = "AccountDeletionPendingError";
+  }
+}
+
 export class StaleSessionError extends Error {
   constructor() {
     super("The signed-in account changed while this was loading.");
@@ -1357,8 +1366,20 @@ export async function bindAuthenticatedUser(user: User): Promise<AuthenticatedBi
 
   const ownLocalWork = cached ? normalizeState(cached, emptyState) : null;
   try {
+    // An account whose deletion started can't be used anymore; offer to finish deleting it.
+    const deletion = await fetchDeletionStatus(userId).catch(() => null);
+    assertCurrentSession(epoch);
+    if (deletion) throw new AccountDeletionPendingError();
     return await hydrateFromCloud(user, epoch, ownLocalWork && hasUserRecords(ownLocalWork) ? ownLocalWork : null);
   } catch (err) {
+    if (err instanceof AccountDeletionPendingError) throw err;
+    // Access denied may mean this account's deletion started but didn't finish: say so instead
+    // of a generic error, so the user can finish it.
+    const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+    if (code === "permission-denied" && epoch === sessionEpoch) {
+      const deletion = await fetchDeletionStatus(userId).catch(() => null);
+      if (deletion && epoch === sessionEpoch) throw new AccountDeletionPendingError();
+    }
     if (epoch === sessionEpoch && !(err instanceof StaleSessionError)) cloudSyncError = describeCloudError(err);
     throw err;
   }
@@ -1574,6 +1595,45 @@ export async function importLegacyBrowserData(): Promise<boolean> {
  * Signs the store out: uploads pending edits for the account that made them, then drops the
  * account's data from memory. Its cloud data and its own (UID-keyed) cache stay intact.
  */
+/**
+ * Stops everything that could write for the current account (cloud sync, local cache, image
+ * cleanup) once its deletion has started (the account is locked then). The data stays on screen
+ * until the app moves on; nothing of it is saved anywhere.
+ */
+export function suspendForAccountDeletion(): void {
+  sessionEpoch += 1;
+  window.clearTimeout(saveTimer);
+  cancelScheduledSync();
+  clearTimeout(cleanupTimer);
+  clearTimeout(graceTimer);
+  cloudReady = false;
+  pendingNewWorkspace = false;
+  activeUid = null;
+  lastSyncedSnapshot = null;
+  cloudSyncError = null;
+  resetStorageMemory(false);
+  updateSyncStatus();
+}
+
+/**
+ * Removes everything this browser stored for one deleted account: its cached workspace, its image
+ * cleanup queue, the legacy-import marker and the theme snapshot if they came from it. Other
+ * accounts' data and shared settings are left alone.
+ */
+export function forgetAccountLocally(userId: string): void {
+  try {
+    const hadCache = localStorage.getItem(userCacheKey(userId)) !== null;
+    localStorage.removeItem(userCacheKey(userId));
+    localStorage.removeItem(cleanupKey(userId));
+    if (localStorage.getItem(MIGRATED_OWNER_KEY) === userId) localStorage.removeItem(MIGRATED_OWNER_KEY);
+    // The theme snapshot is written by whichever account was open last, which is this one.
+    if (hadCache) localStorage.removeItem(LAST_THEME_KEY);
+  } catch {
+    /* ignore storage errors */
+  }
+  if (activeUid === userId) suspendForAccountDeletion();
+}
+
 export async function clearAuthenticatedSession(): Promise<void> {
   const epoch = sessionEpoch;
   if (activeUid && cloudReady) await flushCloudSync();

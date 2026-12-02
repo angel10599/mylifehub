@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { MoneyInput, parseMoney } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
+import { markUnpaidQuestion } from "../components/ui/confirmations";
 import { EmptyState, ExpandableText, IconBadge, Tag } from "../components/ui/Misc";
 import { Menu, Modal, Select } from "../components/ui/Overlay";
 import { Pagination, usePagination } from "../components/ui/Pagination";
@@ -290,7 +291,8 @@ export function BillsView() {
                               <button
                                 type="button"
                                 className="btn btn-sm !min-h-[32px] !px-2.5 text-xs"
-                                onClick={() => {
+                                onClick={async () => {
+                                  if (!(await confirm(markUnpaidQuestion(b)))) return;
                                   reopenBill(b.id);
                                   toast({ title: "Marked as unpaid", body: b.name, tone: "info" });
                                 }}
@@ -324,7 +326,7 @@ export function BillsView() {
                                   icon: Trash,
                                   danger: true,
                                   onSelect: async () => {
-                                    if (await confirm({ title: "Delete this bill?", body: `"${b.name}" and its ${b.history.length} recorded payments will be removed.` })) {
+                                    if (await confirm({ title: "Are you sure you want to delete this record?", body: `"${b.name}" and its ${b.history.length} recorded payments will be removed.`, confirmLabel: "Delete Bill" })) {
                                       remove("bills", b.id);
                                       toast({ title: "Bill deleted", tone: "info" });
                                     }

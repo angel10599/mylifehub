@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, Sparkles, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { takeAccountDeletedNotice } from "../data/accountDeletion";
 import { Navigate, useLocation } from "react-router-dom";
 import { formatAuthError, getRememberedEmail, useAuth } from "../auth/AuthContext";
 import { Logo, Sparkle } from "../components/illustrations/Shapes";
@@ -65,7 +66,7 @@ export default function LoginPage() {
 
   const [busy, setBusy] = useState<"email" | "google" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(() => takeAccountDeletedNotice());
 
   // Signed in: the route guard shows the loading screen while this account's data loads,
   // then onboarding (new accounts) or the page they came for.

@@ -45,7 +45,26 @@ VITE_FIREBASE_MEASUREMENT_ID=...   # Optional
 5. **Provision Cloud Firestore** (Firestore Database → Create database):
    - Start in **Production mode** and deploy the security rules from [`firestore.rules`](firestore.rules) (`firebase deploy --only firestore:rules` or paste them in the Rules tab).
 
-### 3. Safe `localStorage` Migration & Account Isolation
+### 3. Account deletion (works on the free Spark plan)
+
+**Settings → General → Danger zone → Delete account** permanently deletes the signed-in account. There
+is no server code: the owner's app does the deletion and [`firestore.rules`](firestore.rules) ("Account
+deletion") decides what it may do.
+
+1. After re-authenticating, the app creates `accountDeletions/{uid}`. The rules allow this only within
+   5 minutes of signing in (checked against the ID token's sign-in time) and never allow removing or
+   resetting it. From then on the account is locked: nothing under `users/{uid}` can be created or
+   changed, and its owner may only read and delete what's there.
+2. The app deletes every document under `users/{uid}` (records, image files, workspace, storage counter,
+   profile), checks on the server that nothing is left, and marks the record `data-deleted`.
+3. It clears this device's copy, then deletes the Firebase Authentication account (Firebase requires a
+   recent sign-in for that as well), signs out and shows a confirmation on the sign-in page.
+
+An interrupted deletion is finished the next time the owner signs in ("Finish deleting your account").
+Images are stored in Firestore (`users/{uid}/files`); the project has no Cloud Storage bucket. Deploy
+the rules with `firebase deploy --only firestore:rules`; nothing else is needed.
+
+### 4. Safe `localStorage` Migration & Account Isolation
 
 - Pre-login browser data stored under `daydream:v1` is **never deleted or overwritten**.
 - When you sign in for the first time with a new Firebase account, any unclaimed `daydream:v1` data on that device is safely uploaded into `users/{uid}/appData/workspace` and your private subcollections (`tasks`, `events`, `reminders`, `savings`, `bills`, `expenses`, `wishlist`, `goals`, `notes`).

@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AuthProvider, useAuth, type LoadingReason } from "./auth/AuthContext";
+import { useConfirmedLogout } from "./auth/useConfirmedLogout";
+import { AccountDeletionPendingScreen } from "./components/account/DeleteAccount";
 import { EditorProvider } from "./components/forms/EditorContext";
 import { AppShell, OPEN_NOTIFICATIONS } from "./components/shell/AppShell";
 import { useCapture } from "./components/shell/QuickCapture";
@@ -56,14 +58,15 @@ const LOADING_LABEL: Record<LoadingReason, string> = {
  * Try again / Sign out appears under it; the loading itself continues.
  */
 function AccountLoading({ label }: { label: string }) {
-  const { retryWorkspace, logout } = useAuth();
+  const { retryWorkspace } = useAuth();
+  const confirmedLogout = useConfirmedLogout();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => setSlow(true), 20_000);
     return () => window.clearTimeout(t);
   }, [label]);
   return (
-    <LoadingScreen fullScreen label={label}>
+    <LoadingScreen fullScreen underDialogs label={label}>
       {slow && (
         <div className="grid justify-items-center gap-2.5">
           <p className="text-soft max-w-xs text-[0.82rem]">This is taking longer than usual. Check your connection, or try again.</p>
@@ -71,7 +74,7 @@ function AccountLoading({ label }: { label: string }) {
             <button type="button" className="btn btn-sm btn-tint" onClick={retryWorkspace}>
               Try again
             </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void logout()}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void confirmedLogout()}>
               Sign out
             </button>
           </div>
@@ -96,7 +99,8 @@ function FinishWorkspaceSetup() {
  * New accounts go through onboarding first; their workspace is created when it finishes.
  */
 function RequireAuth({ children, allowOnboarding = false }: { children: ReactNode; allowOnboarding?: boolean }) {
-  const { user, loading, phase, loadingReason, workspaceError, onboarding, retryWorkspace, logout } = useAuth();
+  const { user, loading, phase, loadingReason, workspaceError, onboarding, retryWorkspace } = useAuth();
+  const confirmedLogout = useConfirmedLogout();
   const loc = useLocation();
   if (loading) {
     return <AccountLoading label={LOADING_LABEL["sign-in"]} />;
@@ -107,13 +111,16 @@ function RequireAuth({ children, allowOnboarding = false }: { children: ReactNod
   if (phase === "loading" || phase === "idle") {
     return <AccountLoading label={LOADING_LABEL[loadingReason]} />;
   }
+  if (phase === "deletion-pending") {
+    return <AccountDeletionPendingScreen />;
+  }
   if (phase === "error" || !onboarding) {
     return (
       <WorkspaceErrorScreen
         title="We couldn't open your space"
         message={workspaceError ?? "Your account's data couldn't be loaded."}
         onRetry={retryWorkspace}
-        onSignOut={() => void logout()}
+        onSignOut={() => void confirmedLogout()}
       />
     );
   }

@@ -98,7 +98,7 @@ export default function GoalDetail() {
               <button
                 className="btn btn-danger btn-sm"
                 onClick={async () => {
-                  if (await confirm({ title: "Delete this goal?", body: `"${g.title}" and its ${g.milestones.length} milestones will be removed.` })) {
+                  if (await confirm({ title: "Are you sure you want to delete this goal?", body: `"${g.title}" and its ${g.milestones.length} milestones will be removed.`, confirmLabel: "Delete Goal" })) {
                     remove("goals", g.id);
                     toast({ title: "Goal deleted", tone: "info" });
                     nav("/plans?tab=goals");
@@ -165,7 +165,7 @@ export default function GoalDetail() {
                       className="btn btn-ghost btn-icon btn-sm opacity-40 group-hover:opacity-100"
                       aria-label={`Remove milestone ${ms.title}`}
                       onClick={async () => {
-                        if (await confirm({ title: "Remove this milestone?", body: ms.title, confirmLabel: "Remove" })) setMilestones(g.milestones.filter((x) => x.id !== ms.id));
+                        if (await confirm({ title: "Are you sure you want to remove this milestone?", body: `"${ms.title}" will be removed from this goal.`, confirmLabel: "Remove Milestone" })) setMilestones(g.milestones.filter((x) => x.id !== ms.id));
                       }}
                     >
                       <X size={14} />

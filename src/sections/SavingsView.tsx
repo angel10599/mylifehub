@@ -60,7 +60,7 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
                   className="btn btn-ghost btn-icon btn-sm opacity-50 group-hover:opacity-100"
                   aria-label="Remove this entry"
                   onClick={async () => {
-                    if (live && (await confirm({ title: "Remove this entry?", body: `${money(Math.abs(e.amount))} on ${formatFull(e.date)} will be taken out of the history and the total.`, confirmLabel: "Remove entry" }))) {
+                    if (live && (await confirm({ title: "Are you sure you want to remove this entry?", body: `${money(Math.abs(e.amount))} on ${formatFull(e.date)} will be taken out of the history and the total.`, confirmLabel: "Remove Entry" }))) {
                       removeContribution(live.id, e.id);
                       toast({ title: "Entry removed", tone: "info" });
                     }
@@ -129,7 +129,7 @@ export function SavingsGoalCard({ g, focused, onHistory }: { g: SavingsGoal; foc
                   icon: Trash,
                   danger: true,
                   onSelect: async () => {
-                    if (await confirm({ title: "Delete this savings goal?", body: `"${g.name}" and its history of ${g.history.length} entries will be removed.` })) {
+                    if (await confirm({ title: "Are you sure you want to delete this savings goal?", body: `"${g.name}" and its history of ${g.history.length} entries will be removed.`, confirmLabel: "Delete Savings Goal" })) {
                       remove("savings", g.id);
                       toast({ title: "Savings goal deleted", tone: "info" });
                     }

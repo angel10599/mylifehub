@@ -158,7 +158,7 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         onClose();
       }}
       onDelete={item ? () => (remove("tasks", item.id), toast({ title: "Task deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this task?", body: `"${item?.title}" will be removed for good.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this task?", confirmLabel: "Delete Task", body: `"${item?.title}" will be removed for good.` }}
     >
       <Field label="Task" error={errors.title} htmlFor="t-title">
         <input id="t-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs doing?" aria-invalid={!!errors.title || undefined} />
@@ -249,7 +249,7 @@ export function EventEditor({ open, onClose, item, defaults, onSaved }: EditorPr
         onClose();
       }}
       onDelete={item ? () => (remove("events", item.id), toast({ title: "Event deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this event?", body: `"${item?.title}" will be removed from your calendar.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this event?", confirmLabel: "Delete Event", body: `"${item?.title}" will be removed from your calendar.` }}
     >
       <Field label="Event" error={errors.title} htmlFor="e-title">
         <input id="e-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Dinner, class, check-up…" aria-invalid={!!errors.title || undefined} />
@@ -331,7 +331,7 @@ export function ReminderEditor({ open, onClose, item, defaults, onSaved }: Edito
         onClose();
       }}
       onDelete={item ? () => (remove("reminders", item.id), toast({ title: "Reminder deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this reminder?", body: `You won't get heads-ups for "${item?.title}" anymore.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this reminder?", confirmLabel: "Delete Reminder", body: `You won't get heads-ups for "${item?.title}" anymore.` }}
     >
       <Field label="Remind me about" error={errors.title} htmlFor="r-title">
         <input id="r-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Birthday, sale, deadline…" aria-invalid={!!errors.title || undefined} />
@@ -407,7 +407,7 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         onClose();
       }}
       onDelete={item ? () => (remove("bills", item.id), toast({ title: "Bill deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this bill?", body: `"${item?.name}" and its payment history will be removed.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this record?", confirmLabel: "Delete Bill", body: `"${item?.name}" and its payment history will be removed.` }}
     >
       <Field label="Bill" error={errors.name} htmlFor="b-name">
         <input id="b-name" className="input" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Electricity, rent, streaming…" aria-invalid={!!errors.name || undefined} />
@@ -474,7 +474,7 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
         onClose();
       }}
       onDelete={item ? () => (remove("expenses", item.id), toast({ title: "Expense deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this expense?", body: "It will be removed from this month's spending." }}
+      deleteConfirm={{ title: "Are you sure you want to delete this record?", confirmLabel: "Delete Expense", body: "It will be removed from this month's spending." }}
     >
       <div className="grid gap-4 sm:grid-cols-[1fr_170px]">
         <Field label="What for" error={errors.title} htmlFor="x-title">
@@ -573,7 +573,7 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
         onClose();
       }}
       onDelete={item ? () => (remove("savings", item.id), toast({ title: "Savings goal deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this savings goal?", body: `"${item?.name}" and its savings history will be removed. Wishlist items linked to it stay.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this savings goal?", confirmLabel: "Delete Savings Goal", body: `"${item?.name}" and its savings history will be removed. Wishlist items linked to it stay.` }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Saving for" error={errors.name} htmlFor="s-name">
@@ -776,7 +776,7 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       }}
       onDelete={item ? () => (remove("wishlist", item.id), toast({ title: "Removed from wishlist", tone: "info" }), onClose()) : undefined}
       deleteLabel="Remove"
-      deleteConfirm={{ title: "Remove this item?", body: `"${item?.name}" will be taken off your wishlist.` }}
+      deleteConfirm={{ title: "Are you sure you want to remove this item from your wishlist?", confirmLabel: "Remove Item", body: `"${item?.name}" will be taken off your wishlist.` }}
     >
       <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
         <Field label="Item" error={errors.name} htmlFor="w-name">
@@ -896,7 +896,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         onClose();
       }}
       onDelete={item ? () => (remove("goals", item.id), toast({ title: "Goal deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Delete this goal?", body: `"${item?.title}" and its milestones will be removed.` }}
+      deleteConfirm={{ title: "Are you sure you want to delete this goal?", confirmLabel: "Delete Goal", body: `"${item?.title}" and its milestones will be removed.` }}
     >
       <Field label="Goal" error={errors.title} htmlFor="g-title">
         <input id="g-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Something you're working toward" aria-invalid={!!errors.title || undefined} />
@@ -1016,7 +1016,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         onClose();
       }}
       onDelete={item ? () => (remove("notes", item.id), toast({ title: "Deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: journal ? "Delete this journal entry?" : "Delete this note?", body: "This can't be undone." }}
+      deleteConfirm={{ title: journal ? "Are you sure you want to delete this journal entry?" : "Are you sure you want to delete this note?", confirmLabel: journal ? "Delete Entry" : "Delete Note", body: "This can't be undone." }}
     >
       {!item && (
         <Segmented
