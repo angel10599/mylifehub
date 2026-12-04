@@ -2,20 +2,24 @@ import type { User } from "firebase/auth";
 import {
   collection,
   doc,
+  FieldPath,
   getDoc,
   getDocFromServer,
   getDocsFromServer,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
+  type SnapshotMetadata,
   type WriteBatch,
 } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { normalizeOnboardingProfile } from "./onboarding";
+import { canonicalJson, diffWorkspace, LIST_FIELDS } from "./pendingChanges";
 import {
   MAX_ENCODED_PAYLOAD_CHARS,
   MAX_SINGLE_FILE_BYTES,
@@ -89,23 +93,6 @@ function buildWorkspacePayload(uid: string, s: AppState, migratedFromLocal = fal
     lastOpened: s.lastOpened,
     migratedFromLocal,
     updatedAt: serverTimestamp(),
-  });
-}
-
-function workspaceSignature(s: AppState): string {
-  return JSON.stringify({
-    version: s.version,
-    settings: s.settings,
-    themes: s.themes,
-    captures: s.captures,
-    storedNotifs: s.storedNotifs,
-    notifRead: s.notifRead,
-    notifCleared: s.notifCleared,
-    notifToasted: s.notifToasted,
-    announcementRead: s.announcementRead,
-    alarmStates: s.alarmStates,
-    alarmHistory: s.alarmHistory,
-    lastOpened: s.lastOpened,
   });
 }
 
@@ -272,7 +259,44 @@ export async function markAccountDataDeleted(uid: string): Promise<void> {
 
 export interface RemoteLoadResult {
   exists: boolean;
+  /** Whether the workspace document itself exists (an account may have records without it). */
+  workspaceExists?: boolean;
   rawState?: Partial<AppState>;
+}
+
+/** The workspace document's fields the app keeps (sync bookkeeping such as `uid` and `updatedAt` left out). */
+function workspaceFieldsFromDoc(wsData: Record<string, unknown>): Record<string, unknown> {
+  return {
+    version: wsData.version,
+    settings: wsData.settings,
+    themes: wsData.themes,
+    captures: wsData.captures,
+    storedNotifs: wsData.storedNotifs,
+    notifRead: wsData.notifRead,
+    notifCleared: wsData.notifCleared,
+    notifToasted: wsData.notifToasted,
+    announcementRead: wsData.announcementRead,
+    alarmStates: wsData.alarmStates,
+    alarmHistory: wsData.alarmHistory,
+    lastOpened: wsData.lastOpened,
+  };
+}
+
+/** One record document as the app's record: sync bookkeeping removed, its id kept. */
+function recordFromDoc(col: DomainCollectionKey, docId: string, raw: Record<string, unknown>): Record<string, unknown> {
+  const data = { ...raw };
+  // Sync bookkeeping, not part of the record itself
+  delete data.uid;
+  delete data.syncedAt;
+  // `updatedAt` belongs to the record (notes keep their own edit time as an ISO string).
+  // An older upload may have stored the server time there instead: keep it as a string
+  // for notes, and drop it from other records, which have no such field.
+  const stamp = data.updatedAt as { toDate?: () => Date } | string | undefined;
+  if (stamp !== undefined && typeof stamp !== "string") {
+    if (col === "notes" && typeof stamp?.toDate === "function") data.updatedAt = stamp.toDate().toISOString();
+    else delete data.updatedAt;
+  }
+  return { ...data, id: typeof data.id === "string" ? data.id : docId };
 }
 
 /**
@@ -295,40 +319,61 @@ export async function fetchUserWorkspace(uid: string): Promise<RemoteLoadResult>
   }
 
   const wsData = wsSnap.exists() ? (wsSnap.data() as Record<string, unknown>) : {};
-  const rawState: Record<string, unknown> = {
-    version: wsData.version,
-    settings: wsData.settings,
-    themes: wsData.themes,
-    captures: wsData.captures,
-    storedNotifs: wsData.storedNotifs,
-    notifRead: wsData.notifRead,
-    notifCleared: wsData.notifCleared,
-    notifToasted: wsData.notifToasted,
-    announcementRead: wsData.announcementRead,
-    alarmStates: wsData.alarmStates,
-    alarmHistory: wsData.alarmHistory,
-    lastOpened: wsData.lastOpened,
-  };
-
+  const rawState = workspaceFieldsFromDoc(wsData);
   DOMAIN_COLLECTIONS.forEach((col, index) => {
-    rawState[col] = subSnapshots[index].docs.map((d) => {
-      const data = { ...d.data() } as Record<string, unknown>;
-      // Sync bookkeeping, not part of the record itself
-      delete data.uid;
-      delete data.syncedAt;
-      // `updatedAt` belongs to the record (notes keep their own edit time as an ISO string).
-      // An older upload may have stored the server time there instead: keep it as a string
-      // for notes, and drop it from other records, which have no such field.
-      const stamp = data.updatedAt as { toDate?: () => Date } | string | undefined;
-      if (stamp !== undefined && typeof stamp !== "string") {
-        if (col === "notes" && typeof stamp?.toDate === "function") data.updatedAt = stamp.toDate().toISOString();
-        else delete data.updatedAt;
-      }
-      return { ...data, id: typeof data.id === "string" ? data.id : d.id };
-    });
+    rawState[col] = subSnapshots[index].docs.map((d) => recordFromDoc(col, d.id, d.data() as Record<string, unknown>));
   });
 
-  return { exists: true, rawState: rawState as Partial<AppState> };
+  return { exists: true, workspaceExists: wsSnap.exists(), rawState: rawState as Partial<AppState> };
+}
+
+/** What a live listener reports: the workspace document, or one record collection, as the server holds it now. */
+export type CloudPart =
+  | { kind: "workspace"; exists: boolean; fields?: Record<string, unknown> }
+  | { kind: "records"; col: DomainCollectionKey; records: Array<Record<string, unknown>> };
+
+/**
+ * Listens to the account's workspace document and record collections, and reports each one every
+ * time the server's version of it changes (another browser, tab or device saved something).
+ *
+ * Only snapshots that come from the server and hold no unconfirmed local writes are reported. One
+ * from the offline cache may be incomplete or outdated (a record missing from it isn't deleted),
+ * and one with pending writes shows this device's own unconfirmed changes, not the cloud's.
+ * Metadata changes are listened to as well, so the server's version still arrives when only that
+ * changes (this device's write confirmed, or the connection back).
+ *
+ * Uses the Firestore instance current at the call: switching accounts must stop the listener
+ * (the returned function) and start one for the new account. `onError` is called at most once per
+ * listener that fails (it is ended then).
+ */
+export function listenToUserWorkspace(uid: string, onPart: (part: CloudPart) => void, onError: (err: unknown) => void): () => void {
+  if (!db) return () => {};
+  const database = db;
+  const fromServer = (m: SnapshotMetadata) => !m.fromCache && !m.hasPendingWrites;
+  const options = { includeMetadataChanges: true };
+  const stops = [
+    onSnapshot(
+      doc(database, "users", uid, "appData", "workspace"),
+      options,
+      (snap) => {
+        if (!fromServer(snap.metadata)) return;
+        onPart(snap.exists() ? { kind: "workspace", exists: true, fields: workspaceFieldsFromDoc(snap.data() as Record<string, unknown>) } : { kind: "workspace", exists: false });
+      },
+      onError,
+    ),
+    ...DOMAIN_COLLECTIONS.map((col) =>
+      onSnapshot(
+        collection(database, "users", uid, col),
+        options,
+        (snap) => {
+          if (!fromServer(snap.metadata)) return;
+          onPart({ kind: "records", col, records: snap.docs.map((d) => recordFromDoc(col, d.id, d.data() as Record<string, unknown>)) });
+        },
+        onError,
+      ),
+    ),
+  ];
+  return () => stops.forEach((stop) => stop());
 }
 
 /**
@@ -380,19 +425,67 @@ export async function writeFullWorkspace(
   await commitOpsInChunks(ops);
 }
 
-/** Incrementally writes only changed workspace fields and added/updated/deleted domain documents. */
+export interface SyncDiffOptions {
+  /**
+   * Whether the workspace document exists in the cloud (default true). When it doesn't (removed
+   * elsewhere, or an account that only has records), a change to it writes the whole document, as
+   * only a complete one is valid.
+   */
+  workspaceExists?: boolean;
+  /**
+   * Called once the records, settings, flags and plain values have reached the cloud, before the
+   * changes to the account-wide lists are merged (`listsLeft`: whether there are any).
+   */
+  onBatchConfirmed?: (listsLeft: boolean) => void;
+}
+
+/** A change to an account-wide list (brain-dump notes, stored notifications, alarm history) couldn't be merged into the cloud. */
+export class ListMergeError extends Error {
+  /** The Firestore error code of the failure ("unavailable" when there's no connection). */
+  readonly code: string;
+  constructor(failure: unknown) {
+    super(failure instanceof Error ? failure.message : "Couldn't save the change to the cloud.");
+    this.name = "ListMergeError";
+    this.code = typeof failure === "object" && failure !== null && "code" in failure ? String((failure as { code: unknown }).code) : "";
+  }
+}
+
+/**
+ * Uploads what changed between `prev` (what the cloud is known to hold) and `next`:
+ * - records: each added, changed or deleted document (as before);
+ * - the workspace document: only the settings, flags and alarm states that changed, each on its own
+ *   (`settings.currency`, `notifRead.<id>`, …), and the plain values that changed. Nothing else in it
+ *   is written, so a page whose copy of the rest is out of date can't overwrite another browser's
+ *   newer changes. (An entry removed here is left in the cloud, as the full write used to do.)
+ * - the account-wide lists: merged item by item into what the cloud holds at that moment, in a
+ *   transaction, after the rest (see mergeWorkspaceLists).
+ */
 export async function syncWorkspaceDiff(
   uid: string,
   prev: AppState,
   next: AppState,
-): Promise<void> {
-  if (!db) return;
+  options: SyncDiffOptions = {},
+): Promise<{ createdWorkspace: boolean }> {
+  if (!db) return { createdWorkspace: false };
   const ops: Array<(batch: WriteBatch) => void> = [];
+  const wsRef = doc(db, "users", uid, "appData", "workspace");
+  const workspaceChanges = diffWorkspace(prev, next).filter((c) => c.kind !== "record");
+  let lists: ListField[] = [];
+  let createdWorkspace = false;
 
-  if (workspaceSignature(prev) !== workspaceSignature(next)) {
-    const wsRef = doc(db, "users", uid, "appData", "workspace");
+  if (workspaceChanges.length && options.workspaceExists === false) {
+    // No document to update: write it whole, as before (lists included).
     const wsPayload = buildWorkspacePayload(uid, next, false);
     ops.push((b) => b.set(wsRef, wsPayload, { merge: true }));
+    createdWorkspace = true;
+  } else if (workspaceChanges.length) {
+    const fields: unknown[] = [];
+    for (const c of workspaceChanges) {
+      if (c.kind === "entry" && !c.deleted) fields.push(new FieldPath(c.field, c.key ?? ""), stripUndefined(c.value));
+      else if (c.kind === "value" && c.value !== undefined) fields.push(new FieldPath(c.field), stripUndefined(c.value));
+    }
+    if (fields.length) ops.push((b) => b.update(wsRef, new FieldPath("updatedAt"), serverTimestamp(), ...fields));
+    lists = [...new Set(workspaceChanges.filter((c) => c.kind === "item").map((c) => c.field as ListField))];
   }
 
   for (const col of DOMAIN_COLLECTIONS) {
@@ -420,6 +513,87 @@ export async function syncWorkspaceDiff(
   }
 
   await commitOpsInChunks(ops);
+  options.onBatchConfirmed?.(lists.length > 0);
+  if (lists.length) {
+    try {
+      if (await mergeWorkspaceLists(uid, prev, next, lists)) createdWorkspace = true;
+    } catch (err) {
+      throw new ListMergeError(err);
+    }
+  }
+  return { createdWorkspace };
+}
+
+type ListField = (typeof LIST_FIELDS)[number];
+
+const itemId = (item: unknown): string | undefined =>
+  item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id : undefined;
+
+/**
+ * `cloud` (a list as the cloud holds it now) with this device's item changes from `prev` to `next`
+ * applied: changed items replaced, removed ones removed, new ones put first (newest first, in this
+ * device's order). Items this device didn't touch stay as the cloud has them, so items other
+ * browsers added, changed or removed meanwhile are kept that way. A changed item that's gone from
+ * the cloud is put back, like a changed record. Matched by id, so nothing is ever doubled.
+ */
+function mergeListItems(cloud: unknown, prev: unknown, next: unknown): unknown[] {
+  const out = Array.isArray(cloud) ? [...cloud] : [];
+  const before = new Map<string, unknown>();
+  for (const item of Array.isArray(prev) ? prev : []) {
+    const id = itemId(item);
+    if (id) before.set(id, item);
+  }
+  const added: unknown[] = [];
+  for (const item of Array.isArray(next) ? next : []) {
+    const id = itemId(item);
+    if (!id) continue;
+    const old = before.get(id);
+    before.delete(id);
+    if (old !== undefined && canonicalJson(old) === canonicalJson(item)) continue;
+    const at = out.findIndex((x) => itemId(x) === id);
+    if (at >= 0) out[at] = item;
+    else added.push(item);
+  }
+  const removed = new Set(before.keys());
+  return [...added, ...out.filter((x) => !removed.has(itemId(x) ?? ""))];
+}
+
+/** List merges run one after another, in the order their uploads were made, so an older one never lands last. */
+let listMerges: Promise<unknown> = Promise.resolve();
+
+/**
+ * Applies this device's changes to the account-wide lists (from `prev` to `next`) to the lists the
+ * cloud holds right now, in a transaction (retried by Firestore when another device writes them at
+ * the same moment). Needs a connection: offline it fails, and the change stays pending. Returns
+ * true when the workspace document had to be created (it was gone: written whole, as before).
+ */
+async function mergeWorkspaceLists(uid: string, prev: AppState, next: AppState, fields: ListField[]): Promise<boolean> {
+  if (!db) return false;
+  const database = db;
+  const wsRef = doc(database, "users", uid, "appData", "workspace");
+  const run = listMerges.then(() =>
+    runTransaction(database, async (tx) => {
+      const snap = await tx.get(wsRef);
+      if (!snap.exists()) {
+        tx.set(wsRef, buildWorkspacePayload(uid, next, false));
+        return true;
+      }
+      const cloud = snap.data() as Record<string, unknown>;
+      const update: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      for (const f of fields) update[f] = stripUndefined(mergeListItems(cloud[f], prev[f], next[f]));
+      tx.update(wsRef, update);
+      return false;
+    }),
+  );
+  listMerges = run.catch(() => {});
+  return run;
+}
+
+/** One stored image, read from the server; null when it doesn't exist. */
+export async function fetchUserFile(uid: string, fileId: string): Promise<UserFileRecord | null> {
+  if (!db) return null;
+  const snap = await getDocFromServer(doc(db, "users", uid, "files", fileId));
+  return snap.exists() ? fileFromDoc(snap.id, snap.data() as Record<string, unknown>) : null;
 }
 
 /** The record collections whose items can show an uploaded image (`image: "file:{id}"`). */

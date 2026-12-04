@@ -50,6 +50,10 @@ export function installBrowserGlobals() {
     setItem: (k, v) => void mem.set(k, String(v)),
     removeItem: (k) => void mem.delete(k),
     clear: () => mem.clear(),
+    get length() {
+      return mem.size;
+    },
+    key: (i) => [...mem.keys()][i] ?? null,
   };
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
   globalThis.window = { setTimeout, clearTimeout, setInterval, clearInterval, addEventListener() {}, removeEventListener() {} };

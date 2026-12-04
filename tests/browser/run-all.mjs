@@ -1,5 +1,6 @@
 // Runs the browser suites in one emulator session (npm run test:browser), resetting the
-// emulators between them. Needs Google Chrome (set CHROME_PATH if it isn't in the default place).
+// emulators between them. Needs Google Chrome (set CHROME_PATH if it isn't in the default place),
+// and Microsoft Edge for the live-updates suite (set EDGE_PATH likewise).
 // Screenshots and console logs are written to tests/.output/.
 import { spawnSync } from "node:child_process";
 import { assertEmulatorOnly, resetEmulators, waitForEmulators } from "../support/emulator.mjs";
@@ -14,6 +15,8 @@ const suites = [
   ["Browser: confirmation dialogs and account deletion", "tests/browser/confirmations.mjs"],
   ["Browser: update notice, outdated pages and error screens", "tests/browser/updates.mjs"],
   ["Browser: installable app (PWA), service worker, offline, install steps", "tests/browser/pwa.mjs"],
+  ["Browser: data safety, ticks kept when the tab closes right away (offline and online)", "tests/browser/data-safety.mjs"],
+  ["Browser: live updates between Chrome and Edge, both directions, offline tick kept, nothing doubled", "tests/browser/live-sync.mjs"],
 ];
 const results = [];
 for (const [name, file] of suites) {

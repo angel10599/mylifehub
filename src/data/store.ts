@@ -11,8 +11,11 @@ import {
   DOMAIN_COLLECTIONS,
   fetchCloudImageRefs,
   fetchDeletionStatus,
+  fetchUserFile,
   fetchUserFilesAndQuota,
   fetchUserWorkspace,
+  listenToUserWorkspace,
+  ListMergeError,
   reconcileStorageLedger,
   saveUserOnboarding,
   StorageLedgerDriftError,
@@ -20,8 +23,24 @@ import {
   syncWorkspaceDiff,
   uploadUserFileTx,
   writeFullWorkspace,
+  type CloudPart,
 } from "./firestoreSync";
 import { DEFAULT_WIDGETS, emptyState, seedState } from "./mock";
+import {
+  applyPendingChanges,
+  buildPendingUnits,
+  canonicalJson,
+  diffWorkspace,
+  LIST_FIELDS,
+  pendingKey,
+  readPendingJournals,
+  removePendingJournals,
+  sentFingerprints,
+  WORKSPACE_FIELDS,
+  type PendingJournal,
+  type PendingUnit,
+  type RecoveryReport,
+} from "./pendingChanges";
 import {
   buildSettingsFromOnboarding,
   createInitialOnboardingProfile,
@@ -225,6 +244,12 @@ let lastSyncedSnapshot: AppState | null = null;
  */
 let cloudReady = false;
 /**
+ * Whether the account's workspace document exists in the cloud, as last seen. While it doesn't, a
+ * change to it is uploaded as a whole document (only a complete one is valid); otherwise only the
+ * parts that changed are (see syncWorkspaceDiff).
+ */
+let cloudWorkspaceExists = true;
+/**
  * True for a brand-new account whose workspace hasn't been created yet: it is created only
  * when onboarding finishes (`initializeNewWorkspace`), with the user's answers and no records.
  */
@@ -300,6 +325,68 @@ let storageError: string | null = null;
 let cloudSyncError: string | null = null;
 let syncInFlight: Promise<boolean> | null = null;
 
+/** This page's id. Pending changes are kept per page, so two open tabs never overwrite each other's. */
+const PAGE_ID = uid("pg_");
+/** The open account's changes the cloud hasn't confirmed yet, also kept on the device (see pendingChanges.ts). */
+let pendingUnits: PendingUnit[] = [];
+let pendingUnitsJson = "";
+/** Uploads sent but not confirmed yet, oldest first: for each change, the version it sent. */
+let unconfirmedUploads: Map<string, string>[] = [];
+/** What the last sign-in recovered from pending changes kept on this device. */
+let lastRecovery: RecoveryReport | null = null;
+
+/**
+ * Forgets the pending-change bookkeeping of the session that is ending (what's on the device stays,
+ * and from now on any page signing in to that account may recover it).
+ */
+function resetPendingMemory() {
+  pendingUnits = [];
+  pendingUnitsJson = "";
+  unconfirmedUploads = [];
+  holdPageLock(null);
+}
+
+/*
+ * Which pages are still open. While this page keeps unconfirmed changes for its account, it holds a
+ * Web Lock with the same name as their storage key. The browser releases it when the page closes or
+ * crashes, so a page signing in can tell changes whose page is still open (left alone: that page is
+ * uploading them, and a second copy uploaded later could overwrite a newer edit made there) from
+ * changes whose page is gone (recovered). Without Web Locks, every other page counts as gone.
+ */
+let pageLock: { name: string; release: () => void } | null = null;
+
+function webLocks(): LockManager | undefined {
+  return typeof navigator !== "undefined" ? navigator.locks : undefined;
+}
+
+/** Holds the lock named `name` (releasing any other this page holds), or none when `name` is null. */
+function holdPageLock(name: string | null) {
+  if (pageLock && pageLock.name !== name) {
+    pageLock.release();
+    pageLock = null;
+  }
+  const locks = webLocks();
+  if (!name || pageLock || !locks?.request) return;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  pageLock = { name, release };
+  locks.request(name, () => held).catch(() => {});
+}
+
+/** This account's kept changes this page may recover: its own, and those of pages no longer open. */
+async function recoverableJournals(userId: string): Promise<PendingJournal[]> {
+  const journals = readPendingJournals(userId);
+  if (!journals.some((j) => j.page !== PAGE_ID)) return journals;
+  let open = new Set<string>();
+  try {
+    const held = (await webLocks()?.query())?.held ?? [];
+    open = new Set(held.map((l) => l.name ?? ""));
+  } catch {
+    // Can't tell: treat the other pages as closed (their changes are still protected by `ok`).
+  }
+  return journals.filter((j) => j.page === PAGE_ID || !open.has(pendingKey(userId, j.page)));
+}
+
 /* Sync status for the small "Saving…" indicator: real pending/in-flight uploads and errors. */
 export interface SyncStatus {
   saving: boolean;
@@ -308,7 +395,9 @@ export interface SyncStatus {
 let syncStatus: SyncStatus = { saving: false, error: null };
 const syncListeners = new Set<Listener>();
 function updateSyncStatus() {
-  const next: SyncStatus = { saving: cloudSyncTimer !== undefined || syncInFlight !== null, error: cloudSyncError };
+  // Still saving while any change waits for the cloud's confirmation (never "saved" before that).
+  const saving = cloudSyncTimer !== undefined || syncInFlight !== null || (pendingUnits.length > 0 && !cloudSyncError);
+  const next: SyncStatus = { saving, error: cloudSyncError };
   if (next.saving === syncStatus.saving && next.error === syncStatus.error) return;
   syncStatus = next;
   syncListeners.forEach((l) => l());
@@ -361,6 +450,36 @@ function removeCachedWorkspace(userId: string) {
   }
 }
 
+/**
+ * Writes the open account's unconfirmed changes to the device right away (see pendingChanges.ts),
+ * so they survive the page being closed or ended before the cloud confirms them. Runs after every
+ * change and whenever an upload starts, is confirmed or fails. Returns false if storage refused it.
+ */
+function recordPendingChanges(): boolean {
+  if (!activeUid || !cloudReady || !lastSyncedSnapshot) return true;
+  pendingUnits = buildPendingUnits(lastSyncedSnapshot, state, unconfirmedUploads, pendingUnits, Date.now());
+  const json = JSON.stringify(pendingUnits);
+  const key = pendingKey(activeUid, PAGE_ID);
+  holdPageLock(pendingUnits.length ? key : null);
+  let stored = true;
+  if (json !== pendingUnitsJson) {
+    try {
+      if (pendingUnits.length) {
+        const journal: PendingJournal = { v: 1, uid: activeUid, page: PAGE_ID, saved: Date.now(), units: pendingUnits };
+        localStorage.setItem(key, JSON.stringify(journal));
+      } else {
+        localStorage.removeItem(key);
+      }
+      pendingUnitsJson = json;
+    } catch {
+      stored = false;
+      storageError = "Your browser storage is full, so recent changes can't be kept on this device until they reach the cloud.";
+    }
+  }
+  updateSyncStatus();
+  return stored;
+}
+
 function persistLocalCache() {
   if (!activeUid || !workspaceIsLive()) return;
   const uidSnapshot = activeUid;
@@ -378,21 +497,81 @@ async function runCloudSyncNow(uidSnapshot: string, epoch: number): Promise<bool
   if (!uidSnapshot || activeUid !== uidSnapshot || epoch !== sessionEpoch || !cloudReady) return false;
   const prev = lastSyncedSnapshot;
   const next = state;
+  // Remember the versions this upload sends before sending it: if the page ends before the cloud
+  // confirms, the next sign-in still recognises them as this device's own (not another device's).
+  const sent = prev ? sentFingerprints(prev, next) : null;
+  if (sent?.size) {
+    unconfirmedUploads = [...unconfirmedUploads, sent];
+    recordPendingChanges();
+  }
+  const current = () => activeUid === uidSnapshot && epoch === sessionEpoch;
   try {
     if (prev) {
-      await syncWorkspaceDiff(uidSnapshot, prev, next);
+      // Records, settings and flags reach the cloud first, the lists after them (merged item by
+      // item). Each part counts as confirmed as soon as it is, so a newer change another browser
+      // makes to it meanwhile is shown here instead of being taken for this page's own.
+      const step = { confirmed: null as ((c: CloudChange) => boolean) | null };
+      const res = await syncWorkspaceDiff(uidSnapshot, prev, next, {
+        workspaceExists: cloudWorkspaceExists,
+        onBatchConfirmed: (listsLeft) => {
+          if (!current()) return;
+          step.confirmed = listsLeft ? (c) => c.kind !== "item" : () => true;
+          confirmUpload(prev, next, step.confirmed);
+        },
+      });
+      if (current()) {
+        const early = step.confirmed;
+        confirmUpload(prev, next, early ? (c) => !early(c) : () => true);
+        if (res.createdWorkspace) cloudWorkspaceExists = true;
+      }
     } else {
       await writeFullWorkspace(uidSnapshot, next, false);
+      if (current()) {
+        lastSyncedSnapshot = next;
+        cloudWorkspaceExists = true;
+      }
     }
-    if (activeUid === uidSnapshot && epoch === sessionEpoch) {
-      lastSyncedSnapshot = next;
+    if (current()) {
       cloudSyncError = null;
+      window.clearTimeout(listRetryTimer);
+      listRetryTimer = undefined;
+      // The cloud confirms uploads in order: this one and every earlier one are done.
+      if (sent?.size) unconfirmedUploads = unconfirmedUploads.slice(unconfirmedUploads.indexOf(sent) + 1);
+      recordPendingChanges();
     }
     return true;
   } catch (err) {
-    if (activeUid === uidSnapshot && epoch === sessionEpoch) cloudSyncError = describeCloudError(err);
+    if (current()) {
+      if (err instanceof ListMergeError && TRANSIENT_CODES.has(err.code)) {
+        // A list change (brain-dump note, notification, alarm history) needs a connection to be
+        // merged into the cloud's list. It stays pending ("Saving…", as offline edits always are)
+        // and is tried again as soon as the cloud answers again (see retryListsNow).
+        retryListsLater();
+      } else {
+        cloudSyncError = describeCloudError(err instanceof ListMergeError ? { code: err.code, message: err.message } : err);
+      }
+      // Refused: the cloud doesn't have these versions. (A list merge whose answer was lost may
+      // have been applied, so its versions stay counted as this device's own.)
+      if (sent?.size && !(err instanceof ListMergeError)) unconfirmedUploads = unconfirmedUploads.filter((s) => s !== sent);
+      recordPendingChanges();
+    }
     return false;
   }
+}
+
+/** Firestore errors that mean "no connection right now" (worth trying again later). */
+const TRANSIENT_CODES = new Set(["unavailable", "deadline-exceeded", "aborted"]);
+
+/** A list change waiting for the connection (see runCloudSyncNow): tried again when the cloud answers, or after a while. */
+let listRetryTimer: number | undefined;
+function retryListsLater() {
+  window.clearTimeout(listRetryTimer);
+  listRetryTimer = window.setTimeout(retryListsNow, 20_000);
+}
+function retryListsNow() {
+  window.clearTimeout(listRetryTimer);
+  listRetryTimer = undefined;
+  if (activeUid && cloudReady && lastSyncedSnapshot !== state) scheduleCloudSync();
 }
 
 function startSync(uidSnapshot: string, epoch: number): Promise<boolean> {
@@ -445,13 +624,246 @@ export async function flushCloudSync(): Promise<boolean> {
   return ok && !cloudSyncError;
 }
 
+/**
+ * The page is being hidden or closed: keep a copy on this device and send waiting edits now.
+ * (Unconfirmed changes are already kept on the device as they happen; this just doesn't wait.)
+ */
+function saveBeforeLeaving() {
+  if (activeUid && workspaceIsLive()) {
+    writeUserCache(activeUid, state);
+    void flushCloudSync();
+  }
+}
+
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => {
-    if (activeUid && workspaceIsLive()) {
-      writeUserCache(activeUid, state);
-      void flushCloudSync();
+  window.addEventListener("pagehide", saveBeforeLeaving);
+  // Another tab or app in front, or the screen locked. Phones often end a hidden page later
+  // without any close event, so this is the last moment that can be relied on.
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") saveBeforeLeaving();
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Live updates: changes saved in other browsers, tabs and devices      */
+/* ------------------------------------------------------------------ */
+/*
+ * While an account is open, its workspace document and record collections are listened to (see
+ * listenToUserWorkspace). The parts are the same as for pending changes (pendingChanges.ts): a
+ * record, one setting / flag / alarm state, one list item, a plain value. For each part the cloud
+ * changed:
+ * - not changed on this page (it shows what the cloud had): the cloud's new version is shown, and
+ *   becomes the confirmed copy, so it is never uploaded back;
+ * - changed on this page and not confirmed yet: this page's version stays. It is uploaded as
+ *   usual (the latest change wins) or, if the page closes first, recovered with its usual
+ *   protection. Live updates never overwrite a change that's still pending here.
+ * Snapshots from the offline cache, or holding unconfirmed writes, are never used (see there), so
+ * a record missing from an incomplete cache is never taken as deleted.
+ */
+
+/** One part of the workspace that differs between two copies (see diffWorkspace). */
+type CloudChange = ReturnType<typeof diffWorkspace>[number];
+
+/** The value of one part in `s` (undefined when it doesn't exist). */
+function partValue(s: AppState, c: Pick<CloudChange, "kind" | "field" | "key">): unknown {
+  const field = (s as unknown as Record<string, unknown>)[c.field];
+  if (c.kind === "value") return field;
+  if (c.kind === "entry") return field && typeof field === "object" ? (field as Record<string, unknown>)[c.key ?? ""] : undefined;
+  return Array.isArray(field) ? field.find((item) => item && item.id === c.key) : undefined;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+/**
+ * `target` with the given parts set to their value in `source` (removed where `source` has none).
+ * New records go at the end; new list items (lists are newest first) at the front, in `source`'s order.
+ */
+function withPartsFrom(target: AppState, source: AppState, parts: CloudChange[]): AppState {
+  if (!parts.length) return target;
+  const out = { ...target } as unknown as Record<string, unknown>;
+  const copied = new Set<string>();
+  const own = (field: string, kind: CloudChange["kind"]) => {
+    if (!copied.has(field)) {
+      copied.add(field);
+      const v = out[field];
+      out[field] = kind === "entry" ? { ...((v && typeof v === "object" ? v : {}) as object) } : Array.isArray(v) ? [...v] : [];
     }
-  });
+    return out[field];
+  };
+  const added = new Map<string, unknown[]>();
+  for (const c of parts) {
+    const value = partValue(source, c);
+    if (c.kind === "value") {
+      out[c.field] = value;
+    } else if (c.kind === "entry") {
+      const map = own(c.field, "entry") as Record<string, unknown>;
+      if (value === undefined) delete map[c.key ?? ""];
+      else map[c.key ?? ""] = value;
+    } else {
+      const list = own(c.field, c.kind) as Array<{ id: string }>;
+      const at = list.findIndex((item) => item && item.id === c.key);
+      if (value === undefined) {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) {
+        list[at] = value as { id: string };
+      } else {
+        added.set(c.field, [...(added.get(c.field) ?? []), value]);
+      }
+    }
+  }
+  for (const [field, items] of added) {
+    const order = new Map(((source as unknown as Record<string, Array<{ id: string }>>)[field] ?? []).map((item, i) => [item.id, i]));
+    items.sort((a, b) => (order.get((a as { id: string }).id) ?? 0) - (order.get((b as { id: string }).id) ?? 0));
+    const list = own(field, "item") as unknown[];
+    if ((LIST_FIELDS as readonly string[]).includes(field)) list.unshift(...items);
+    else list.push(...items);
+  }
+  return out as unknown as AppState;
+}
+
+/** The confirmed copy is the open workspace when nothing differs (no change waiting to be uploaded). */
+function settleConfirmedCopy() {
+  if (lastSyncedSnapshot && lastSyncedSnapshot !== state && !diffWorkspace(lastSyncedSnapshot, state).length) lastSyncedSnapshot = state;
+}
+
+/**
+ * An upload from `prev` to `next` was confirmed for the parts `include` selects: those are now
+ * what the cloud holds. Parts the cloud changed meanwhile (applied by live updates) are kept.
+ */
+function confirmUpload(prev: AppState, next: AppState, include: (c: CloudChange) => boolean) {
+  const base = lastSyncedSnapshot;
+  if (!base) return;
+  const sentParts = diffWorkspace(prev, next);
+  const confirmed = sentParts.filter(include);
+  lastSyncedSnapshot = base === prev && confirmed.length === sentParts.length ? next : withPartsFrom(base, next, confirmed);
+  settleConfirmedCopy();
+}
+
+/** `base` with one part of it replaced by what the cloud holds now, shaped the way a sign-in loads it. */
+function cloudVersionOf(base: AppState, part: CloudPart): AppState {
+  const out = { ...base } as unknown as Record<string, unknown>;
+  if (part.kind === "workspace") {
+    const shaped = normalizeShape(part.fields as Partial<AppState>, emptyState) as unknown as Record<string, unknown>;
+    for (const f of WORKSPACE_FIELDS) out[f] = shaped[f];
+  } else {
+    // Reminder settings of older records are brought to the current shape with the account's alarm settings.
+    const shaped = normalizeShape({ settings: base.settings, [part.col]: part.records } as Partial<AppState>, emptyState);
+    out[part.col] = shaped[part.col];
+  }
+  return out as unknown as AppState;
+}
+
+/** Shows what another browser, tab or device changed (see the section comment). */
+function applyCloudPart(part: CloudPart) {
+  const base = lastSyncedSnapshot;
+  if (!base) return;
+  if (part.kind === "workspace") {
+    cloudWorkspaceExists = part.exists;
+    // Gone from the cloud (deleted elsewhere): nothing on screen is removed for that.
+    if (!part.fields) return;
+  }
+  const cloud = cloudVersionOf(base, part);
+  const toShow: CloudChange[] = [];
+  const toConfirm: CloudChange[] = [];
+  for (const c of diffWorkspace(base, cloud)) {
+    const here = partValue(state, c);
+    if (sameValue(here, partValue(base, c))) {
+      toShow.push(c); // not changed on this page: take the cloud's
+      toConfirm.push(c);
+    } else if (sameValue(here, partValue(cloud, c))) {
+      toConfirm.push(c); // changed here, and the cloud now has exactly that
+    }
+    // else: changed here and not confirmed yet: this page's version stays (and is uploaded)
+  }
+  if (!toConfirm.length) return;
+  const wasSynced = base === state;
+  state = withPartsFrom(state, cloud, toShow);
+  lastSyncedSnapshot = wasSynced ? state : withPartsFrom(base, cloud, toConfirm);
+  settleConfirmedCopy();
+  recordPendingChanges();
+  if (!toShow.length) return;
+  setCurrency(state.settings.currency);
+  persistLocalCache();
+  emit();
+  if (part.kind === "records" && (IMAGE_KINDS as string[]).includes(part.col)) loadMissingImages();
+}
+
+let stopListening: (() => void) | null = null;
+let listenRetryTimer: number | undefined;
+/** Images of records that arrived from elsewhere, already looked for in this session. */
+let imagesLookedFor = new Set<string>();
+
+/** Starts the live updates for the account just loaded (stopping any earlier ones). */
+function startCloudListeners(userId: string, epoch: number) {
+  endCloudListeners();
+  imagesLookedFor = new Set();
+  const live = () => epoch === sessionEpoch && activeUid === userId && cloudReady;
+  let ended = false;
+  const stop = listenToUserWorkspace(
+    userId,
+    (part) => {
+      if (ended || !live()) return;
+      // The cloud answers again: a list change waiting for the connection is sent now.
+      if (listRetryTimer !== undefined) retryListsNow();
+      applyCloudPart(part);
+    },
+    (err) => {
+      if (ended) return;
+      ended = true;
+      stop();
+      if (!live()) return;
+      const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+      console.warn(`MyLifeHub: live updates stopped (${code || "error"}). Changes from other devices show after reloading.`);
+      // Access refused (signed out, or the account is being deleted) is final; anything else is tried again.
+      if (code !== "permission-denied" && code !== "unauthenticated") {
+        listenRetryTimer = window.setTimeout(() => {
+          listenRetryTimer = undefined;
+          if (live()) startCloudListeners(userId, epoch);
+        }, 30_000);
+      }
+    },
+  );
+  stopListening = () => {
+    ended = true;
+    stop();
+  };
+}
+
+/** Stops the live updates (sign-out, account switch, account deletion). Nothing from them arrives afterwards. */
+function endCloudListeners() {
+  window.clearTimeout(listenRetryTimer);
+  listenRetryTimer = undefined;
+  window.clearTimeout(listRetryTimer);
+  listRetryTimer = undefined;
+  stopListening?.();
+  stopListening = null;
+}
+
+/**
+ * Records that arrived from another device may show an image this page hasn't loaded: each is
+ * read once from the cloud and added to the loaded images (nothing else about storage changes).
+ */
+function loadMissingImages() {
+  const userId = activeUid;
+  const epoch = sessionEpoch;
+  if (!userId || !cloudReady) return;
+  for (const id of referencedFileIds(state)) {
+    if (userFiles[id] || imagesLookedFor.has(id)) continue;
+    imagesLookedFor.add(id);
+    void fetchUserFile(userId, id)
+      .then((file) => {
+        if (!file || epoch !== sessionEpoch || activeUid !== userId || userFiles[id]) return;
+        userFiles = { ...userFiles, [id]: file };
+        emitStorage();
+      })
+      .catch(() => imagesLookedFor.delete(id));
+  }
 }
 
 export function getStorageError() {
@@ -469,6 +881,7 @@ export function getState() {
 export function setState(update: (s: AppState) => AppState) {
   state = update(state);
   if (activeUid) {
+    recordPendingChanges();
     persistLocalCache();
     scheduleCloudSync();
   }
@@ -834,7 +1247,11 @@ async function runCleanup(): Promise<CleanupResult> {
 
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
-    if (activeUid && cloudReady) void processCleanupQueue();
+    if (!activeUid || !cloudReady) return;
+    // An upload that failed while the connection was down is tried again now.
+    if (cloudSyncError && pendingUnits.length) scheduleCloudSync();
+    else if (listRetryTimer !== undefined) retryListsNow();
+    void processCleanupQueue();
   });
 }
 
@@ -1137,11 +1554,13 @@ async function reloadWorkspaceFromCloud(): Promise<{ usedByCloudRecords: Set<str
   userFiles = filesRes.files;
   storageQuota = { ...storageQuota, usedBytes: filesRes.usedBytes, fileCount: filesRes.fileCount };
   if (remote.exists && remote.rawState) {
+    cloudWorkspaceExists = remote.workspaceExists !== false;
     const fromCloud = normalizeShape(remote.rawState, emptyState);
     // Same upkeep as at sign-in; `announcements` are the only part not stored in the cloud.
     const live: AppState = { ...rollover(fromCloud), announcements: state.announcements };
     lastSyncedSnapshot = fromCloud;
     state = live;
+    recordPendingChanges();
     setCurrency(state.settings.currency);
     persistLocalCache();
     scheduleCloudSync();
@@ -1357,13 +1776,18 @@ export async function bindAuthenticatedUser(user: User): Promise<AuthenticatedBi
   // carried into the new account. Signing out normally uploads pending edits first.
   if (activeUid && activeUid !== userId && workspaceIsLive()) writeUserCache(activeUid, state);
   const epoch = ++sessionEpoch;
+  endCloudListeners();
   window.clearTimeout(saveTimer);
   cancelScheduledSync();
   activeUid = userId;
   cloudReady = false;
+  cloudWorkspaceExists = true;
   pendingNewWorkspace = false;
   lastSyncedSnapshot = null;
   cloudSyncError = null;
+  lastRecovery = null;
+  unannouncedConflicts = 0; // a previous account's, if its app never showed: not this account's to report
+  resetPendingMemory();
   resetStorageMemory(false);
   updateSyncStatus();
 
@@ -1393,23 +1817,66 @@ export async function bindAuthenticatedUser(user: User): Promise<AuthenticatedBi
   }
 }
 
-function adoptWorkspace(userId: string, fromCloud: AppState, hydrated: AppState) {
+function adoptWorkspace(userId: string, fromCloud: AppState, hydrated: AppState): boolean {
   state = hydrated;
   lastSyncedSnapshot = fromCloud;
   cloudReady = true;
   pendingNewWorkspace = false;
+  const kept = recordPendingChanges();
   setCurrency(state.settings.currency);
   writeUserCache(userId, state);
   emit();
   if (hydrated !== fromCloud) scheduleCloudSync();
-  // Finish any cleanup left from an earlier session, then remove long-unlinked files.
   const epoch = sessionEpoch;
+  // From now on, changes saved in other browsers, tabs and devices show here as they happen.
+  startCloudListeners(userId, epoch);
+  // Finish any cleanup left from an earlier session, then remove long-unlinked files.
   setTimeout(() => {
     if (epoch !== sessionEpoch || activeUid !== userId) return;
     void processCleanupQueue().then(() => {
       if (epoch === sessionEpoch && activeUid === userId) return sweepUnlinkedFiles(ORPHAN_GRACE_MS);
     });
   }, 2000);
+  return kept;
+}
+
+/* Changes recovered at sign-in that another device had changed first (the newer version was kept). */
+let unannouncedConflicts = 0;
+const conflictListeners = new Set<(count: number) => void>();
+
+/**
+ * Calls `listener` with the number of changes from this device that weren't applied at sign-in
+ * because another device had changed (or deleted) the same thing first. A count that arrived
+ * before anyone listened is delivered right away. Returns the unsubscribe function.
+ */
+export function subscribeRecoveryConflicts(listener: (count: number) => void): () => void {
+  conflictListeners.add(listener);
+  if (unannouncedConflicts) {
+    const count = unannouncedConflicts;
+    unannouncedConflicts = 0;
+    listener(count);
+  }
+  return () => conflictListeners.delete(listener);
+}
+
+/** What the last sign-in recovered from changes kept on this device (null when there were none). */
+export function getLastRecovery(): RecoveryReport | null {
+  return lastRecovery;
+}
+
+/**
+ * After a sign-in applied changes kept on this device: those are now part of this page's own
+ * pending changes (written by adoptWorkspace), so the copies kept by the closed pages they came
+ * from are removed. (`journals` holds only those: open pages' changes are never taken over.)
+ */
+function finishRecovery(userId: string, journals: PendingJournal[], report: RecoveryReport, ownKept: boolean) {
+  lastRecovery = report;
+  if (ownKept) removePendingJournals(userId, journals.map((j) => j.page).filter((p) => p !== PAGE_ID));
+  if (report.conflicts.length) {
+    console.warn(`MyLifeHub: ${report.conflicts.length} change(s) from this device weren't applied: another device changed the same thing first.`);
+    if (conflictListeners.size) conflictListeners.forEach((l) => l(report.conflicts.length));
+    else unannouncedConflicts += report.conflicts.length;
+  }
 }
 
 async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppState | null): Promise<AuthenticatedBindResult> {
@@ -1459,11 +1926,18 @@ async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppStat
   };
 
   if (remote.exists && remote.rawState) {
+    cloudWorkspaceExists = remote.workspaceExists !== false;
     // `fromCloud` is what the cloud holds. The daily upkeep (repeating bills and reminders moved
     // forward, completed tasks past 30 days removed, this month's budget recorded) is applied on
     // top and then uploaded as a normal diff, so the cloud copy doesn't stay behind.
     const fromCloud = normalizeShape(remote.rawState, emptyState);
-    let hydrated = rollover(fromCloud);
+    // Changes this device made that the cloud never confirmed (e.g. the app was closed right
+    // after an edit) are applied on top, unless another device changed the same thing since.
+    // Changes of pages still open are left to those pages (see recoverableJournals).
+    const journals = await recoverableJournals(userId);
+    assertCurrentSession(epoch);
+    const recovered = journals.length ? applyPendingChanges(fromCloud, journals) : null;
+    let hydrated = rollover(recovered ? recovered.state : fromCloud);
     if (!hydrated.settings.name && user.displayName) {
       hydrated = { ...hydrated, settings: { ...hydrated.settings, name: user.displayName.slice(0, 30) } };
     }
@@ -1494,9 +1968,13 @@ async function hydrateFromCloud(user: User, epoch: number, ownLocalWork: AppStat
         if (err instanceof StaleSessionError) throw err;
       }
     }
-    adoptWorkspace(userId, fromCloud, hydrated);
+    const kept = adoptWorkspace(userId, fromCloud, hydrated);
+    if (recovered) finishRecovery(userId, journals, recovered.report, kept);
     return { onboarding: onboardingFor(hydrated.settings.currency || null), hadExistingWorkspace: true, workspaceReady: true };
   }
+
+  // No workspace in the cloud (the account's data was deleted): changes kept for it are void.
+  removePendingJournals(userId);
 
   if (ownLocalWork) {
     // This account's own records, saved in this browser while cloud sync wasn't working.
@@ -1610,6 +2088,7 @@ export async function importLegacyBrowserData(): Promise<boolean> {
  */
 export function suspendForAccountDeletion(): void {
   sessionEpoch += 1;
+  endCloudListeners();
   window.clearTimeout(saveTimer);
   cancelScheduledSync();
   clearTimeout(cleanupTimer);
@@ -1619,16 +2098,18 @@ export function suspendForAccountDeletion(): void {
   activeUid = null;
   lastSyncedSnapshot = null;
   cloudSyncError = null;
+  resetPendingMemory();
   resetStorageMemory(false);
   updateSyncStatus();
 }
 
 /**
- * Removes everything this browser stored for one deleted account: its cached workspace, its image
- * cleanup queue, the legacy-import marker and the theme snapshot if they came from it. Other
- * accounts' data and shared settings are left alone.
+ * Removes everything this browser stored for one deleted account: its cached workspace, its
+ * unconfirmed changes (from every page), its image cleanup queue, the legacy-import marker and the
+ * theme snapshot if they came from it. Other accounts' data and shared settings are left alone.
  */
 export function forgetAccountLocally(userId: string): void {
+  removePendingJournals(userId);
   try {
     const hadCache = localStorage.getItem(userCacheKey(userId)) !== null;
     localStorage.removeItem(userCacheKey(userId));
@@ -1665,17 +2146,25 @@ export async function clearAuthenticatedSession(): Promise<void> {
   const live = workspaceIsLive();
   const synced = workspaceFullySynced();
   sessionEpoch += 1;
+  endCloudListeners();
   window.clearTimeout(saveTimer);
   cancelScheduledSync();
   if (uid && live) {
-    if (synced) removeCachedWorkspace(uid);
-    else writeUserCache(uid, state);
+    if (synced) {
+      removeCachedWorkspace(uid);
+      removePendingJournals(uid, [PAGE_ID]); // already empty: the cloud confirmed everything
+    } else {
+      // Unconfirmed changes stay on this device (as they were recorded) and are applied at the
+      // account's next sign-in, unless another device changed the same thing first.
+      writeUserCache(uid, state);
+    }
   }
   cloudReady = false;
   pendingNewWorkspace = false;
   activeUid = null;
   lastSyncedSnapshot = null;
   cloudSyncError = null;
+  resetPendingMemory();
   resetStorageMemory(false);
   updateSyncStatus();
   state = loadInitialUnauthenticatedState();

@@ -176,12 +176,14 @@ const shot = async (name) => {
 };
 const loadTimes = [];
 const go = async (path) => {
+  await ev(`window.__uiOldDoc = true`); // so nothing below is checked on the page being left
   await send("Page.navigate", { url: APP + path });
   await sleep(300);
   const t0 = Date.now();
-  // Wait until the account has loaded (no full-screen loading or error screen) and the page rendered
+  // Wait until the new page's account has loaded (no full-screen loading or error screen) and the
+  // page itself rendered: its code loaded, so its skeleton ("Loading page") is gone.
   for (let i = 0; i < 300; i++) {
-    const ready = await ev(`!document.querySelector('[role=status].fixed img[alt=MyLifeHub]') && !document.querySelector('[role=alert]') && !!document.querySelector('main#main, #auth-email')`);
+    const ready = await ev(`!window.__uiOldDoc && !document.querySelector('[role=status].fixed img[alt=MyLifeHub]') && !document.querySelector('.page-skeleton') && !document.querySelector('[role=alert]') && !!document.querySelector('main#main, #auth-email')`);
     if (ready === true) break;
     await sleep(100);
   }
@@ -246,8 +248,10 @@ try {
   await sleep(500);
   await go("/tasks?tab=all");
   await sleep(500);
-  ok("All statuses doesn't list completed tasks", !(await listHas("UI one-off")) && !(await listHas("UI done ten days ago")));
-  ok("All statuses still lists open tasks", await listHas("UI later"));
+  // The list is shown (an open task is in it), so the completed ones are really absent from it.
+  const allListsOpen = await listHas("UI later");
+  ok("All statuses doesn't list completed tasks", allListsOpen && !(await listHas("UI one-off")) && !(await listHas("UI done ten days ago")));
+  ok("All statuses still lists open tasks", allListsOpen);
   await go("/tasks?tab=completed");
   await sleep(500);
   ok("Completed lists the task just finished, 'clears in 30 days'", await ev(`[...document.querySelectorAll('li')].some(li => li.innerText.includes('UI one-off') && li.innerText.includes('clears in 30 days'))`));

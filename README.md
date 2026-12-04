@@ -64,6 +64,19 @@ An interrupted deletion is finished the next time the owner signs in ("Finish de
 Images are stored in Firestore (`users/{uid}/files`); the project has no Cloud Storage bucket. Deploy
 the rules with `firebase deploy --only firestore:rules`; nothing else is needed.
 
+**Deleting an account's data outside the app (Firebase console, a script):** a device that is still
+signed in to that account keeps a copy of its workspace. When it next opens, it finds nothing in the
+cloud and uploads that copy again, as it does for data saved on a device before cloud sync. A page that
+is open at that moment removes the deleted records from view, but its next change to a setting or list
+recreates the workspace document. To make such a deletion stick, do one of these first:
+
+- use **Delete account** in the app; or
+- create `accountDeletions/{uid}` with `status: "deleting-data"` (plus `uid`, `startedAt`, `updatedAt`)
+  before deleting the data: the app then won't load or upload anything for the account, and offers to
+  finish deleting it; or
+- have the owner sign out on every device first (signing out removes the device's copy once everything
+  is saved).
+
 ### 4. Safe `localStorage` Migration & Account Isolation
 
 - Pre-login browser data stored under `daydream:v1` is **never deleted or overwritten**.
@@ -77,7 +90,8 @@ the rules with `firebase deploy --only firestore:rules`; nothing else is needed.
 src/
   auth/AuthContext.tsx         Firebase Auth state, Email/Password, Google Sign-In, linking, reset, logout
   lib/firebase.ts              Firebase App, Auth, GoogleAuthProvider, and Firestore initialization
-  data/firestoreSync.ts        User profile & workspace/subcollection hydration + diff batch sync
+  data/firestoreSync.ts        User profile & workspace/subcollection hydration, live listeners + diff sync
+  data/pendingChanges.ts       Unconfirmed changes kept on the device and recovered after the app closes
   data/store.ts                External reactive store + per-UID cache + safe legacy migration
   pages/LoginPage.tsx          Modern Kawaii Login, Sign Up, and Forgot Password screen
   pages/...                    Protected application pages (Calendar, Tasks, Money, Plans, Journal, Settings)
