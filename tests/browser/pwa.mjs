@@ -440,10 +440,13 @@ try {
   ok("the change made offline reached the cloud", synced);
 
   await app.go("/tasks");
-  await app.waitFor(bodyHas("PIA task 2"), 10000);
+  const task2Box = `document.querySelector(${J(`[role=checkbox][aria-label=${J('Mark "PIA task 2" done')}]`)})`;
+  await app.waitFor(`!!${task2Box}`, 10000);
   await setOffline(app, true);
   await app.waitFor(bodyHas("You're offline"), 5000);
-  ok("ticked \"PIA task 2\" offline, then closed the app before reconnecting", await app.click(`css:[role=checkbox][aria-label=${J('Mark "PIA task 2" done')}]`));
+  // The tick must have registered (the task leaves the list) before the app is closed.
+  const ticked2 = (await app.click(`css:[role=checkbox][aria-label=${J('Mark "PIA task 2" done')}]`)) && (await app.waitFor(`!${task2Box}`, 3000));
+  ok("ticked \"PIA task 2\" offline (the tick registered), then closed the app before reconnecting", ticked2);
   await sleep(2500);
   await app.close();
   await sleep(1000);
@@ -482,31 +485,49 @@ try {
   ok("…without asking the server for the removed file", !requests.some((r) => r.at > swapAt && r.path === `/${oldJournal}`));
   await app.click("Reload MyLifeHub", `document.querySelector('#update-notice-title').closest('section')`);
   ok("Reload MyLifeHub brings P2 (and the notice is gone)", (await app.waitFor(`document.querySelector('meta[name="mylifehub-build"]')?.content === ${J(P2.meta)} && !!document.querySelector('main#main')`, 40000)) && !(await app.ev(`!!document.querySelector('#update-notice-title')`)));
-  // P2's worker must have finished downloading P2 (until then the complete P1 is what works offline).
-  const p2Ready = await app.waitFor(`Promise.all([
-    caches.open('mylifehub-app-${P2.meta}').then(c => c.match('/__mylifehub/installed-at')).then(r => !!r),
-    navigator.serviceWorker.getRegistration().then(r => !!r && !r.installing && !r.waiting && r.active?.state === 'activated'),
-  ]).then(([stamped, active]) => stamped && active)`, 30000);
-  const p2State = p2Ready ? "" : J(await app.ev(`Promise.all([
-    caches.keys(),
-    caches.open('mylifehub-app-${P2.meta}').then(c => c.keys()).then(k => k.length),
-    caches.open('mylifehub-app-${P2.meta}').then(c => c.match('/__mylifehub/installed-at')).then(r => !!r),
-    navigator.serviceWorker.getRegistration().then(r => r && ({ installing: r.installing?.state ?? null, waiting: r.waiting?.state ?? null, active: r.active?.state ?? null })),
-    Promise.resolve(!!navigator.serviceWorker.controller),
-  ]).then(([names, files, stamped, reg, controlled]) => ({ names, files, stamped, reg, controlled }))`));
-  ok("P2's worker finished downloading P2 and is active", p2Ready, p2State);
+  // The new worker downloads in the background but doesn't take over while MyLifeHub is open:
+  // the open window keeps P1's worker, and the browser hands over once the window is closed.
+  const regState = `navigator.serviceWorker.getRegistration().then(r => r && ({ installing: r.installing?.state ?? null, waiting: r.waiting?.state ?? null, active: r.active?.state ?? null, controlled: !!navigator.serviceWorker.controller }))`;
+  const stamped = (b) => `caches.open('mylifehub-app-${b.meta}').then(c => c.match('/__mylifehub/installed-at')).then(r => !!r)`;
+  const builtAs = (tab) => tab.ev(`({ build: document.querySelector('meta[name="mylifehub-build"]')?.content ?? null, title: document.title, href: location.href, text: document.body.innerText.slice(0, 100) })`);
+  const p2Waiting = await app.waitFor(`Promise.all([${stamped(P2)}, ${regState}]).then(([s, r]) => s && !!r && !r.installing && r.waiting === 'installed' && r.active === 'activated' && r.controlled)`, 30000);
+  ok("P2's worker downloaded P2 and waits; P1's stays in charge while MyLifeHub is open", p2Waiting, p2Waiting ? "" : J(await app.ev(`Promise.all([caches.keys(), ${stamped(P2)}, ${regState}])`)));
+  await app.click(`css:aside.sidebar a.nav-item[href="/journal"]`);
+  ok("the reloaded window works on P2 meanwhile (P2's own Journal page opens)", (await app.waitFor(`location.pathname === '/journal' && !!document.querySelector('main#main') && !document.querySelector('[data-error-kind]')`, 15000)) && (await app.ev(`performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === ${J("/" + P2.chunk("Journal"))})`)) === true);
+  await setOffline(app, true);
+  await app.s("Page.reload");
+  await sleep(1500);
+  const offlineP1 = await app.waitFor(`document.querySelector('meta[name="mylifehub-build"]')?.content === ${J(P1.meta)} && document.title === 'MyLifeHub' && ${bodyHas("needs an internet connection to open your space")}`, 30000);
+  ok("offline before MyLifeHub is closed: the complete previous version (P1) opens and explains it's offline", offlineP1, offlineP1 ? "" : J(await builtAs(app)));
+  await setOffline(app, false);
+  ok("back online: the account opens again", await app.waitFor(`!!document.querySelector('main#main')`, 45000));
+  // Closing MyLifeHub (this is its only window): P2's worker takes over.
+  await app.close();
+  await sleep(1500);
+  app = await openTab({ emulate: standalone });
+  await app.go("/");
+  const p2Active = await app.waitFor(`${regState}.then(r => !!r && !r.installing && !r.waiting && r.active === 'activated' && r.controlled)`, 30000);
+  ok("after closing MyLifeHub, P2's worker has taken over (nothing waiting)", p2Active, p2Active ? "" : J(await app.ev(regState)));
+  ok("…the reopened app runs P2, signed in", (await app.waitFor(`!!document.querySelector('main#main')`, 40000)) && (await runningBuild(app)) === P2.meta);
   await setOffline(app, true);
   await app.s("Page.reload");
   await sleep(1500);
   const offlineP2 = await app.waitFor(`document.querySelector('meta[name="mylifehub-build"]')?.content === ${J(P2.meta)}`, 20000);
-  const seen = offlineP2 ? "" : J(await app.ev(`({ build: document.querySelector('meta[name="mylifehub-build"]')?.content ?? null, title: document.title, href: location.href })`));
-  ok("offline after the update, the kept app is P2 (never an older one)", offlineP2, seen);
+  ok("offline after reopening, the kept app is P2 (never an older one)", offlineP2, offlineP2 ? "" : J(await builtAs(app)));
   await setOffline(app, false);
   await app.waitFor(`!!document.querySelector('main#main')`, 45000);
   deploy(P3);
   await app.s("Page.reload");
   ok("opening the app online always gets the deployed version (P3)", await app.waitFor(`document.querySelector('meta[name="mylifehub-build"]')?.content === ${J(P3.meta)} && !!document.querySelector('main#main')`, 40000));
-  ok("…the worker updates to P3 and keeps only P3 and P2 (older copies removed)", await app.waitFor(`caches.keys().then(k => { const a = k.filter(n => n.startsWith('mylifehub-app-')).sort(); return a.length === 2 && a.includes('mylifehub-app-${P3.meta}') && a.includes('mylifehub-app-${P2.meta}'); })`, 30000), J(await appCaches(app)));
+  const p3Waiting = await app.waitFor(`Promise.all([${stamped(P3)}, ${regState}]).then(([s, r]) => s && !!r && r.waiting === 'installed' && r.active === 'activated')`, 30000);
+  ok("P3's worker downloads in the background and waits while MyLifeHub is open", p3Waiting, p3Waiting ? "" : J(await app.ev(`Promise.all([caches.keys(), ${stamped(P3)}, ${regState}])`)));
+  await app.close();
+  await sleep(1500);
+  app = await openTab({ emulate: standalone });
+  await app.go("/");
+  const p3Kept = await app.waitFor(`Promise.all([caches.keys(), ${regState}]).then(([k, r]) => { const a = k.filter(n => n.startsWith('mylifehub-app-')).sort(); return a.length === 2 && a.includes('mylifehub-app-${P3.meta}') && a.includes('mylifehub-app-${P2.meta}') && !!r && !r.waiting && r.active === 'activated'; })`, 30000);
+  ok("after closing and reopening, P3 has taken over and only P3 and P2 are kept (older copies removed)", p3Kept, J(await appCaches(app)));
+  ok("…the reopened app runs P3, signed in", (await app.waitFor(`!!document.querySelector('main#main')`, 40000)) && (await runningBuild(app)) === P3.meta);
 
   // ======================================================== account switching and what's kept
   console.log("\n[P7] Switching accounts in the app; what the worker keeps");

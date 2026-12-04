@@ -126,7 +126,8 @@ export function checkForUpdate(opts: { force?: boolean } = {}): Promise<LatestBu
   inFlight = fetchLatest().then((res) => {
     inFlight = null;
     if (res.status === "ok") {
-      // A version not seen before: let the service worker get its files ready for offline use.
+      // A version not seen before: let the service worker download its files in the background
+      // (it takes over for offline use once MyLifeHub is closed).
       if (res.version !== current && res.version !== latest) refreshServiceWorker();
       latest = res.version;
       recompute();

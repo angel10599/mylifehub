@@ -5,8 +5,10 @@
  *
  * Only production builds register it (they have a build ID); development never does. Updates:
  * the browser checks /sw.js whenever MyLifeHub opens, and src/lib/appUpdate.ts asks for a check as
- * soon as it notices a newer deployment, so the new version's files are ready for offline use. The
- * "MyLifeHub has been updated!" notice still decides when the page itself reloads.
+ * soon as it notices a newer deployment, so the new version's files download in the background.
+ * The new worker takes over once MyLifeHub is closed; until then the current one keeps serving
+ * (offline, the complete current version opens). The "MyLifeHub has been updated!" notice still
+ * decides when the page itself reloads, and online that reload gets the new version from the server.
  */
 let registration: ServiceWorkerRegistration | null = null;
 

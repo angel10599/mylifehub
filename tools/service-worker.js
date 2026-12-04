@@ -9,8 +9,11 @@
  * - It only ever touches MyLifeHub's own public files. Sign-in, Firebase/Firestore, Google and font
  *   requests, and /version.json, pass straight through: account data, tokens and passwords are never
  *   stored by this worker. Everything it keeps is identical for every user.
- * - A new version installs in the background and takes over right away. The previous version's
- *   files are kept too, so a tab still running it can open its pages; older ones are removed.
+ * - A new version downloads in the background but only takes over once MyLifeHub is closed (no
+ *   window uses the current version anymore), so an open window is never switched mid-use. Until
+ *   then the current version keeps serving: pages still come from the server when online (so
+ *   "Reload MyLifeHub" shows the new version), and offline the complete current version opens.
+ *   When the new version takes over, it keeps the previous version's files and removes older ones.
  * - Alarm notifications shown through it bring MyLifeHub to the front when tapped.
  */
 const BUILD = /*__MLH_BUILD__*/ { version: "dev", shell: [], media: [] };
@@ -46,7 +49,9 @@ self.addEventListener("install", (event) => {
         throw new Error("MyLifeHub: the deployed page belongs to another version");
       }
       await cache.put(INSTALLED_AT, new Response(String(Date.now())));
-      await self.skipWaiting();
+      // No skipWaiting(): taking over while a window is open made the browser hold that window's
+      // requests until the handover finished (sometimes for half a minute). The browser activates
+      // this version by itself once no window uses the current one.
     })(),
   );
 });
@@ -76,6 +81,7 @@ self.addEventListener("activate", (event) => {
         if (!MEDIA.has(path) || path.startsWith("/icons/")) await media.delete(req);
       }
       if (self.registration.navigationPreload) await self.registration.navigationPreload.enable().catch(() => {});
+      // On the first visit, the page that registered the worker comes under its control right away.
       await self.clients.claim();
     })(),
   );
@@ -123,7 +129,11 @@ async function appFile(req, path) {
   return res;
 }
 
-/** A file kept for a previous version (a tab still running it may need its code). */
+/**
+ * A file kept for another version: a window still running the previous version may need its code,
+ * and a window already showing a newer version (reloaded before that version's worker took over)
+ * finds the files that worker downloaded.
+ */
 async function matchKept(path) {
   for (const name of await caches.keys()) {
     if (!name.startsWith(APP_PREFIX) || name === APP_CACHE) continue;
