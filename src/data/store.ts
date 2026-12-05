@@ -2368,14 +2368,16 @@ export function toggleTask(id: string): { completed: boolean; spawned?: Task; ne
     if (!task.completed) {
       completed = true;
       const updated: Task = { ...task, completed: true, completedAt: nowIso, retainFrom: undefined };
-      if (task.recurring !== "none" && task.dueDate) {
+      const template = task.recurring !== "none" && task.dueDate ? nextOccurrenceTemplate(task, toISO(now)) : undefined;
+      // A custom repeat past its end date has no next occurrence: the series is finished.
+      if (template?.dueDate) {
         const existing = task.spawnedId ? s.tasks.find((t) => t.id === task.spawnedId) : undefined;
         if (existing) {
           next = existing;
         } else {
           spawned = {
             ...task,
-            ...nextOccurrenceTemplate(task, toISO(now)),
+            ...template,
             id: uid("t_"),
             completed: false,
             completedAt: undefined,
@@ -2814,6 +2816,7 @@ export function rescheduleScheduledItem(params: {
             ...t,
             id: uid("t_"),
             recurring: "none",
+            repeatRule: undefined,
             anchorDay: undefined,
             dueDate: newDate,
             dueTime: newTime ?? t.dueTime,
@@ -2821,12 +2824,14 @@ export function rescheduleScheduledItem(params: {
           };
           // The series moves on to its next valid date (anchored to its day of the month).
           const anchor = taskAnchorDay(t);
+          const nextDue = nextTaskDueDate(t.dueDate, t.recurring, todayISO(), anchor, t.repeatRule);
           const advanced: Task = {
             ...t,
-            dueDate: nextTaskDueDate(t.dueDate, t.recurring, todayISO(), anchor),
+            dueDate: nextDue,
             anchorDay: t.recurring === "monthly" || t.recurring === "yearly" ? anchor : undefined,
           };
-          tasks = [detached, ...s.tasks.map((x) => (x.id === refId ? advanced : x))];
+          // The series' last occurrence (a custom repeat past its end date): only the moved copy remains.
+          tasks = nextDue ? [detached, ...s.tasks.map((x) => (x.id === refId ? advanced : x))] : [detached, ...s.tasks.filter((x) => x.id !== refId)];
         } else {
           tasks = s.tasks.map((x) => (x.id === refId ? { ...x, dueDate: newDate, dueTime: newTime ?? x.dueTime } : x));
         }

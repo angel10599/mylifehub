@@ -127,6 +127,11 @@ interface AuthContextValue {
   syncError: string | null;
   phase: WorkspacePhase;
   loadingReason: LoadingReason;
+  /**
+   * The app opened with a saved session (this page load started signed in, and the account hasn't
+   * changed since). Its workspace then loads behind page skeletons instead of the cat screen.
+   */
+  openedWithSession: boolean;
   workspaceError: string | null;
   /** Loads the signed-in account's workspace again after an error. */
   retryWorkspace: () => void;
@@ -164,6 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isFirebaseConfigured);
   const [phase, setPhase] = useState<WorkspacePhase>(isFirebaseConfigured ? "loading" : "idle");
   const [loadingReason, setLoadingReason] = useState<LoadingReason>("restore");
+  const [openedWithSession, setOpenedWithSession] = useState(false);
+  const firstAuthEventRef = useRef(true);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingProfile | null>(null);
   const [hadExistingWorkspace, setHadExistingWorkspace] = useState<boolean>(false);
@@ -210,8 +217,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!active) return;
+      const firstEvent = firstAuthEventRef.current;
+      firstAuthEventRef.current = false;
 
       if (!nextUser) {
+        setOpenedWithSession(false);
         generationRef.current += 1;
         lastUidRef.current = null;
         setUser(null);
@@ -225,6 +235,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const reason: LoadingReason = !lastUidRef.current ? "sign-in" : lastUidRef.current !== nextUser.uid ? "switch" : "restore";
+      // Signed in when the app opened: a restored session. Signing in or switching later isn't one.
+      if (firstEvent) setOpenedWithSession(true);
+      else if (reason !== "restore") setOpenedWithSession(false);
       lastUidRef.current = nextUser.uid;
       // Forget the previous account's onboarding right away; nothing of it may carry over.
       setOnboarding(null);
@@ -495,6 +508,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       syncError: workspaceError,
       phase,
       loadingReason,
+      openedWithSession,
       workspaceError,
       retryWorkspace,
       initializePendingWorkspace,
@@ -520,6 +534,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       phase,
       loadingReason,
+      openedWithSession,
       workspaceError,
       retryWorkspace,
       initializePendingWorkspace,

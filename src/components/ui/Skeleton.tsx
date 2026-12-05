@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { cx } from "../../lib/format";
+import { Logo } from "../illustrations/Shapes";
 
 /**
  * Skeleton placeholders shown while a page's content loads (for example while its code is
@@ -171,6 +172,60 @@ export function PageSkeleton({ path }: { path: string }) {
   return (
     <div role="status" aria-busy="true" aria-label="Loading page" className="page-skeleton">
       {content}
+    </div>
+  );
+}
+
+/**
+ * The whole app's frame in skeleton form (sidebar, top bar, page, bottom bar), shown when the app
+ * opens with a saved session and the account's data is still on its way. It shows nothing of any
+ * account (no names, counts or settings), so it can't reveal another account's data.
+ */
+export function AppShellSkeleton({ path, notice }: { path: string; notice?: React.ReactNode }) {
+  return (
+    <div className="app app-shell-skeleton">
+      <aside className="sidebar" aria-hidden>
+        <div className="sidebar-inner glass">
+          <div className="sidebar-brand flex items-center gap-2.5 px-4 pt-5 pb-4">
+            <Logo size={46} className="-translate-y-[2px]" />
+            <Bone className="nav-label" w={110} h={18} r={8} />
+          </div>
+          <div className="grid gap-1 px-3">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="nav-item">
+                <Bone w={20} h={20} r={7} className="flex-none" />
+                <Bone className="nav-label" w={70 + ((i * 17) % 40)} h={11} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </aside>
+      <div className="main">
+        <div className="topbar" aria-hidden>
+          <div className="navbar">
+            <div className="nav-brand">
+              <Bone w={96} h={22} r={8} />
+            </div>
+            <div className="nav-actions">
+              {Array.from({ length: 3 }, (_, i) => (
+                <Bone key={i} w={40} h={40} r={999} className="flex-none" />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="content">
+          {notice}
+          <PageSkeleton path={path} />
+        </div>
+      </div>
+      <div className="mobile-nav glass-strong" aria-hidden>
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="mnav-item">
+            {i === 2 ? <Bone w={50} h={50} r={999} style={{ translate: "0 -14px" }} /> : <Bone w={22} h={22} r={7} />}
+            {i !== 2 && <Bone w={34} h={8} />}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

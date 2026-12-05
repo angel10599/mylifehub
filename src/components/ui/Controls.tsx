@@ -132,7 +132,7 @@ export function SwitchRow({ checked, onChange, label, hint }: { checked: boolean
   const id = useId();
   return (
     <div className="flex items-center justify-between gap-4 py-2">
-      <label htmlFor={id} className="cursor-pointer">
+      <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
         <span className="block text-[0.92rem] font-medium">{label}</span>
         {hint && <span className="text-soft block text-[0.8rem]">{hint}</span>}
       </label>
@@ -343,6 +343,188 @@ export function SwatchPicker({ value, onChange, colors, label }: { value: string
           style={{ background: c, boxShadow: value === c ? `0 0 0 2px var(--c-glass), 0 0 0 4px ${c}` : "inset 0 0 0 1px rgb(0 0 0 / .06)" }}
         />
       ))}
+    </div>
+  );
+}
+
+/** "13:05" → { hour: "1", minute: "05", pm: true }; null for an empty or unreadable value. */
+export function splitTime(v?: string): { hour: string; minute: string; pm: boolean } | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(v ?? "");
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (h > 23 || Number(m[2]) > 59) return null;
+  return { hour: String(h % 12 === 0 ? 12 : h % 12), minute: m[2], pm: h >= 12 };
+}
+
+/** 12-hour parts → stored "HH:MM" (24-hour), or "" while the hour is missing or not 1–12. */
+export function joinTime(hour: string, minute: string, pm: boolean): string {
+  const h = Number(hour);
+  if (!hour || !Number.isInteger(h) || h < 1 || h > 12) return "";
+  const m = minute === "" ? 0 : Number(minute);
+  if (!Number.isInteger(m) || m < 0 || m > 59) return "";
+  return `${String((h % 12) + (pm ? 12 : 0)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/**
+ * A clock time in 12-hour form: hour : minutes and AM / PM, the same on every device (a native
+ * time input follows the device's locale and may show 24-hour time). The value stays the stored
+ * 24-hour "HH:MM" ("" for no time), so scheduling is unchanged.
+ */
+export function TimeInput({
+  value,
+  onChange,
+  id,
+  label,
+  invalid,
+  clearable = true,
+  compact,
+  className,
+}: {
+  value: string | undefined;
+  onChange: (v: string) => void;
+  id?: string;
+  /** Names the field for screen readers ("Time", "Starts"…). */
+  label: string;
+  invalid?: boolean;
+  /** Shows a clear button while a time is set (for optional times). */
+  clearable?: boolean;
+  compact?: boolean;
+  className?: string;
+}) {
+  const initial = splitTime(value);
+  const [hour, setHour] = useState(initial?.hour ?? "");
+  const [minute, setMinute] = useState(initial?.minute ?? "");
+  const [pm, setPm] = useState(initial?.pm ?? new Date().getHours() >= 12);
+  const hourRef = useRef<HTMLInputElement>(null);
+  const minuteRef = useRef<HTMLInputElement>(null);
+  const sent = useRef(value ?? "");
+
+  // A time set from outside (a default, a reset) replaces what is shown.
+  useEffect(() => {
+    if ((value ?? "") === sent.current) return;
+    sent.current = value ?? "";
+    const p = splitTime(value);
+    setHour(p?.hour ?? "");
+    setMinute(p?.minute ?? "");
+    if (p) setPm(p.pm);
+  }, [value]);
+
+  const commit = (h: string, m: string, isPm: boolean) => {
+    const next = joinTime(h, m, isPm);
+    if (next === sent.current) return;
+    sent.current = next;
+    onChange(next);
+  };
+
+  const onHour = (raw: string) => {
+    let d = raw.replace(/\D/g, "").slice(0, 2);
+    if (d.length === 2 && (Number(d) > 12 || Number(d) === 0)) d = d.slice(1);
+    setHour(d);
+    commit(d, minute, pm);
+    // "1" may still become 10–12; any other digit is a whole hour.
+    if (d.length === 2 || (d.length === 1 && Number(d) > 1)) {
+      minuteRef.current?.focus();
+      minuteRef.current?.select();
+    }
+  };
+  const onMinute = (raw: string) => {
+    let d = raw.replace(/\D/g, "").slice(0, 2);
+    if (d.length === 1 && Number(d) > 5) d = `0${d}`;
+    if (d.length === 2 && Number(d) > 59) d = d.slice(1);
+    setMinute(d);
+    commit(hour, d, pm);
+  };
+  /** Arrow keys step the hour (1–12) or the minutes (00–59), wrapping around. */
+  const step = (part: "h" | "m", dir: 1 | -1) => {
+    if (part === "h") {
+      const h = Number(hour) || (dir === 1 ? 0 : 1);
+      const next = String(((h - 1 + dir + 12) % 12) + 1);
+      setHour(next);
+      commit(next, minute, pm);
+    } else {
+      const m = minute === "" ? 0 : Number(minute);
+      const next = String((m + dir + 60) % 60).padStart(2, "0");
+      setMinute(next);
+      commit(hour, next, pm);
+    }
+  };
+  const clear = () => {
+    setHour("");
+    setMinute("");
+    commit("", "", pm);
+    hourRef.current?.focus();
+  };
+
+  const partProps = {
+    type: "text",
+    inputMode: "numeric" as const,
+    autoComplete: "off",
+    maxLength: 2,
+    placeholder: "--",
+    className: "time12-part",
+  };
+  return (
+    <div className={cx("time12", compact && "time12-compact", className)} role="group" aria-label={label}>
+      <div className="input time12-box" onClick={(e) => e.target === e.currentTarget && hourRef.current?.focus()}>
+        <input
+          {...partProps}
+          ref={hourRef}
+          id={id}
+          value={hour}
+          aria-label={`${label}, hour`}
+          aria-invalid={invalid || undefined}
+          onChange={(e) => onHour(e.target.value)}
+          onBlur={(e) => {
+            if (!hour) return;
+            setHour(String(Number(hour)));
+            // Leaving with only an hour typed means on the hour: show the :00 that was saved.
+            if (minute === "" && e.relatedTarget !== minuteRef.current) setMinute("00");
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              step("h", e.key === "ArrowUp" ? 1 : -1);
+            }
+          }}
+        />
+        <span aria-hidden className="text-soft">
+          :
+        </span>
+        <input
+          {...partProps}
+          ref={minuteRef}
+          value={minute}
+          aria-label={`${label}, minutes`}
+          onChange={(e) => onMinute(e.target.value)}
+          onBlur={() => minute.length === 1 && setMinute(minute.padStart(2, "0"))}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              step("m", e.key === "ArrowUp" ? 1 : -1);
+            } else if (e.key === "Backspace" && minute === "") {
+              e.preventDefault();
+              hourRef.current?.focus();
+            }
+          }}
+        />
+      </div>
+      <Segmented
+        value={pm ? "PM" : "AM"}
+        onChange={(v) => {
+          setPm(v === "PM");
+          commit(hour, minute, v === "PM");
+        }}
+        ariaLabel={`${label}, AM or PM`}
+        options={[
+          { value: "AM", label: "AM" },
+          { value: "PM", label: "PM" },
+        ]}
+      />
+      {clearable && (hour || minute) && (
+        <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Clear ${label.toLowerCase()}`} onClick={clear}>
+          <X size={16} />
+        </button>
+      )}
     </div>
   );
 }

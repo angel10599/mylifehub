@@ -175,12 +175,25 @@ service cloud.firestore {
         && isServerTime(d.syncedAt);
     }
 
+    // repeatRule: a custom repeat ('custom' tasks only): every 1-99 days or weeks, for weeks
+    // on chosen weekdays (0 = Sunday ... 6 = Saturday), with an optional last date.
+    function isRepeatRule(r) {
+      return r is map
+        && r.keys().hasOnly(['every', 'unit', 'days', 'until'])
+        && r.keys().hasAll(['every', 'unit'])
+        && r.every is int && r.every >= 1 && r.every <= 99
+        && r.unit in ['day', 'week']
+        && (!('days' in r) || (r.days is list && r.days.size() >= 1 && r.days.size() <= 7
+              && r.days.toSet().size() == r.days.size() && r.days.hasOnly([0, 1, 2, 3, 4, 5, 6])))
+        && (!('until' in r) || isDate(r.until));
+    }
+
     // anchorDay: day of the month a monthly or yearly task repeats on (1-31).
     // retainFrom: when the 30 days in Completed History started, for completed tasks saved
     // without a completion time.
     function isTask(d, userId, docId) {
       return isRecord(d, userId, docId,
-          ['title', 'description', 'priority', 'dueDate', 'dueTime', 'category', 'recurring',
+          ['title', 'description', 'priority', 'dueDate', 'dueTime', 'category', 'recurring', 'repeatRule',
            'completed', 'completedAt', 'createdAt', 'spawnedId', 'anchorDay', 'retainFrom', 'reminder'],
           ['title', 'priority', 'category', 'recurring', 'completed', 'createdAt'])
         && isTitle(d.title)
@@ -189,7 +202,9 @@ service cloud.firestore {
         && isOptDate(d, 'dueDate')
         && isOptTime(d, 'dueTime')
         && d.category in ['personal', 'school', 'work', 'home', 'errands', 'health', 'other']
-        && d.recurring in ['none', 'daily', 'weekly', 'monthly', 'yearly']
+        && d.recurring in ['none', 'daily', 'weekly', 'weekdays', 'custom', 'monthly', 'yearly']
+        && (d.recurring == 'custom') == ('repeatRule' in d)
+        && (!('repeatRule' in d) || isRepeatRule(d.repeatRule))
         && d.completed is bool
         && (!('completedAt' in d) || isDateTime(d.completedAt))
         && isDateTime(d.createdAt)

@@ -272,7 +272,7 @@ export function MoodFace({ mood, size = 32 }: { mood: Mood; size?: number }) {
 }
 
 /** The official MyLifeHub logo mark (1320x1204 PNG). */
-export function Logo({ size = 40, alt = "", className, style }: { size?: number; alt?: string; className?: string; style?: CSSProperties }) {
+export function Logo({ size = 40, alt = "", className, style, onLoad }: { size?: number; alt?: string; className?: string; style?: CSSProperties; onLoad?: () => void }) {
   const width = Math.round(size * (1320 / 1204));
   return (
     <img
@@ -282,6 +282,7 @@ export function Logo({ size = 40, alt = "", className, style }: { size?: number;
       height={size}
       draggable={false}
       className={className}
+      onLoad={onLoad}
       style={{
         height: size,
         width: "auto",

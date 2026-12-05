@@ -1,5 +1,5 @@
 import { CloudOff, LogOut, RotateCcw } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import openingDark from "../../../IMAGE/STICKER BACKGROUND/SYSTEM/MyLifeHub-opening-dark.png";
 import openingTransparent from "../../../IMAGE/STICKER BACKGROUND/SYSTEM/MyLifeHub-opening-transparent.png";
 import { useAppState } from "../../data/store";
@@ -213,56 +213,4 @@ export function WorkspaceErrorScreen({
       </section>
     </div>
   );
-}
-
-/**
- * Initial application boot overlay: stays visible only while fonts and initial render
- * settle (no artificial fixed delay), then fades out smoothly and unmounts.
- */
-export function AppBootScreen() {
-  const [phase, setPhase] = useState<"visible" | "fading" | "done">("visible");
-
-  useEffect(() => {
-    let cancelled = false;
-    let raf1 = 0;
-    let raf2 = 0;
-    let fadeTimer: number | undefined;
-    let fontTimeout: number | undefined;
-
-    const finishInit = () => {
-      if (cancelled) return;
-      raf1 = window.requestAnimationFrame(() => {
-        raf2 = window.requestAnimationFrame(() => {
-          if (cancelled) return;
-          setPhase("fading");
-          fadeTimer = window.setTimeout(() => {
-            if (!cancelled) setPhase("done");
-          }, 260);
-        });
-      });
-    };
-
-    const fontsReady =
-      typeof document !== "undefined" && "fonts" in document
-        ? Promise.race([
-            document.fonts.ready,
-            new Promise<void>((resolve) => {
-              fontTimeout = window.setTimeout(resolve, 750);
-            }),
-          ])
-        : Promise.resolve();
-
-    void fontsReady.then(finishInit);
-
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-      if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
-      if (fontTimeout !== undefined) window.clearTimeout(fontTimeout);
-    };
-  }, []);
-
-  if (phase === "done") return null;
-  return <LoadingScreen fullScreen closing={phase === "fading"} label="Preparing your little space..." />;
 }

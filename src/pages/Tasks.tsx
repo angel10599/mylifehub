@@ -30,7 +30,7 @@ import { formatShortOffset, resolveEventReminder, resolveTaskReminder } from "..
 import { BILL_CATS, EVENT_CATS, HUE, REMINDER_CATS, TASK_CATS, WISH_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, LIST_STATUS_LABEL, SORT_ICON, SORT_LABEL, completionLabel, metaOptions, withAll, withCounts } from "../data/options";
 import { getState, patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
-import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
+import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, describeRepeat, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
 import type { BillCategory, EventCategory, ReminderCategory, Task, TaskCategory, WishCategory } from "../data/types";
 import { addDays, compareDeadlines, formatDate, formatLong, formatTime, relativeDay, todayISO } from "../lib/date";
 import { cx, money, uid } from "../lib/format";
@@ -40,7 +40,7 @@ type View = (typeof VIEWS)[number];
 
 type Sort = "due" | "newest" | "alpha";
 
-const REC_LABEL = { none: "", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" };
+const REC_LABEL = { none: "", daily: "Daily", weekly: "Weekly", weekdays: "Weekdays", monthly: "Monthly", yearly: "Yearly" };
 
 const BILL_FREQ_LABEL: Record<string, string> = { once: "", weekly: "Weekly", monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly" };
 
@@ -323,7 +323,7 @@ export default function Tasks() {
         color: m.color,
         icon: m.icon,
         badgeLabel: m.label,
-        repeatLabel: t.recurring !== "none" ? REC_LABEL[t.recurring] : undefined,
+        repeatLabel: t.recurring === "custom" ? describeRepeat(t, (d) => formatDate(d)) : t.recurring !== "none" ? REC_LABEL[t.recurring] : undefined,
         task: t,
         alarmBadge,
       });

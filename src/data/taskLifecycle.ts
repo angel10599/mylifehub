@@ -1,5 +1,5 @@
-import { addDays, diffDays, toISO, type ISODate } from "../lib/date";
-import type { Recurrence, Task } from "./types";
+import { addDays, diffDays, fromISO, toISO, type ISODate } from "../lib/date";
+import type { Recurrence, RepeatRule, Task } from "./types";
 
 /**
  * Task lifecycle rules: when a recurring task repeats, how long a completed task stays in
@@ -97,18 +97,91 @@ function shiftMonthsAnchored(date: ISODate, months: number, anchorDay: number): 
   return `${ny}-${pad(nm + 1)}-${pad(Math.min(anchorDay, daysInMonth(ny, nm)))}`;
 }
 
+/** 0 = Sunday … 6 = Saturday. */
+const weekdayOf = (d: ISODate) => fromISO(d).getDay();
+/** The Sunday that starts the week of `d`. */
+const weekStartOf = (d: ISODate) => addDays(d, -weekdayOf(d));
+const isWeekday = (d: ISODate) => {
+  const w = weekdayOf(d);
+  return w >= 1 && w <= 5;
+};
+
+export const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+export const MAX_REPEAT_EVERY = 99;
+
+/** A custom rule with safe values: whole `every` from 1 to 99, known weekdays (sorted, no repeats), a valid end date. */
+export function normalizeRepeatRule(rule: Partial<RepeatRule> | undefined): RepeatRule {
+  const every = Math.min(MAX_REPEAT_EVERY, Math.max(1, Math.round(Number(rule?.every) || 1)));
+  const unit = rule?.unit === "week" ? "week" : "day";
+  const out: RepeatRule = { every, unit };
+  if (unit === "week") {
+    const days = [...new Set((rule?.days ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+    if (days.length) out.days = days;
+  }
+  if (rule?.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until)) out.until = rule.until;
+  return out;
+}
+
+/**
+ * The first date on or after `date` that fits the pattern: the next weekday for "weekdays", the
+ * next chosen weekday for a weekly custom rule, otherwise `date` itself. A new or edited task
+ * starts there, and the rule's weeks are counted from it.
+ */
+export function firstOccurrenceFrom(date: ISODate, rec: Recurrence, rule?: RepeatRule): ISODate {
+  if (rec === "weekdays") {
+    let d = date;
+    while (!isWeekday(d)) d = addDays(d, 1);
+    return d;
+  }
+  if (rec === "custom") {
+    const r = normalizeRepeatRule(rule);
+    if (r.unit === "week" && r.days?.length) {
+      let d = date;
+      for (let i = 0; i < 7 && !r.days.includes(weekdayOf(d)); i++) d = addDays(d, 1);
+      return d;
+    }
+  }
+  return date;
+}
+
 /**
  * The next due date of a recurring task: the first date in its pattern that comes after both
  * its current due date and today. Occurrences missed while the task was overdue are skipped,
- * never created, so the next copy is never already in the past.
+ * never created, so the next copy is never already in the past. Undefined when a custom repeat
+ * has reached its end date (the series is finished).
  */
-export function nextTaskDueDate(due: ISODate, rec: Recurrence, today: ISODate, anchorDay?: number): ISODate {
+export function nextTaskDueDate(due: ISODate, rec: Recurrence, today: ISODate, anchorDay?: number, rule?: RepeatRule): ISODate | undefined {
   if (rec === "none") return due;
   const floor = due > today ? due : today;
   if (rec === "daily") return addDays(floor, 1);
   if (rec === "weekly") {
     const weeks = Math.floor(diffDays(due, floor) / 7) + 1;
     return addDays(due, weeks * 7);
+  }
+  if (rec === "weekdays") {
+    let d = addDays(floor, 1);
+    while (!isWeekday(d)) d = addDays(d, 1);
+    return d;
+  }
+  if (rec === "custom") {
+    const r = normalizeRepeatRule(rule);
+    let next: ISODate | undefined;
+    if (r.unit === "day") {
+      const steps = Math.floor(diffDays(due, floor) / r.every) + 1;
+      next = addDays(due, steps * r.every);
+    } else {
+      // Weeks are counted from the week of the current due date, so the rhythm stays the same.
+      const days = r.days?.length ? r.days : [weekdayOf(due)];
+      const startWeek = weekStartOf(due);
+      for (let d = addDays(floor, 1), i = 0; i <= 7 * (r.every + 1); d = addDays(d, 1), i++) {
+        const weeksApart = Math.round(diffDays(startWeek, weekStartOf(d)) / 7);
+        if (weeksApart % r.every === 0 && days.includes(weekdayOf(d))) {
+          next = d;
+          break;
+        }
+      }
+    }
+    return next && r.until && next > r.until ? undefined : next;
   }
   const step = rec === "monthly" ? 1 : 12;
   const anchor = anchorDay ?? Number(due.slice(8, 10));
@@ -133,14 +206,40 @@ export function nextTaskDueDate(due: ISODate, rec: Recurrence, today: ISODate, a
   return next;
 }
 
-/** The copy a recurring task gets when it is completed (before ids and timestamps are set). */
+/**
+ * The copy a recurring task gets when it is completed (before ids and timestamps are set).
+ * `dueDate` is undefined when the series has ended: then no copy is made.
+ */
 export function nextOccurrenceTemplate(task: Task, today: ISODate): Pick<Task, "dueDate" | "anchorDay"> {
   const anchor = taskAnchorDay(task);
   const keepsAnchor = task.recurring === "monthly" || task.recurring === "yearly";
   return {
-    dueDate: task.dueDate ? nextTaskDueDate(task.dueDate, task.recurring, today, anchor) : undefined,
+    dueDate: task.dueDate ? nextTaskDueDate(task.dueDate, task.recurring, today, anchor, task.repeatRule) : undefined,
     anchorDay: keepsAnchor ? anchor : undefined,
   };
+}
+
+const REPEAT_TEXT: Record<Exclude<Recurrence, "custom">, string> = {
+  none: "",
+  daily: "Every day",
+  weekly: "Every week",
+  weekdays: "Weekdays",
+  monthly: "Every month",
+  yearly: "Every year",
+};
+
+/** How a task repeats, in words: "Every 2 weeks on Mon, Wed until Dec 31". Empty when it doesn't. */
+export function describeRepeat(task: Pick<Task, "recurring" | "repeatRule">, formatEnd?: (d: ISODate) => string): string {
+  if (task.recurring !== "custom") return REPEAT_TEXT[task.recurring] ?? "";
+  const r = normalizeRepeatRule(task.repeatRule);
+  let text: string;
+  if (r.unit === "day") text = r.every === 1 ? "Every day" : `Every ${r.every} days`;
+  else {
+    text = r.every === 1 ? "Every week" : `Every ${r.every} weeks`;
+    if (r.days?.length) text += ` on ${r.days.length === 5 && r.days.every((d) => d >= 1 && d <= 5) ? "weekdays" : r.days.map((d) => WEEKDAY_SHORT[d]).join(", ")}`;
+  }
+  if (r.until) text += ` until ${formatEnd ? formatEnd(r.until) : r.until}`;
+  return text;
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -163,6 +262,7 @@ export function isUntouchedNextOccurrence(task: Task, next: Task): boolean {
     (next.dueTime ?? "") === (task.dueTime ?? "") &&
     next.category === task.category &&
     next.recurring === task.recurring &&
+    sameJson(next.repeatRule, task.repeatRule) &&
     sameJson(next.reminder, task.reminder)
   );
 }

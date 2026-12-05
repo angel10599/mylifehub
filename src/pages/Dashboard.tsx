@@ -37,7 +37,7 @@ import { financeSummary, goalProgress, savingsProgress } from "../data/selectors
 import { patch, payBill, reopenBill, savedAmount, setTaskCompleted, toggleTask, updateSettings, useAppState } from "../data/store";
 import { todayTaskProgress } from "../data/taskLifecycle";
 import type { Mood, WidgetId } from "../data/types";
-import { addDays, compareDeadlines, dayOfYear, daysUntil, formatDate, formatTime, fromISO, isDaytimeHour, relativeDay, timeOfDay, toISO, todayISO } from "../lib/date";
+import { addDays, compareDeadlines, dayOfYear, daysUntil, formatClock, formatDate, formatTime, fromISO, isDaytimeHour, relativeDay, timeOfDay, toISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
 import { BudgetMeter } from "../sections/MoneyOverview";
 import { resolveMode } from "../theme/applyTheme";
@@ -243,7 +243,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
   const tod = timeOfDay(now);
   const isDay = isDaytimeHour(now);
   const today = toISO(now);
-  const timeText = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const timeText = formatClock(now);
   const name = s.settings.name.trim();
   const quote = QUOTES[(dayOfYear(now) + s.settings.quoteOffset) % QUOTES.length];
   const [shuffleTick, setShuffleTick] = useState(0);

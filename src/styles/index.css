@@ -604,6 +604,148 @@ img {
     box-shadow: 0 0 0 3px rgb(229 112 133 / 0.15);
   }
 
+  /* Forms in dialogs: a single-column grid never grows wider than the dialog because of one wide
+     control (e.g. a three-option bar on a 320 px phone); the control shrinks or scrolls instead.
+     Utilities such as sm:grid-cols-2 still set their own columns (utilities come after this layer). */
+  .modal .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Advance reminders (ReminderConfigSection): 3 equal quick buttons, then a custom row that wraps */
+  .advance-quick {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .chip.advance-chip {
+    justify-content: center;
+    min-height: 44px;
+    padding: 0.35rem 0.5rem;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+    font-size: 0.82rem;
+  }
+  .advance-custom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .advance-custom-num {
+    flex: 0 0 5rem;
+    width: 5rem;
+  }
+  .advance-custom-unit {
+    flex: 1 1 9.5rem;
+    min-width: 0;
+  }
+  .advance-custom-add {
+    flex: 1 0 auto;
+  }
+  @media (min-width: 480px) {
+    .advance-custom-add {
+      flex: 0 0 auto;
+    }
+  }
+  .advance-tag {
+    padding-right: 0.25rem;
+  }
+  .advance-tag-x {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-xs);
+    opacity: 0.7;
+  }
+  .advance-tag-x:hover,
+  .advance-tag-x:focus-visible {
+    opacity: 1;
+    background: color-mix(in srgb, var(--tag, var(--c-primary)) 20%, transparent);
+  }
+  .snooze-choices {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    max-width: 22rem;
+  }
+  .snooze-choices .chip {
+    min-height: 40px;
+  }
+
+  /* Custom repeat (TaskRepeatField) */
+  .repeat-custom {
+    display: grid;
+    gap: 1rem;
+    padding: 0.9rem;
+  }
+  .repeat-days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.35rem;
+    max-width: 24rem;
+  }
+  .chip.repeat-day {
+    justify-content: center;
+    min-height: 40px;
+    padding: 0;
+    font-weight: 600;
+  }
+
+  /* 12-hour time field (<TimeInput>): [hh : mm] [AM | PM] [×] */
+  .time12 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .time12-box {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: auto;
+    align-items: center;
+    gap: 0.1rem;
+    padding-inline: 0.8rem;
+    cursor: text;
+  }
+  .time12-box:focus-within {
+    border-color: var(--c-primary);
+    background: color-mix(in srgb, var(--c-glass) 92%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-glow) 35%, transparent);
+  }
+  .time12-box:has([aria-invalid="true"]) {
+    border-color: #e57085;
+    box-shadow: 0 0 0 3px rgb(229 112 133 / 0.15);
+  }
+  .time12-part {
+    width: 2.4ch;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    outline: none;
+    color: inherit;
+    font: inherit;
+    font-size: 1rem; /* 16px: phones don't zoom in on focus */
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .time12-part::placeholder {
+    color: color-mix(in srgb, var(--c-muted) 80%, transparent);
+  }
+  .time12 .seg button {
+    min-height: 36px;
+    padding-inline: 0.8rem;
+  }
+  .time12-compact .time12-box {
+    min-height: 38px;
+    padding-block: 0.2rem;
+  }
+  .time12-compact .seg button {
+    min-height: 30px;
+  }
+
   /* Dropdowns: one trigger for every <Select>. Rules for wording and use: src/data/options.ts */
   .select-trigger {
     display: flex;
@@ -1301,67 +1443,134 @@ img {
     padding: 12px 16px 10px;
   }
   .content {
-    padding: 8px 16px calc(104px + env(safe-area-inset-bottom));
+    /* Room for the bottom bar, its raised + button and the device's home indicator */
+    padding: 8px 16px calc(var(--mnav-h) + 34px + env(safe-area-inset-bottom));
   }
+  /* Home, Calendar, [+], Tasks, Money: five equal columns, so + is exactly in the middle */
   .mobile-nav {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
     position: fixed;
     z-index: 40;
-    left: 10px;
-    right: 10px;
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
     bottom: calc(10px + env(safe-area-inset-bottom));
-    height: 64px;
-    align-items: center;
-    justify-content: space-around;
+    max-width: 520px;
+    margin: 0 auto;
+    height: var(--mnav-h);
     border-radius: var(--r-lg);
-    padding: 0 6px;
+    padding: 0 4px;
   }
+}
+:root {
+  --mnav-h: 64px;
 }
 
 .mnav-item {
   position: relative;
-  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
   height: 52px;
+  min-height: 44px;
   border-radius: var(--r-sm);
   font-size: 0.68rem;
   font-weight: 500;
   color: var(--c-muted);
   text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
   transition: color var(--t-fast);
+}
+.mnav-label {
+  max-width: 100%;
+  padding: 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .mnav-item[aria-current="page"] {
   color: var(--c-text);
+  font-weight: 600;
 }
 .mnav-item[aria-current="page"]::before {
   content: "";
   position: absolute;
-  inset: 4px 10px;
+  inset: 3px max(4px, calc(50% - 30px));
   z-index: -1;
   border-radius: var(--r-sm);
   background: var(--tint);
   animation: pop-in 260ms var(--ease-spring);
 }
-.mnav-add {
-  width: 52px;
-  height: 52px;
-  flex: none;
-  margin: 0 4px;
+.mnav-center {
   display: grid;
   place-items: center;
-  border-radius: 18px;
+  height: 100%;
+}
+/* The + button: round, a little raised above the bar, in the theme's pastel purple */
+.mnav-add {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
   color: var(--c-button-ink);
   background: linear-gradient(140deg, var(--c-secondary), var(--c-button));
-  box-shadow: 0 10px 24px -10px var(--c-button), inset 0 1px 0 rgb(255 255 255 / 0.4);
-  translate: 0 -10px;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--c-bg1, #f4eff9) 85%, transparent),
+    0 12px 26px -10px var(--c-button),
+    inset 0 1px 0 rgb(255 255 255 / 0.45);
+  translate: 0 -14px;
+  -webkit-tap-highlight-color: transparent;
   transition: transform var(--t-fast) var(--ease-spring);
 }
 .mnav-add:active {
   transform: scale(0.92);
+}
+.mnav-add:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 4px;
+}
+@media (max-width: 359px) {
+  :root {
+    --mnav-h: 60px;
+  }
+  .mnav-item {
+    font-size: 0.62rem;
+  }
+  .mnav-add {
+    width: 50px;
+    height: 50px;
+  }
+}
+
+/* Quick add sheet (the bottom bar's + on phones) */
+.quick-sheet-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 104px;
+  padding: 14px;
+  text-align: left;
+  border-radius: var(--r-md) !important;
+  transition: transform var(--t-fast) var(--ease-spring);
+}
+.quick-sheet-item:active {
+  transform: scale(0.97);
+}
+.quick-sheet-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--c-primary);
+  background: var(--tint);
 }
 
 /* ───────────────────────── Dashboard grid & Home motion ───────────────────────── */
@@ -2085,5 +2294,106 @@ img {
   .plans-grid .savings-jar-wrap {
     display: flex;
     justify-content: center;
+  }
+}
+/* ───────────────────────── Opening splash (components/ui/Splash.tsx) ───────────────────────── */
+
+.app-splash {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  transition: opacity 380ms ease-in;
+}
+.app-splash.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Sized by the screen's shorter side, so it fits phones and tablets in either orientation */
+.app-splash-mark {
+  position: relative;
+  width: clamp(168px, 48vmin, 360px);
+  max-height: 72dvh;
+  opacity: 0;
+  transform: scale(0.86) translateY(8px);
+}
+.app-splash.is-ready .app-splash-mark {
+  animation: splash-in 720ms var(--ease-out) forwards;
+}
+.app-splash.is-leaving .app-splash-mark {
+  animation: splash-out 380ms ease-in forwards;
+}
+.app-splash-float {
+  animation: splash-float 3.4s ease-in-out 720ms infinite;
+}
+.app-splash-glow {
+  position: absolute;
+  inset: 4% 4% 16%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--c-primary, #a98ff0) 30%, transparent), transparent 70%);
+  filter: blur(26px);
+  animation: splash-glow 3.4s ease-in-out infinite;
+}
+.app-splash-logo {
+  user-select: none;
+  filter: drop-shadow(0 16px 30px color-mix(in srgb, var(--c-primary, #9c7ff0) 22%, transparent));
+}
+@keyframes splash-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+@keyframes splash-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+@keyframes splash-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+@keyframes splash-glow {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-splash.is-ready .app-splash-mark {
+    animation: splash-fade 300ms ease-out forwards;
+  }
+  .app-splash-float,
+  .app-splash-glow {
+    animation: none;
+  }
+}
+@keyframes splash-fade {
+  from {
+    opacity: 0;
+    transform: none;
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

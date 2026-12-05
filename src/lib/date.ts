@@ -120,12 +120,21 @@ export function monthLabel(iso: ISODate) {
   return formatDate(iso, { month: "long", year: "numeric" });
 }
 
+/** Clock times are always shown in 12-hour form with AM/PM, whatever the device's locale. */
+export const TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit", hour12: true };
+
+/** "13:05" → "1:05 PM". Times are stored as 24-hour "HH:MM"; only the display changes. */
 export function formatTime(t?: string) {
   if (!t) return "";
   const [h, m] = t.split(":").map(Number);
   const d = new Date();
   d.setHours(h, m, 0, 0);
-  return fmt({ hour: "numeric", minute: "2-digit" }).format(d);
+  return fmt(TIME_FORMAT).format(d);
+}
+
+/** A moment's clock time in 12-hour form ("7:30 AM"). */
+export function formatClock(d: Date | number) {
+  return fmt(TIME_FORMAT).format(d);
 }
 
 /** Friendly relative label: Today, Tomorrow, In 3 days, 2 days ago… */

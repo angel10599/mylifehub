@@ -16,7 +16,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { deriveNotifications } from "../../data/selectors";
 import { useAppState } from "../../data/store";
 import type { NotifKind } from "../../data/types";
@@ -83,4 +83,21 @@ export function useNotifications() {
     const unread = list.filter((n) => !s.notifRead[n.id]);
     return { list, unread, isRead: (id: string) => !!s.notifRead[id] };
   }, [s, today]);
+}
+
+/** The phone layout (bottom navigation instead of the sidebar); matches the CSS breakpoint. */
+export const PHONE_LAYOUT = "(max-width: 767px)";
+
+/** Whether the phone layout is showing; follows rotation and window resizing. */
+export function usePhoneLayout() {
+  const [phone, setPhone] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(PHONE_LAYOUT).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(PHONE_LAYOUT);
+    if (!mq) return;
+    const update = () => setPhone(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return phone;
 }

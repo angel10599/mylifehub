@@ -434,6 +434,64 @@ console.log("\n[Installing MyLifeHub] which steps each device gets, and asking a
 }
 
 // ------------------------------------------------------------------
+console.log("\n[R] Weekdays and custom repeats; 12-hour times");
+{
+  // 2026-12-04 is a Friday, 12-05 Saturday, 12-07 Monday.
+  check("weekdays: Friday → Monday", () => eq(next("2026-12-04", "weekdays", "2026-12-04"), "2026-12-07"));
+  check("weekdays: Monday → Tuesday", () => eq(next("2026-12-07", "weekdays", "2026-12-07"), "2026-12-08"));
+  check("weekdays: overdue since Mon 11-23, done Wed 12-02 → Thu 12-03 (missed days skipped)", () => eq(next("2026-11-23", "weekdays", "2026-12-02"), "2026-12-03"));
+  check("weekdays: done on Saturday → Monday", () => eq(next("2026-12-04", "weekdays", "2026-12-05"), "2026-12-07"));
+  const every3 = { every: 3, unit: "day" };
+  check("custom every 3 days: 12-01 → 12-04", () => eq(next("2026-12-01", "custom", "2026-12-01", undefined, every3), "2026-12-04"));
+  check("custom every 3 days, overdue since 11-20, done 12-01 → 12-02 (keeps the 3-day rhythm)", () => eq(next("2026-11-20", "custom", "2026-12-01", undefined, every3), "2026-12-02"));
+  const monWedBiweekly = { every: 2, unit: "week", days: [1, 3] };
+  check("custom every 2 weeks on Mon/Wed: Mon 12-07 → Wed 12-09", () => eq(next("2026-12-07", "custom", "2026-12-07", undefined, monWedBiweekly), "2026-12-09"));
+  check("…Wed 12-09 → Mon 12-21 (the week in between skipped)", () => eq(next("2026-12-09", "custom", "2026-12-09", undefined, monWedBiweekly), "2026-12-21"));
+  check("custom weekly on Tue/Thu/Sat: Sat 12-05 → Tue 12-08", () => eq(next("2026-12-05", "custom", "2026-12-05", undefined, { every: 1, unit: "week", days: [2, 4, 6] }), "2026-12-08"));
+  check("custom weekly with no days picked: same weekday next week", () => eq(next("2026-12-07", "custom", "2026-12-07", undefined, { every: 1, unit: "week" }), "2026-12-14"));
+  check("custom with an end date: the last occurrence has no next one", () => eq(next("2026-12-08", "custom", "2026-12-08", undefined, { every: 1, unit: "day", until: "2026-12-08" }), undefined));
+  check("custom with an end date: the occurrence on the end date itself still comes", () => eq(next("2026-12-07", "custom", "2026-12-07", undefined, { every: 1, unit: "day", until: "2026-12-08" }), "2026-12-08"));
+  check("first date: weekdays starting on a Saturday begin Monday", () => eq(life.firstOccurrenceFrom("2026-12-05", "weekdays"), "2026-12-07"));
+  check("first date: custom Wednesdays starting on a Saturday begin Wednesday", () => eq(life.firstOccurrenceFrom("2026-12-05", "custom", { every: 2, unit: "week", days: [3] }), "2026-12-09"));
+  check("first date: other repeats keep the chosen date", () => eq([life.firstOccurrenceFrom("2026-12-05", "daily"), life.firstOccurrenceFrom("2026-12-05", "custom", every3)], ["2026-12-05", "2026-12-05"]));
+  check("rule cleanup: every clamped to 1–99, days sorted without repeats or bad values", () =>
+    eq(life.normalizeRepeatRule({ every: 250, unit: "week", days: [3, 1, 3, 9, -1] }), { every: 99, unit: "week", days: [1, 3] }) &&
+    eq(life.normalizeRepeatRule({ every: 0, unit: "day", days: [1] }), { every: 1, unit: "day" }));
+  check("repeat in words", () =>
+    eq(
+      [
+        life.describeRepeat({ recurring: "weekdays" }),
+        life.describeRepeat({ recurring: "custom", repeatRule: monWedBiweekly }),
+        life.describeRepeat({ recurring: "custom", repeatRule: { every: 1, unit: "week", days: [1, 2, 3, 4, 5] } }),
+        life.describeRepeat({ recurring: "custom", repeatRule: { ...every3, until: "2027-01-31" } }),
+      ],
+      ["Weekdays", "Every 2 weeks on Mon, Wed", "Every week on weekdays", "Every 3 days until 2027-01-31"],
+    ));
+
+  reset();
+  const custom = mkTask({ title: "Gym", dueDate: today, recurring: "custom", repeatRule: { every: 2, unit: "day" } });
+  store.upsert("tasks", custom);
+  let rc = store.toggleTask(custom.id);
+  check("completing a custom repeat adds one copy on its next date, with the same rule", () =>
+    !!rc.spawned && rc.spawned.dueDate === plus(2) && eq(rc.spawned.repeatRule, custom.repeatRule) && base().tasks.length === 2);
+  rc = store.toggleTask(custom.id);
+  check("reopening removes the untouched copy", () => !rc.completed && base().tasks.length === 1);
+  store.toggleTask(custom.id);
+  rc = store.toggleTask(custom.id);
+  store.toggleTask(custom.id);
+  check("completing, reopening and completing again leaves exactly one copy", () => base().tasks.filter((t) => t.title === "Gym").length === 2);
+
+  reset();
+  const ending = mkTask({ title: "Course", dueDate: today, recurring: "custom", repeatRule: { every: 1, unit: "day", until: today } });
+  store.upsert("tasks", ending);
+  rc = store.toggleTask(ending.id);
+  check("completing the last occurrence of a custom repeat ends the series (no copy)", () => rc.completed && !rc.spawned && !rc.next && base().tasks.length === 1);
+
+  check("times show in 12-hour form with AM/PM", () =>
+    eq([date.formatTime("13:05"), date.formatTime("00:30"), date.formatTime("12:00"), date.formatTime("09:15")].map((x) => x.replace(/\s+/g, " ").toUpperCase()), ["1:05 PM", "12:30 AM", "12:00 PM", "9:15 AM"]));
+}
+
+// ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 process.exit(fail ? 1 : 0);

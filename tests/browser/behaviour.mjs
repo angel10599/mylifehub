@@ -136,9 +136,15 @@ await new Promise((r) => ws.addEventListener("open", r, { once: true }));
 let msgId = 0;
 const pending = new Map();
 let consoleErrors = 0;
+/** Requests the browser couldn't complete (e.g. net::ERR_INSUFFICIENT_RESOURCES on a low-memory PC). */
+let failedRequests = [];
 ws.addEventListener("message", (e) => {
   const m = JSON.parse(e.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  if (m.method === "Network.loadingFailed" && !m.params.canceled) {
+    failedRequests.push(m.params.errorText);
+    appendFileSync(logFile, `[request failed] ${m.params.errorText}\n`);
+  }
   if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
     consoleErrors++;
     appendFileSync(logFile, `[console.error] ${m.params.args.map((a) => a.value ?? a.description ?? "").join(" ")}\n`);
@@ -177,17 +183,25 @@ const shot = async (name) => {
 const loadTimes = [];
 const go = async (path) => {
   await ev(`window.__uiOldDoc = true`); // so nothing below is checked on the page being left
+  failedRequests = [];
   await send("Page.navigate", { url: APP + path });
   await sleep(300);
   const t0 = Date.now();
+  let loaded = false;
   // Wait until the new page's account has loaded (no full-screen loading or error screen) and the
   // page itself rendered: its code loaded, so its skeleton ("Loading page") is gone.
   for (let i = 0; i < 300; i++) {
     const ready = await ev(`!window.__uiOldDoc && !document.querySelector('[role=status].fixed img[alt=MyLifeHub]') && !document.querySelector('.page-skeleton') && !document.querySelector('[role=alert]') && !!document.querySelector('main#main, #auth-email')`);
-    if (ready === true) break;
+    if (ready === true) { loaded = true; break; }
     await sleep(100);
   }
   loadTimes.push(`${path}: ${Date.now() - t0} ms`);
+  if (!loaded) {
+    const counts = {};
+    for (const t of failedRequests) counts[t] = (counts[t] ?? 0) + 1;
+    const blank = await ev("document.body ? document.body.innerText.trim().length === 0 : true");
+    console.log(`  (${path} did not load: ${blank === true ? "blank page" : "page shown but not ready"}; failed requests: ${JSON.stringify(counts)})`);
+  }
   await sleep(300);
 };
 const J = JSON.stringify;
@@ -206,6 +220,7 @@ const checkbox = (title, state = "done") => `[role=checkbox][aria-label=${J(`Mar
 
 await send("Runtime.enable");
 await send("Page.enable");
+await send("Network.enable");
 
 // Warm-up: load the app and wait until the page stays put. A first run may make Vite optimise its
 // dependencies and reload the page once; this way that happens before any test step.

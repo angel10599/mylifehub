@@ -1,98 +1,85 @@
-import { Ellipsis, Lightbulb, Plus } from "lucide-react";
+import { CalendarDays, ListTodo, PiggyBank, Plus, Wallet, type LucideIcon } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { markToasted, runRollover, runTaskRetention, useAppState } from "../../data/store";
 import { todayISO } from "../../lib/date";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { useToast } from "../ui/Feedback";
+import { useEditor, type EditorKind } from "../forms/EditorContext";
 import { Modal } from "../ui/Overlay";
 import { PageSkeleton } from "../ui/Skeleton";
 import { Ambient } from "./Ambient";
-import { ALL_NAV, NAV_MAIN, isNavActive, useNotifications } from "./nav";
+import { NAV_MAIN, isNavActive, useNotifications, type NavItem } from "./nav";
 import { AlarmManager } from "./AlarmManager";
 import { ConnectionToasts } from "./Connection";
 import { InstallNotice } from "./InstallApp";
-import { CaptureProvider, useCapture } from "./QuickCapture";
+import { CaptureProvider } from "./QuickCapture";
 import { SearchPalette } from "./SearchPalette";
 import { Sidebar } from "./Sidebar";
-import { QuickActionGrid, Topbar, useQuickAction } from "./Topbar";
+import { Topbar } from "./Topbar";
 
 /** Opens the notification center from anywhere (e.g. the arrival message). */
 export const OPEN_NOTIFICATIONS = "daydream:open-notifications";
 
+/** The center button's sheet on phones: the four most common things to add. */
+const QUICK_SHEET: { id: string; label: string; hint: string; icon: LucideIcon; kind: EditorKind }[] = [
+  { id: "task", label: "Add Task", hint: "Something to do", icon: ListTodo, kind: "task" },
+  { id: "event", label: "Add Event", hint: "Goes on your calendar", icon: CalendarDays, kind: "event" },
+  { id: "expense", label: "Add Transaction", hint: "Record money you spent", icon: Wallet, kind: "expense" },
+  { id: "savings", label: "Create Savings Jar", hint: "Start saving toward something", icon: PiggyBank, kind: "savings" },
+];
+
+/**
+ * Bottom navigation on phones: Home, Calendar, [+], Tasks, Money. The + sits in the exact center
+ * and opens the quick-add sheet. Plans, Journal, Settings, quick capture and notifications are in
+ * the account menu (top right).
+ */
 function MobileNav() {
-  const s = useAppState();
   const loc = useLocation();
-  const nav = useNavigate();
-  const run = useQuickAction();
-  const capture = useCapture();
-  const [more, setMore] = useState(false);
+  const edit = useEditor();
   const [add, setAdd] = useState(false);
-  // Home, Calendar, [+], Tasks, Money — everything else lives under More
-  const primary = [NAV_MAIN[0], NAV_MAIN[1], NAV_MAIN[2], NAV_MAIN[3]];
-  const moreActive = !primary.some((p) => isNavActive(p.to, loc.pathname));
+  const [home, calendar, tasks, money] = NAV_MAIN;
+  const link = (n: NavItem) => (
+    <NavLink key={n.to} to={n.to} end={n.to === "/"} className="mnav-item" aria-current={isNavActive(n.to, loc.pathname) ? "page" : undefined}>
+      <n.icon size={21} strokeWidth={1.9} aria-hidden />
+      <span className="mnav-label">{n.label}</span>
+    </NavLink>
+  );
   return (
     <>
       <nav className="mobile-nav glass-strong" aria-label="Main navigation">
-        {primary.slice(0, 2).map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.to === "/"} className="mnav-item" aria-current={isNavActive(n.to, loc.pathname) ? "page" : undefined}>
-            <n.icon size={21} strokeWidth={1.9} />
-            {n.label}
-          </NavLink>
-        ))}
-        <button className="mnav-add" aria-label="Add something new" onClick={() => setAdd(true)}>
-          <Plus size={26} />
-        </button>
-        {primary.slice(2).map((n) => (
-          <NavLink key={n.to} to={n.to} className="mnav-item" aria-current={isNavActive(n.to, loc.pathname) ? "page" : undefined}>
-            <n.icon size={21} strokeWidth={1.9} />
-            {n.label}
-          </NavLink>
-        ))}
-        <button className="mnav-item" aria-current={moreActive ? "page" : undefined} onClick={() => setMore(true)} aria-label="More pages">
-          <Ellipsis size={21} />
-          More
-        </button>
-      </nav>
-
-      <Modal open={more} onClose={() => setMore(false)} title="Go to">
-        <div className="grid grid-cols-3 gap-2 pb-2">
-          {ALL_NAV.map((n) => (
-            <button
-              key={n.to}
-              className="glass-soft flex flex-col items-center gap-1.5 !rounded-[var(--r-md)] px-1 py-3.5 text-center text-[0.82rem] font-medium transition-transform active:scale-95"
-              style={isNavActive(n.to, loc.pathname) ? { background: "var(--tint)", borderColor: "color-mix(in srgb, var(--c-primary) 40%, transparent)" } : undefined}
-              aria-current={isNavActive(n.to, loc.pathname) ? "page" : undefined}
-              onClick={() => {
-                setMore(false);
-                nav(n.to);
-              }}
-            >
-              <n.icon size={22} className="text-primary" />
-              {n.label}
-            </button>
-          ))}
-          <button
-            className="glass-soft flex flex-col items-center gap-1.5 !rounded-[var(--r-md)] px-1 py-3.5 text-center text-[0.82rem] font-medium transition-transform active:scale-95"
-            onClick={() => {
-              setMore(false);
-              window.setTimeout(capture.open, 150);
-            }}
-          >
-            <Lightbulb size={22} className="text-primary" />
-            Quick capture{s.captures.length ? ` · ${s.captures.length}` : ""}
+        {link(home)}
+        {link(calendar)}
+        <div className="mnav-center">
+          <button type="button" className="mnav-add" aria-label="Add something new" aria-haspopup="dialog" aria-expanded={add} onClick={() => setAdd(true)}>
+            <Plus size={26} strokeWidth={2.2} className={add ? "rotate-45 transition-transform duration-300" : "transition-transform duration-300"} />
           </button>
         </div>
-      </Modal>
+        {link(tasks)}
+        {link(money)}
+      </nav>
 
-      <Modal open={add} onClose={() => setAdd(false)} title="Add something">
-        <div className="pb-2" role="menu">
-          <QuickActionGrid
-            onPick={(a) => {
-              setAdd(false);
-              window.setTimeout(() => run(a), 150);
-            }}
-          />
+      <Modal open={add} onClose={() => setAdd(false)} title="Quick add">
+        <div className="grid grid-cols-2 gap-2.5 pb-2" role="menu" aria-label="Quick add">
+          {QUICK_SHEET.map((q) => (
+            <button
+              key={q.id}
+              type="button"
+              role="menuitem"
+              className="quick-sheet-item glass-soft"
+              onClick={() => {
+                setAdd(false);
+                // After the sheet has closed, so the form gets the focus.
+                window.setTimeout(() => edit(q.kind), 150);
+              }}
+            >
+              <span className="quick-sheet-icon" aria-hidden>
+                <q.icon size={20} />
+              </span>
+              <span className="text-[0.9rem] leading-tight font-semibold">{q.label}</span>
+              <span className="text-soft text-[0.74rem] leading-snug">{q.hint}</span>
+            </button>
+          ))}
         </div>
       </Modal>
     </>

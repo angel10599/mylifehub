@@ -69,6 +69,8 @@ export const REPEAT_LABEL = {
   once: "Doesn't repeat",
   daily: "Every day",
   weekly: "Every week",
+  weekdays: "Weekdays (Monday–Friday)",
+  custom: "Custom repeat",
   monthly: "Every month",
   quarterly: "Every 3 months",
   yearly: "Every year",

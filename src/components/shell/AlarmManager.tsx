@@ -35,10 +35,11 @@ import {
   useAppState,
 } from "../../data/store";
 import { playToneOnce, startAlarmSound, stopAlarmSound, unlockAlarmAudio } from "../../lib/alarmAudio";
-import { addDays, formatDate, formatTime, todayISO } from "../../lib/date";
+import { addDays, formatClock, formatDate, formatTime, todayISO } from "../../lib/date";
 import { showSystemNotification } from "../../lib/serviceWorker";
 import { useEditor } from "../forms/EditorContext";
 import { Flower, Sparkle } from "../illustrations/Shapes";
+import { TimeInput } from "../ui/Controls";
 import { useToast } from "../ui/Feedback";
 import { Tag } from "../ui/Misc";
 
@@ -376,7 +377,7 @@ export function AlarmManager() {
       title: activeModal.title,
       scheduledAt: activeModal.scheduledAt,
       status: "snoozed",
-      message: `Snoozed for ${mins} minutes (until ${new Date(nextMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}).`,
+      message: `Snoozed for ${mins} minutes (until ${formatClock(nextMs)}).`,
       link: activeModal.link,
       snoozedUntil: nextIso,
       snoozedIsMain: activeModal.isMainAlarm,
@@ -717,15 +718,15 @@ export function AlarmManager() {
                         applyQuickReschedule(resDate, resTime);
                       }}
                     >
-                      <input type="date" className="input !min-h-[34px] !py-1 text-sm" value={resDate} onChange={(e) => setResDate(e.target.value)} aria-label="New date" />
-                      <input type="time" className="input !min-h-[34px] !py-1 text-sm" value={resTime} onChange={(e) => setResTime(e.target.value)} aria-label="New time" />
+                      <input type="date" className="input col-span-2 !min-h-[38px] !py-1 text-sm" value={resDate} onChange={(e) => setResDate(e.target.value)} aria-label="New date" />
+                      <TimeInput label="New time" value={resTime} onChange={setResTime} clearable={false} compact className="col-span-2" />
                       {isRecurringTask && (
                         <label className="text-soft col-span-2 flex cursor-pointer items-center gap-2 text-xs">
                           <input type="checkbox" checked={onlyThisOcc} onChange={(e) => setOnlyThisOcc(e.target.checked)} />
                           Move only this occurrence (keep recurring schedule intact)
                         </label>
                       )}
-                      <button type="submit" className="btn btn-primary btn-sm col-span-2">
+                      <button type="submit" className="btn btn-primary btn-sm col-span-2" disabled={!resDate || !resTime}>
                         <CalendarClock size={14} /> Save new time
                       </button>
                     </form>

@@ -9,7 +9,9 @@ import { useCapture } from "./components/shell/QuickCapture";
 import { UpdateNotice } from "./components/shell/UpdateNotice";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { ConfirmProvider, ToastProvider } from "./components/ui/Feedback";
-import { AppBootScreen, LoadingScreen, WorkspaceErrorScreen } from "./components/ui/LoadingScreen";
+import { LoadingScreen, WorkspaceErrorScreen } from "./components/ui/LoadingScreen";
+import { AppShellSkeleton } from "./components/ui/Skeleton";
+import { AppSplash } from "./components/ui/Splash";
 import { useOnline } from "./lib/network";
 import { ThemeRuntime } from "./theme/runtime";
 
@@ -87,6 +89,42 @@ function AccountLoading({ label }: { label: string }) {
   );
 }
 
+/**
+ * The app opened with a saved session and the account's data is still loading after the splash:
+ * the app's frame with page skeletons (nothing of the account yet), replaced by the page as soon as
+ * the data arrives. If it takes unusually long, the same Try again / Sign out note as the cat screen.
+ */
+function LaunchSkeleton() {
+  const { retryWorkspace } = useAuth();
+  const confirmedLogout = useConfirmedLogout();
+  const loc = useLocation();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 20_000);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <AppShellSkeleton
+      path={loc.pathname}
+      notice={
+        slow && (
+          <div role="status" className="glass mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <p className="text-soft text-[0.85rem]">This is taking longer than usual. Check your connection, or try again.</p>
+            <div className="flex gap-2">
+              <button type="button" className="btn btn-sm btn-tint" onClick={retryWorkspace}>
+                Try again
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void confirmedLogout()}>
+                Sign out
+              </button>
+            </div>
+          </div>
+        )
+      }
+    />
+  );
+}
+
 /** Creates the workspace of an account that finished onboarding but has none yet, then continues. */
 function FinishWorkspaceSetup() {
   const { phase, initializePendingWorkspace } = useAuth();
@@ -102,7 +140,7 @@ function FinishWorkspaceSetup() {
  * New accounts go through onboarding first; their workspace is created when it finishes.
  */
 function RequireAuth({ children, allowOnboarding = false }: { children: ReactNode; allowOnboarding?: boolean }) {
-  const { user, loading, phase, loadingReason, workspaceError, onboarding, retryWorkspace } = useAuth();
+  const { user, loading, phase, loadingReason, openedWithSession, workspaceError, onboarding, retryWorkspace } = useAuth();
   const confirmedLogout = useConfirmedLogout();
   const loc = useLocation();
   const online = useOnline();
@@ -119,7 +157,8 @@ function RequireAuth({ children, allowOnboarding = false }: { children: ReactNod
     return <Navigate to="/login" state={{ from: loc }} replace />;
   }
   if (phase === "loading" || phase === "idle") {
-    return <AccountLoading label={LOADING_LABEL[loadingReason]} />;
+    // Opening the app signed in: skeletons after the splash. Signing in or switching: the cat screen.
+    return openedWithSession && loadingReason !== "switch" ? <LaunchSkeleton /> : <AccountLoading label={LOADING_LABEL[loadingReason]} />;
   }
   if (phase === "deletion-pending") {
     return <AccountDeletionPendingScreen />;
@@ -163,7 +202,7 @@ export default function App() {
       <AppErrorBoundary>
         <AuthProvider>
           <ThemeRuntime />
-          <AppBootScreen />
+          <AppSplash />
           <ToastProvider>
             <ConfirmProvider>
               <EditorProvider>

@@ -66,12 +66,14 @@ import type {
 import { isValidISO, todayISO } from "../../lib/date";
 import { cx, money, uid } from "../../lib/format";
 import { MoodFace } from "../illustrations/Shapes";
-import { Field, MoneyInput, OffsetPicker, Range, Segmented, SwatchPicker, SwitchRow, TagInput, parseMoney } from "../ui/Controls";
+import { firstOccurrenceFrom, normalizeRepeatRule } from "../../data/taskLifecycle";
+import { Field, MoneyInput, OffsetPicker, Range, Segmented, SwatchPicker, SwitchRow, TagInput, TimeInput, parseMoney } from "../ui/Controls";
 import { useToast } from "../ui/Feedback";
 import { ImagePicker } from "../ui/Misc";
 import { Select } from "../ui/Overlay";
 import { FormModal } from "./FormModal";
 import { ReminderConfigSection } from "./ReminderConfigSection";
+import { TaskRepeatField, repeatErrors } from "./RepeatFields";
 
 export interface EditorProps<T> {
   open: boolean;
@@ -145,13 +147,26 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       accent={TASK_CATS[f.category].color}
       submitLabel={item ? "Save changes" : "Add task"}
       onSubmit={() => {
-        if (!check([["title", !f.title.trim(), "Give the task a name."], ["dueDate", f.recurring !== "none" && !f.dueDate, "Repeating tasks need a due date."]])) return;
+        const repeatProblem = repeatErrors(f.recurring, f.repeatRule, f.dueDate).repeat;
+        if (
+          !check([
+            ["title", !f.title.trim(), "Give the task a name."],
+            ["dueDate", f.recurring !== "none" && !f.dueDate, "Repeating tasks need a due date."],
+            ["repeat", !!repeatProblem, repeatProblem ?? ""],
+          ])
+        )
+          return;
+        const repeatRule = f.recurring === "custom" ? normalizeRepeatRule(f.repeatRule) : undefined;
         const saved: Task = {
           ...f,
           title: f.title.trim(),
+          // Weekdays and weekly custom repeats start on their first matching day.
+          dueDate: f.dueDate && f.recurring !== "none" ? firstOccurrenceFrom(f.dueDate, f.recurring, repeatRule) : f.dueDate,
           dueTime: f.dueTime || undefined,
+          repeatRule,
           reminder: reminderTouched || f.dueTime ? reminderCfg : undefined,
         };
+        if (!repeatRule) delete saved.repeatRule;
         upsert("tasks", saved);
         toast({ title: item ? "Task updated" : "Task added", body: saved.title });
         onSaved?.(saved);
@@ -166,30 +181,30 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       <Field label="Details" htmlFor="t-desc" hint="Optional">
         <textarea id="t-desc" className="input" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} placeholder="Notes, links, steps…" />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Due date" error={errors.dueDate} htmlFor="t-due">
           <input id="t-due" type="date" className="input" value={f.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || undefined)} aria-invalid={!!errors.dueDate || undefined} />
         </Field>
-        <Field label="Time" hint="Enables alarm at time" htmlFor="t-time">
-          <input id="t-time" type="time" className="input" value={f.dueTime ?? ""} onChange={(e) => onTimeChange(e.target.value)} />
-        </Field>
-        <Field label="Category">
-          <Select value={f.category} onChange={(v) => set("category", v)} options={metaOptions(TASK_CATS)} ariaLabel="Category" />
+        <Field label="Time" hint="Optional · rings an alarm at this time" htmlFor="t-time">
+          <TimeInput id="t-time" label="Time" value={f.dueTime} onChange={onTimeChange} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Category">
+          <Select value={f.category} onChange={(v) => set("category", v)} options={metaOptions(TASK_CATS)} ariaLabel="Category" />
+        </Field>
         <Field label="Priority">
           <Segmented value={f.priority} onChange={(v) => set("priority", v)} options={PRIORITY_OPTS} className="w-full [&>button]:flex-1" ariaLabel="Priority" />
         </Field>
-        <Field label="Repeats">
-          <Select
-            value={f.recurring}
-            onChange={(v) => set("recurring", v)}
-            ariaLabel="Repeats"
-            options={repeatOptions(["none", "daily", "weekly", "monthly", "yearly"])}
-          />
-        </Field>
       </div>
+      <TaskRepeatField
+        value={f.recurring}
+        rule={f.repeatRule}
+        dueDate={f.dueDate}
+        keep={item?.recurring}
+        error={errors.repeat}
+        onChange={(recurring, repeatRule) => setF((x) => ({ ...x, recurring, repeatRule }))}
+      />
       <ReminderConfigSection
         kind="task"
         value={reminderCfg}
@@ -264,12 +279,12 @@ export function EventEditor({ open, onClose, item, defaults, onSaved }: EditorPr
       </div>
       <SwitchRow checked={f.allDay} onChange={(v) => set("allDay", v)} label="All day" />
       {!f.allDay && (
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Starts" htmlFor="e-start">
-            <input id="e-start" type="time" className="input" value={f.startTime ?? ""} onChange={(e) => set("startTime", e.target.value)} />
+            <TimeInput id="e-start" label="Starts" value={f.startTime} onChange={(v) => set("startTime", v)} clearable={false} />
           </Field>
           <Field label="Ends" error={errors.endTime} htmlFor="e-end">
-            <input id="e-end" type="time" className="input" value={f.endTime ?? ""} onChange={(e) => set("endTime", e.target.value)} aria-invalid={!!errors.endTime || undefined} />
+            <TimeInput id="e-end" label="Ends" value={f.endTime} onChange={(v) => set("endTime", v)} invalid={!!errors.endTime} />
           </Field>
         </div>
       )}
@@ -336,12 +351,12 @@ export function ReminderEditor({ open, onClose, item, defaults, onSaved }: Edito
       <Field label="Remind me about" error={errors.title} htmlFor="r-title">
         <input id="r-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Birthday, sale, deadline…" aria-invalid={!!errors.title || undefined} />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Date" error={errors.date} htmlFor="r-date" className="sm:col-span-1">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Date" error={errors.date} htmlFor="r-date">
           <input id="r-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} aria-invalid={!!errors.date || undefined} />
         </Field>
         <Field label="Time" hint="Optional" htmlFor="r-time">
-          <input id="r-time" type="time" className="input" value={f.time ?? ""} onChange={(e) => set("time", e.target.value)} />
+          <TimeInput id="r-time" label="Time" value={f.time} onChange={(v) => set("time", v)} />
         </Field>
         <Field label="Repeats">
           <Select
@@ -412,7 +427,7 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       <Field label="Bill" error={errors.name} htmlFor="b-name">
         <input id="b-name" className="input" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Electricity, rent, streaming…" aria-invalid={!!errors.name || undefined} />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Amount" error={errors.amount} htmlFor="b-amt">
           <MoneyInput id="b-amt" value={amount} onChange={setAmount} invalid={!!errors.amount} />
         </Field>
@@ -420,7 +435,7 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           <input id="b-due" type="date" className="input" value={f.dueDate} onChange={(e) => set("dueDate", e.target.value)} aria-invalid={!!errors.dueDate || undefined} />
         </Field>
         <Field label="Time" hint="Optional alarm" htmlFor="b-time">
-          <input id="b-time" type="time" className="input" value={f.dueTime ?? ""} onChange={(e) => set("dueTime", e.target.value || undefined)} />
+          <TimeInput id="b-time" label="Time" value={f.dueTime} onChange={(v) => set("dueTime", v || undefined)} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">

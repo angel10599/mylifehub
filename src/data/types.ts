@@ -1,7 +1,21 @@
 import type { ISODate } from "../lib/date";
 
 export type Priority = "low" | "medium" | "high";
-export type Recurrence = "none" | "daily" | "weekly" | "monthly" | "yearly";
+/**
+ * How a task repeats. "weekdays" is Monday to Friday; "custom" follows the task's `repeatRule`.
+ * "monthly" and "yearly" are no longer offered for new tasks but keep working for tasks that use them.
+ */
+export type Recurrence = "none" | "daily" | "weekly" | "weekdays" | "custom" | "monthly" | "yearly";
+
+/** A custom repeat: every `every` days or weeks; for weeks, on the chosen weekdays; until an optional last date. */
+export interface RepeatRule {
+  every: number;
+  unit: "day" | "week";
+  /** Weekdays for unit "week": 0 = Sunday … 6 = Saturday. */
+  days?: number[];
+  /** Last date an occurrence may fall on (inclusive). */
+  until?: ISODate;
+}
 
 export type AlarmPreset = "gentle" | "standard" | "persistent";
 export type AlarmTone = "chime" | "musicbox" | "bells" | "droplet" | "sunbeam";
@@ -28,6 +42,8 @@ export interface Task {
   dueTime?: string; // "HH:MM"
   category: TaskCategory;
   recurring: Recurrence;
+  /** The rule of a "custom" repeat (absent otherwise). */
+  repeatRule?: RepeatRule;
   completed: boolean;
   completedAt?: string;
   createdAt: string;

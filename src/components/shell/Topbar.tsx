@@ -19,6 +19,7 @@ import {
   ReceiptText,
   Search,
   Settings,
+  Sparkles,
   Target,
   Trash,
   UserRound,
@@ -45,7 +46,7 @@ import { EmptyState } from "../ui/Misc";
 import { Popover } from "../ui/Overlay";
 import { OFFLINE_MESSAGE } from "./Connection";
 import { INSTALL_LABEL, useInstallMyLifeHub } from "./InstallApp";
-import { pageTitle, useNotifications } from "./nav";
+import { pageTitle, useNotifications, usePhoneLayout } from "./nav";
 import { useCapture } from "./QuickCapture";
 import { useWhatsNew, WhatsNewPopover } from "./WhatsNew";
 
@@ -417,7 +418,8 @@ function NotificationCenter() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Account menu: What's new, Install (when offered), Settings, Log out */
+/* Account menu: What's new, Install (when offered), Settings, Log out. */
+/* On phones it also holds the pages that aren't in the bottom bar.     */
 /* ------------------------------------------------------------------ */
 
 interface AccountItem {
@@ -429,6 +431,8 @@ interface AccountItem {
   urgent?: boolean;
   disabled?: boolean;
   hint?: string;
+  /** Starts a new group (a line above it). */
+  groupStart?: boolean;
 }
 
 function AccountMenu() {
@@ -462,9 +466,26 @@ function AccountMenu() {
   };
 
   const installApp = useInstallMyLifeHub();
+  const phone = usePhoneLayout();
+  const capture = useCapture();
+  const { unread } = useNotifications();
+  // After the menu has closed, so the panel that opens next gets the focus.
+  const afterClose = (fn: () => void) => () => window.setTimeout(fn, 80);
+
+  // The bottom bar on phones has Home, Calendar, Tasks and Money; everything else is here.
+  const phonePages: AccountItem[] = phone
+    ? [
+        { id: "profile", label: "Profile", hint: "Name, currency, budget", icon: UserRound, onSelect: () => nav("/settings?section=general") },
+        { id: "plans", label: "Plans", hint: "Goals, savings, wishlist", icon: Sparkles, onSelect: () => nav("/plans") },
+        { id: "journal", label: "Journal", hint: "Entries and notes", icon: NotebookPen, onSelect: () => nav("/journal") },
+        { id: "capture", label: "Quick capture", icon: Lightbulb, count: s.captures.length, onSelect: afterClose(capture.open) },
+        { id: "notifications", label: "Notifications", icon: Bell, count: unread.length, onSelect: afterClose(() => window.dispatchEvent(new Event(OPEN_NOTIFICATIONS))) },
+      ]
+    : [];
 
   const items: AccountItem[] = [
-    { id: "news", label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => setNews(true) },
+    ...phonePages,
+    { id: "news", groupStart: phone, label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => setNews(true) },
     ...(installApp.offered ? [{ id: "install", label: INSTALL_LABEL, icon: Download, onSelect: () => void installApp.install() }] : []),
     { id: "settings", label: "Settings", icon: Settings, onSelect: () => nav("/settings") },
     { id: "logout", label: signingOut ? "Signing out..." : "Log out", icon: signingOut ? Loader2 : LogOut, disabled: signingOut, onSelect: () => void handleLogout() },
@@ -545,7 +566,8 @@ function AccountMenu() {
           </div>
         </div>
         <div ref={listRef} role="menu" aria-label="Account" tabIndex={-1} onKeyDown={onKey} className="border-t border-[var(--line)] p-1.5 outline-none">
-          {items.map((it, i) => (
+          {items.map((it, i) => [
+            it.groupStart ? <div key={`${it.id}-line`} role="separator" className="mx-1.5 my-1 border-t border-[var(--line)]" /> : null,
             <button
               key={it.id}
               type="button"
@@ -564,8 +586,8 @@ function AccountMenu() {
               </span>
               {it.count !== undefined && <NavBadge count={it.count} urgent={it.urgent} inline />}
               {it.count ? <span className="sr-only">{`, ${it.count} unread`}</span> : null}
-            </button>
-          ))}
+            </button>,
+          ])}
         </div>
       </Popover>
       <WhatsNewPopover anchor={ref} open={news} onClose={() => setNews(false)} />

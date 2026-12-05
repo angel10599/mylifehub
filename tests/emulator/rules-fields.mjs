@@ -77,6 +77,33 @@ for (const [label, v] of [["0", 0], ["32", 32], ["1.5", 1.5], ['"31" (text)', "3
   await expectDenied(`anchorDay ${label}`, () => setDoc(tpath("t-bad"), rec(ur.uid, task({ id: "t-bad", anchorDay: v }))));
 }
 await expectDenied("retainFrom that isn't a date-time", () => setDoc(tpath("t-bad2"), rec(ur.uid, task({ id: "t-bad2", completed: true, retainFrom: "yesterday" }))));
+
+// Repeats: weekdays, and custom with its rule
+await expectOk("task repeating on weekdays", () => setDoc(tpath("t-wd"), rec(ur.uid, task({ id: "t-wd", recurring: "weekdays", dueDate: "2026-12-07" }))));
+await expectOk("custom repeat: every 2 weeks on Mon/Wed until a date", () =>
+  setDoc(tpath("t-c1"), rec(ur.uid, task({ id: "t-c1", recurring: "custom", dueDate: "2026-12-07", repeatRule: { every: 2, unit: "week", days: [1, 3], until: "2027-03-01" } }))));
+await expectOk("custom repeat: every 3 days, no end", () => setDoc(tpath("t-c2"), rec(ur.uid, task({ id: "t-c2", recurring: "custom", dueDate: "2026-12-07", repeatRule: { every: 3, unit: "day" } }))));
+await expectOk("…changed back to weekly (rule removed)", async () => {
+  const d = (await getDoc(tpath("t-c2"))).data();
+  delete d.repeatRule;
+  await setDoc(tpath("t-c2"), { ...d, recurring: "weekly", syncedAt: serverTimestamp() });
+});
+for (const [label, over] of [
+  ["custom without a rule", { recurring: "custom" }],
+  ["a rule on a task that isn't custom", { recurring: "weekly", repeatRule: { every: 1, unit: "week", days: [1] } }],
+  ["an unknown repeat", { recurring: "hourly" }],
+  ["every 0", { recurring: "custom", repeatRule: { every: 0, unit: "day" } }],
+  ["every 100", { recurring: "custom", repeatRule: { every: 100, unit: "day" } }],
+  ["every 1.5", { recurring: "custom", repeatRule: { every: 1.5, unit: "day" } }],
+  ["unit month", { recurring: "custom", repeatRule: { every: 1, unit: "month" } }],
+  ["weekday 7", { recurring: "custom", repeatRule: { every: 1, unit: "week", days: [7] } }],
+  ["the same weekday twice", { recurring: "custom", repeatRule: { every: 1, unit: "week", days: [1, 1] } }],
+  ["an empty list of days", { recurring: "custom", repeatRule: { every: 1, unit: "week", days: [] } }],
+  ["an end date that isn't a date", { recurring: "custom", repeatRule: { every: 1, unit: "day", until: "soon" } }],
+  ["an extra field in the rule", { recurring: "custom", repeatRule: { every: 1, unit: "day", count: 5 } }],
+]) {
+  await expectDenied(`repeat: ${label}`, () => setDoc(tpath("t-rbad"), rec(ur.uid, task({ id: "t-rbad", dueDate: "2026-12-07", ...over }))));
+}
 const wpath = (id) => doc(R.db, "users", ur.uid, "wishlist", id);
 await expectOk("wishlist item with expenseId", () => setDoc(wpath("w-a"), rec(ur.uid, wish({ id: "w-a", purchased: true, purchasedOn: "2026-11-30", expenseId: "x_abc123" }))));
 await expectDenied("expenseId that isn't text", () => setDoc(wpath("w-bad"), rec(ur.uid, wish({ id: "w-bad", expenseId: 42 }))));
