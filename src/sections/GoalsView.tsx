@@ -4,8 +4,9 @@ import { Link } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle, Star } from "../components/illustrations/Shapes";
 import { Segmented } from "../components/ui/Controls";
-import { EmptyState, SoftImage } from "../components/ui/Misc";
+import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
+import { ProgressRing } from "../components/ui/Progress";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL } from "../data/options";
 import { goalProgress } from "../data/selectors";
@@ -13,7 +14,7 @@ import { useAppState } from "../data/store";
 import type { Goal, GoalCategory, GoalStatus } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, todayISO } from "../lib/date";
 import { cx } from "../lib/format";
-import { GoalRing, PlanBar, PlanCard } from "./PlanParts";
+import { PlanCard } from "./PlanParts";
 
 type GoalSort = "deadline" | "progress" | "newest";
 
@@ -29,51 +30,51 @@ export function GoalCover({ g, className }: { g: Goal; className?: string }) {
   return <SoftImage src={g.image} alt="" className={className} fallback={fallback} />;
 }
 
-/** A goal on the Plans page: ring, title + status, description · area, bar, date + Update progress. */
+/** A goal on the Plans page: progress ring, title + status, description · area, target date + Update progress. */
 export function GoalCard({ g, i }: { g: Goal; i: number }) {
   const today = todayISO();
+  const m = GOAL_CATS[g.category];
   const p = goalProgress(g);
   const left = g.targetDate ? daysUntil(g.targetDate, today) : null;
   const done = g.status === "done";
   const overdue = !done && left !== null && left < 0;
   const status = GOAL_STATUS[g.status];
-  const sub = [g.description?.trim(), GOAL_CATS[g.category].label].filter(Boolean).join(" · ");
+  const sub = [g.description?.trim(), m.label].filter(Boolean).join(" · ");
   const when = !g.targetDate
     ? "No target date"
     : done
-      ? `Achieved · ${formatDate(g.targetDate)}`
+      ? formatDate(g.targetDate, { month: "short", day: "numeric", year: "numeric" })
       : overdue
-        ? `${formatDate(g.targetDate)} · past target`
+        ? `Past target · ${formatDate(g.targetDate)}`
         : left === 0
-          ? `${formatDate(g.targetDate)} · due today`
+          ? `Due today · ${formatDate(g.targetDate)}`
           : `${formatDate(g.targetDate)} · ${left === 1 ? "1 day" : `${left} days`} left`;
   return (
     <PlanCard
       id={`goal-${g.id}`}
       done={done}
       style={{ ["--i" as string]: i }}
+      tileColor={m.color}
       tile={
-        <span role="img" aria-label={`${p}% complete`} className="grid place-items-center">
-          <GoalRing value={p} />
-        </span>
+        <ProgressRing value={p} size={80} stroke={8} color={m.color} label={`${p}% complete`}>
+          <span className="num text-[1.05rem] font-semibold">{p}%</span>
+        </ProgressRing>
       }
       title={
         <Link to={`/plans/goals/${g.id}`} className="plan-title-link">
           {g.title}
         </Link>
       }
-      right={
-        <span className="tag plan-chip" style={{ ["--tag" as string]: status.color }}>
-          {status.label}
-        </span>
-      }
+      right={<Tag color={status.color}>{status.label}</Tag>}
       sub={<span title={sub}>{sub}</span>}
-      row3={<PlanBar value={p} label={`${g.title} progress`} />}
-      meta={<span className={cx(overdue && "plan-meta-alert")}>{when}</span>}
+      meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
       actions={
-        <Link to={`/plans/goals/${g.id}`} className="btn" aria-label={`Update progress on ${g.title}`}>
-          Update progress
-        </Link>
+        // A finished goal has nothing left to update; its title still opens the goal page
+        !done && (
+          <Link to={`/plans/goals/${g.id}`} className="btn btn-primary btn-sm" aria-label={`Update progress on ${g.title}`}>
+            Update progress
+          </Link>
+        )
       }
     />
   );

@@ -1,7 +1,8 @@
-import { HandCoins, Heart, PiggyBank, Plus } from "lucide-react";
+import { PiggyBank, Plus } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
+import { PageHeader } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL, metaOptions, withAll, withCounts } from "../data/options";
@@ -11,7 +12,7 @@ import type { Goal, GoalCategory, GoalStatus, SavingsGoal, WishCategory, WishIte
 import { compareDeadlines } from "../lib/date";
 import { money } from "../lib/format";
 import { GoalCard } from "../sections/GoalsView";
-import { AddCard, ICON, PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
+import { AddCard, PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
 import { HistoryModal, SavingsGoalCard } from "../sections/SavingsView";
 import { WishCard } from "../sections/WishlistView";
 
@@ -169,33 +170,23 @@ export default function PlansPage() {
   const sections = only ? [only] : SECTION_ORDER;
 
   return (
-    <div className="plans-page">
-      <header className="plans-head">
-        <div className="plans-title">
-          <h1>Plans</h1>
-          <p>
-            {plural(filtered.length, "plan", "plans")} shown · {whole(totalSaved)} saved across {plural(s.savings.length, "jar", "jars")}
-          </p>
-        </div>
-        <div className="plans-head-actions">
-          {s.savings.length > 0 && (
-            <button type="button" className="btn" onClick={() => edit("contribution")}>
-              <HandCoins {...ICON} aria-hidden="true" /> Add savings
+    <div>
+      <PageHeader
+        title="Plans"
+        subtitle={`${plural(filtered.length, "plan", "plans")} shown`}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => edit("savings")}>
+              <PiggyBank size={16} aria-hidden="true" /> New jar
             </button>
-          )}
-          <button type="button" className="btn" onClick={() => edit("savings")}>
-            <PiggyBank {...ICON} aria-hidden="true" /> New jar
-          </button>
-          <button type="button" className="btn" onClick={() => edit("wish")}>
-            <Heart {...ICON} aria-hidden="true" /> Add wish
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => edit("goal")}>
-            <Plus {...ICON} aria-hidden="true" /> New goal
-          </button>
-        </div>
-      </header>
+            <button type="button" className="btn btn-primary" onClick={() => edit("goal")}>
+              <Plus size={16} aria-hidden="true" /> New goal
+            </button>
+          </>
+        }
+      />
 
-      <div className="plans-filters" role="group" aria-label="Plan filters">
+      <section className="glass-soft mb-6 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] p-3.5" aria-label="Plan filters">
         <div className="filter-select">
           <Select<StatusFilter> compact value={status} onChange={setStatus} ariaLabel="Status" options={withCounts(STATUS_OPTIONS, statusCount)} />
         </div>
@@ -205,7 +196,7 @@ export default function PlansPage() {
         {hasFilters && (
           <button
             type="button"
-            className="btn btn-ghost plans-reset"
+            className="btn btn-ghost btn-sm"
             onClick={() => {
               setStatus("all");
               setArea("all");
@@ -228,21 +219,22 @@ export default function PlansPage() {
             ]}
           />
         </div>
-      </div>
+      </section>
 
-      {sections.map((kind) => {
-        const items = filtered.filter((x) => x.kind === kind);
-        const p = PLAN_KIND[kind];
-        return (
-          <PlanSection key={kind} kind={kind} summary={summary[kind]} seeAll={only ? { to: "/plans", label: "All plans" } : { to: `/plans?type=${p.param}`, label: "See all" }}>
-            {items.length === 0 && hasFilters && <p className="plans-none">{p.none}</p>}
-            <div className="plan-grid stagger">
-              {items.map((item, i) => renderCard(item, i))}
-              <AddCard kind={kind} onClick={create[kind]} />
-            </div>
-          </PlanSection>
-        );
-      })}
+      <div className="grid gap-8">
+        {sections.map((kind) => {
+          const items = filtered.filter((x) => x.kind === kind);
+          return (
+            <PlanSection key={kind} kind={kind} summary={summary[kind]} back={!!only}>
+              {items.length === 0 && hasFilters && <p className="text-soft mb-3 text-sm">{PLAN_KIND[kind].none}</p>}
+              <div className="plan-grid stagger">
+                {items.map((item, i) => renderCard(item, i))}
+                <AddCard kind={kind} onClick={create[kind]} />
+              </div>
+            </PlanSection>
+          );
+        })}
+      </div>
 
       <HistoryModal goal={s.savings.find((g) => g.id === historyFor?.id) ?? historyFor} open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>

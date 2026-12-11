@@ -2231,368 +2231,90 @@ img {
 }
 
 /* ───────────────────────── Plans page (pages/PlansPage.tsx, sections/PlanParts.tsx) ─────────────────────────
-   Three sections (Goals → Savings jars → Wishlist) of same-shaped cards. Each type takes one accent from
-   colors the app already uses — goals the theme's primary, wishes its secondary, jars the app's savings green —
-   and derives its tint, text-on-tint, bar track and dashed border from it. */
-.plan-section[data-type="goal"] {
-  --accent: var(--c-primary);
-}
-.plan-section[data-type="jar"] {
-  --accent: #22a876;
-}
-.plan-section[data-type="wish"] {
-  --accent: var(--c-secondary);
-}
-.plan-section {
-  --tint: color-mix(in srgb, var(--accent) 16%, var(--c-glass));
-  --on-tint: color-mix(in srgb, var(--accent) 42%, var(--c-text));
-  --track: color-mix(in srgb, var(--accent) 20%, transparent);
-  --dash: color-mix(in srgb, var(--accent) 55%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-:root[data-mode="dark"] .plan-section {
-  --tint: color-mix(in srgb, var(--accent) 20%, var(--c-glass));
-  --track: color-mix(in srgb, var(--accent) 24%, transparent);
-}
-
-.plans-page {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-/* Header: title on the left, actions on the right; they wrap instead of overlapping */
-.plans-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 14px 20px;
-  padding-top: 0.5rem;
-}
-.plans-title {
-  min-width: 0;
-}
-.plans-title h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-variation-settings: "SOFT" 100, "WONK" 1;
-  font-size: 40px;
-  line-height: 1.1;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.plans-title p {
-  margin: 6px 0 0;
-  font-size: 15px;
-  color: var(--c-muted);
-}
-.plans-head-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.plans-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-.plans-sort {
-  margin-left: auto;
-}
-.plans-none {
-  margin: 0;
-  font-size: 14px;
-  color: var(--c-muted);
-}
-
-/* Buttons on this page: 44px (40px inside cards), 16px padding, bold 14px, 14px corners */
-.plans-page .btn {
-  min-height: 44px;
-  padding: 0 16px;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 700;
-  border-radius: 14px;
-}
-.plans-page .btn-icon {
-  width: 44px;
-  padding: 0;
-}
-.plans-page .plan-card .btn {
-  min-height: 40px;
-}
-.plans-page .plan-card .btn-icon {
-  width: 40px;
-}
-
-/* Section header */
-.plan-section-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.plan-section-head h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-variation-settings: "SOFT" 100;
-  font-weight: 700;
-  font-size: 22px;
-  line-height: 1.2;
-}
-.plan-section-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: var(--tint);
-  color: var(--on-tint);
-}
-.plan-see-all {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0 4px;
-  flex: none;
-  font-weight: 700;
-  font-size: 14px;
-  color: var(--c-muted);
-  text-decoration: none;
-  border-radius: 10px;
-}
-.plan-see-all:hover {
-  color: var(--c-text);
-}
-
-/* Chips: pills, 12.5px bold. Status and priority chips keep the app's .tag colors. */
-.plan-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.plan-chip-type {
-  background: var(--tint);
-  color: var(--on-tint);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.plan-dot {
-  width: 7px;
-  height: 7px;
-}
-.plan-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* Grid: items first, then the dashed Add card */
+   Layout only: cards are the app's .glass surfaces with .h-card titles, .tag chips and the standard buttons. */
 .plan-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr));
-  gap: 16px;
+  gap: 1rem;
 }
-
-/* Card */
 .plan-card {
   display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 16px;
-  min-height: 148px;
+  align-items: stretch;
+  gap: 1rem;
+  padding: 1rem;
   min-width: 0;
-  border-radius: 22px;
 }
+/* The picture tile: same size on every card; tinted like the app's icon badges */
 .plan-tile {
   position: relative;
   display: grid;
   place-items: center;
   flex: none;
+  align-self: center;
   width: 112px;
   height: 112px;
-  border-radius: 18px;
   overflow: hidden;
-  background: var(--tint);
-  color: var(--on-tint);
+  border-radius: var(--r-md);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--tile, var(--c-primary)) 26%, var(--c-glass)), color-mix(in srgb, var(--tile, var(--c-primary)) 14%, transparent));
+  box-shadow: inset 0 1px 0 var(--hi);
 }
 .plan-tile-img {
   width: 100%;
   height: 100%;
 }
-.plan-tile-img img {
-  object-fit: cover;
-}
-.plan-tile-icon {
-  display: grid;
-  place-items: center;
-  color: var(--on-tint);
-}
-.plan-tile-badge {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: var(--c-glass);
-  color: var(--on-tint);
-  box-shadow: 0 2px 6px -2px var(--shadow-color);
-}
-.plan-card.is-done .plan-tile > :not(.plan-tile-badge) {
+.plan-card.is-done .plan-tile > * {
   opacity: 0.7;
 }
-.plan-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.plan-row-1 {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-.plan-row-1 h3 {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-display);
-  font-variation-settings: "SOFT" 100;
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.plan-title-link {
-  color: inherit;
-  text-align: left;
-  text-decoration: none;
-  border-radius: 6px;
-}
-.plan-title-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1.5px;
-}
-.plan-amount {
-  flex: none;
-  white-space: nowrap;
-  font-size: 15px;
-}
-.plan-amount-main {
-  font-weight: 800;
-}
-.plan-amount-of {
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--c-muted);
-}
 .plan-sub {
-  margin: 0;
-  font-size: 14px;
-  color: var(--c-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.plan-bar {
-  height: 8px;
-  border-radius: 99px;
-  background: var(--track);
-  overflow: hidden;
+.plan-title-link {
+  color: inherit;
+  text-align: left;
+  border-radius: var(--r-xs);
 }
-.plan-bar-fill {
-  height: 100%;
-  border-radius: 99px;
-  background: var(--accent);
-  transition: width 1s var(--ease-out);
+.plan-title-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.plan-row-4 {
-  display: flex;
-  align-items: center;
-  gap: 8px 10px;
-  flex-wrap: wrap;
-}
-.plan-meta {
-  font-size: 13px;
-  font-weight: 700;
-}
-.plan-meta-alert {
-  color: #c0444b;
-}
-:root[data-mode="dark"] .plan-meta-alert {
-  color: color-mix(in srgb, #f08a8a 80%, white);
-}
-.plan-actions {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-/* The dashed Add card that ends every grid */
+/* The dashed "add" card that ends each section, in the app's dashed-box style */
 .plan-add-card {
-  min-height: 148px;
-  border-radius: 22px;
-  border: 2px dashed var(--dash);
-  background: transparent;
-  color: var(--on-tint);
-  font-weight: 700;
-  font-size: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: background-color var(--t-fast), border-color var(--t-fast);
+  gap: 0.5rem;
+  min-height: 112px;
+  border-radius: var(--r);
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--c-glass) 30%, transparent);
+  color: var(--c-muted);
+  font-size: 0.93rem;
+  font-weight: 500;
+  transition: background-color var(--t-fast), color var(--t-fast), border-color var(--t-fast);
 }
 .plan-add-card:hover {
-  background: var(--tint);
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--c-glass) 60%, transparent);
+  border-color: color-mix(in srgb, var(--c-primary) 45%, transparent);
+  color: var(--c-text);
 }
-
-@media (max-width: 520px) {
-  .plan-grid {
-    grid-template-columns: 1fr;
+@media (min-width: 40rem) {
+  .plans-sort {
+    margin-left: auto;
   }
+}
+@media (max-width: 520px) {
   .plan-card {
-    gap: 14px;
-    padding: 14px;
+    gap: 0.85rem;
+    padding: 0.85rem;
   }
   .plan-tile {
     width: 88px;
     height: 88px;
   }
-  .plan-ring {
-    width: 66px;
-    height: 66px;
-  }
-  .plan-jar {
-    width: 54px;
-    height: 66px;
-  }
-  .plan-row-1 {
-    flex-wrap: wrap;
-    row-gap: 4px;
+  .plan-tile svg[role="img"] {
+    max-height: 72px;
   }
 }
 /* ───────────────────────── Opening splash (components/ui/Splash.tsx) ───────────────────────── */

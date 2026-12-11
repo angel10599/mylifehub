@@ -4,17 +4,17 @@ import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle } from "../components/illustrations/Shapes";
 import { useConfirm, useToast } from "../components/ui/Feedback";
-import { EmptyState, SoftImage } from "../components/ui/Misc";
+import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
 import { Menu, Modal } from "../components/ui/Overlay";
 import { Pagination, usePagination } from "../components/ui/Pagination";
-import { MiniColumns } from "../components/ui/Progress";
+import { Jar, MiniColumns } from "../components/ui/Progress";
 import { ACTION_LABEL } from "../data/options";
 import { financeSummary, savingsProgress } from "../data/selectors";
 import { patch, remove, removeContribution, savedAmount, useAppState } from "../data/store";
 import type { SavingsGoal } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, formatFull, fromISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
-import { CuteJar, PlanBar, PlanCard } from "./PlanParts";
+import { PlanCard } from "./PlanParts";
 
 export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open: boolean; onClose: () => void }) {
   const confirm = useConfirm();
@@ -78,7 +78,7 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
   );
 }
 
-/** A savings jar on the Plans page: jar art, name + saved/target, monthly pace, bar, % saved + History, ⋯, Add savings. */
+/** A savings jar on the Plans page: the jar (it fills as you save), name + ⋯, saved of target, pace, then History and Add savings. */
 export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGoal; focused: boolean; onHistory: () => void; i?: number }) {
   const edit = useEditor();
   const confirm = useConfirm();
@@ -91,15 +91,15 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
   const months = days !== null ? Math.max(1, Math.ceil(days / 30.4)) : null;
   const perMonth = months && left > 0 ? left / months : 0;
   const full = saved >= g.target;
-  const late = days !== null && days < 0 && !full;
-  const sub = g.achieved
+  const late = !g.achieved && days !== null && days < 0 && !full;
+  const pace = g.achieved
     ? g.targetDate
       ? `Reached · target date ${formatFull(g.targetDate)}`
       : "Reached"
     : !g.targetDate
       ? full
         ? "Target reached"
-        : "No target date set"
+        : "No target date"
       : late
         ? `Target date passed on ${formatFull(g.targetDate)}`
         : full
@@ -112,61 +112,67 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
       done={g.achieved}
       className={cx("scroll-mt-28", focused && "halo")}
       style={{ ["--i" as string]: i }}
-      tile={g.image ? <SoftImage src={g.image} alt="" className="plan-tile-img" fallback={<CuteJar value={pct} />} /> : <CuteJar value={pct} />}
+      tileColor={g.color}
+      tile={
+        g.image ? (
+          <SoftImage src={g.image} alt="" className="plan-tile-img" fallback={<Jar value={pct} color={g.color} size={62} label={`${g.name}: ${Math.round(pct)}% saved`} />} />
+        ) : (
+          <Jar value={pct} color={g.color} size={62} label={`${g.name}: ${Math.round(pct)}% saved`} />
+        )
+      }
       title={g.name}
       right={
-        <span className="plan-amount">
-          <span className="num plan-amount-main">{money(saved, { decimals: false })}</span>
-          <span className="plan-amount-of"> / {money(g.target, { decimals: false })}</span>
+        <Menu
+          label={`Actions for ${g.name}`}
+          trigger={(p) => (
+            <button {...p} type="button" className="btn btn-ghost btn-icon btn-sm -mt-1 -mr-1 flex-none">
+              <Ellipsis size={16} />
+            </button>
+          )}
+          items={[
+            { label: ACTION_LABEL.edit, icon: Pencil, onSelect: () => edit("savings", { item: g }) },
+            { label: "Take out or correct", icon: Minus, onSelect: () => edit("contribution", { defaults: { goalId: g.id, mode: "take" } }) },
+            {
+              label: g.achieved ? "Reopen goal" : "Mark as achieved",
+              icon: g.achieved ? RotateCcw : BadgeCheck,
+              onSelect: () => {
+                patch("savings", g.id, { achieved: !g.achieved });
+                toast({ title: g.achieved ? "Goal reopened" : `${g.name} achieved!`, tone: g.achieved ? "info" : "celebrate" });
+              },
+            },
+            {
+              label: ACTION_LABEL.delete,
+              icon: Trash,
+              danger: true,
+              onSelect: async () => {
+                if (await confirm({ title: "Are you sure you want to delete this savings goal?", body: `"${g.name}" and its history of ${g.history.length} entries will be removed.`, confirmLabel: "Delete Savings Goal" })) {
+                  remove("savings", g.id);
+                  toast({ title: "Savings goal deleted", tone: "info" });
+                }
+              },
+            },
+          ]}
+        />
+      }
+      sub={
+        <span>
+          <span className="num text-[1.05rem] font-semibold text-ink">{money(saved, { decimals: false })}</span> of {money(g.target, { decimals: false })}
         </span>
       }
-      sub={<span className={cx(late && !g.achieved && "plan-meta-alert")}>{sub}</span>}
-      row3={<PlanBar value={pct} label={`${g.name}: ${Math.round(pct)}% saved`} />}
-      meta={`${Math.round(pct)}% saved · ${full ? "target reached" : `${money(left, { decimals: false })} to go`}`}
+      row3={<p className={cx("text-[0.78rem]", late ? "font-semibold text-[#c0444b]" : "text-soft")}>{pace}</p>}
+      meta={full ? `${Math.round(pct)}% · target reached` : `${Math.round(pct)}% · ${money(left, { decimals: false })} left`}
       actions={
         <>
-          <button type="button" className="btn btn-icon" aria-label="Savings history" title="Savings history" onClick={onHistory}>
-            <History size={18} strokeWidth={1.8} aria-hidden="true" />
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Savings history" title="Savings history" onClick={onHistory}>
+            <History size={16} aria-hidden="true" />
           </button>
-          <Menu
-            label={`Actions for ${g.name}`}
-            trigger={(p) => (
-              <button {...p} type="button" className="btn btn-icon">
-                <Ellipsis size={18} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-            )}
-            items={[
-              { label: ACTION_LABEL.edit, icon: Pencil, onSelect: () => edit("savings", { item: g }) },
-              { label: ACTION_LABEL.history, icon: History, onSelect: onHistory },
-              { label: "Take out or correct", icon: Minus, onSelect: () => edit("contribution", { defaults: { goalId: g.id, mode: "take" } }) },
-              {
-                label: g.achieved ? "Reopen goal" : "Mark as achieved",
-                icon: g.achieved ? RotateCcw : BadgeCheck,
-                onSelect: () => {
-                  patch("savings", g.id, { achieved: !g.achieved });
-                  toast({ title: g.achieved ? "Goal reopened" : `${g.name} achieved!`, tone: g.achieved ? "info" : "celebrate" });
-                },
-              },
-              {
-                label: ACTION_LABEL.delete,
-                icon: Trash,
-                danger: true,
-                onSelect: async () => {
-                  if (await confirm({ title: "Are you sure you want to delete this savings goal?", body: `"${g.name}" and its history of ${g.history.length} entries will be removed.`, confirmLabel: "Delete Savings Goal" })) {
-                    remove("savings", g.id);
-                    toast({ title: "Savings goal deleted", tone: "info" });
-                  }
-                },
-              },
-            ]}
-          />
           {g.achieved ? (
-            <span className="tag plan-chip" style={{ ["--tag" as string]: "#22a876" }}>
-              <Trophy size={13} aria-hidden="true" /> Achieved
-            </span>
+            <Tag color="#22a876" icon={Trophy}>
+              Achieved
+            </Tag>
           ) : (
-            <button type="button" className="btn btn-primary" onClick={() => edit("contribution", { defaults: { goalId: g.id, mode: "add" } })}>
-              <HandCoins size={18} strokeWidth={1.8} aria-hidden="true" /> Add savings
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => edit("contribution", { defaults: { goalId: g.id, mode: "add" } })}>
+              <HandCoins size={15} aria-hidden="true" /> Add savings
             </button>
           )}
         </>
