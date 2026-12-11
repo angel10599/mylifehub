@@ -37,6 +37,7 @@ import {
   EXPENSE_CATS,
   GOAL_CATS,
   GOAL_STATUS,
+  MOOD_PAPER,
   MOODS,
   NOTE_COLORS,
   PRIORITY,
@@ -959,7 +960,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         />
       )}
       {journal && (
-        <Field label="How are you feeling?">
+        <Field label="How are you feeling?" hint="Your mood also sets the entry's color.">
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Mood">
             {(Object.keys(MOODS) as Mood[]).map((m) => (
               <button
@@ -968,7 +969,8 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
                 role="radio"
                 aria-checked={f.mood === m}
                 onClick={() => set("mood", f.mood === m ? undefined : m)}
-                className={cx("flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-300", f.mood === m ? "scale-105 bg-[var(--tint)]" : "opacity-70 hover:opacity-100")}
+                className={cx("mood-choice flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-300", f.mood === m ? "is-picked scale-105" : "opacity-70 hover:opacity-100")}
+                style={{ ["--mood" as string]: MOOD_PAPER[m] }}
               >
                 <MoodFace mood={m} size={34} />
                 {MOODS[m].label}
@@ -988,13 +990,16 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       <Field label={journal ? "Entry" : "Note"} error={errors.body} htmlFor="n-body">
         <textarea id="n-body" className="input !min-h-[180px]" value={f.body} onChange={(e) => set("body", e.target.value)} placeholder={journal ? "What happened today? What's on your mind?" : "Write it down so you don't have to remember it."} aria-invalid={!!errors.body || undefined} />
       </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
+      {/* Journal entries take their color from the mood picked above; only notes choose a paper color */}
+      <div className={cx("grid gap-4", !journal && "sm:grid-cols-2")}>
         <Field label="Tags" htmlFor="n-tags">
           <TagInput id="n-tags" value={f.tags} onChange={(v) => set("tags", v)} />
         </Field>
-        <Field label="Paper color">
-          <SwatchPicker value={NOTE_COLORS[f.color]} onChange={(hex) => set("color", (Object.entries(NOTE_COLORS).find(([, v]) => v === hex)?.[0] ?? "lilac") as Note["color"])} colors={Object.values(NOTE_COLORS)} label="Paper color" />
-        </Field>
+        {!journal && (
+          <Field label="Paper color">
+            <SwatchPicker value={NOTE_COLORS[f.color]} onChange={(hex) => set("color", (Object.entries(NOTE_COLORS).find(([, v]) => v === hex)?.[0] ?? "lilac") as Note["color"])} colors={Object.values(NOTE_COLORS)} label="Paper color" />
+          </Field>
+        )}
       </div>
       {!journal && <SwitchRow checked={f.pinned} onChange={(v) => set("pinned", v)} label="Pin to top" hint="Pinned notes stay first in your list." />}
     </FormModal>
