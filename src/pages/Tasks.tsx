@@ -27,11 +27,11 @@ import { EmptyState, ExpandableText, IconBadge, PageHeader, Tag } from "../compo
 import { Menu, Select } from "../components/ui/Overlay";
 import { ProgressBar, ProgressRing } from "../components/ui/Progress";
 import { formatShortOffset, resolveEventReminder, resolveTaskReminder } from "../data/alarms";
-import { BILL_CATS, EVENT_CATS, HUE, REMINDER_CATS, TASK_CATS, WISH_CATS } from "../data/meta";
+import { BILL_CATS, EVENT_CATS, HUE, TASK_CATS, WISH_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, LIST_STATUS_LABEL, SORT_ICON, SORT_LABEL, completionLabel, metaOptions, withAll, withCounts } from "../data/options";
 import { getState, patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
 import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, describeRepeat, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
-import type { BillCategory, EventCategory, ReminderCategory, Task, TaskCategory, WishCategory } from "../data/types";
+import type { BillCategory, EventCategory, Task, TaskCategory, WishCategory } from "../data/types";
 import { addDays, compareDeadlines, formatDate, formatLong, formatTime, relativeDay, todayISO } from "../lib/date";
 import { cx, money, uid } from "../lib/format";
 
@@ -53,17 +53,6 @@ const EVENT_TO_TASK_CAT: Record<EventCategory, TaskCategory> = {
   financial: "errands",
   shopping: "errands",
   other: "other",
-};
-const REMINDER_TO_TASK_CAT: Record<ReminderCategory, TaskCategory> = {
-  bill: "home",
-  birthday: "personal",
-  appointment: "health",
-  sale: "errands",
-  purchase: "errands",
-  deadline: "school",
-  savings: "errands",
-  important: "other",
-  personal: "personal",
 };
 const BILL_TO_TASK_CAT: Record<BillCategory, TaskCategory> = {
   electricity: "home",
@@ -87,7 +76,7 @@ const WISH_TO_TASK_CAT: Record<WishCategory, TaskCategory> = {
   other: "errands",
 };
 
-type EntryKind = "task" | "event" | "reminder" | "bill" | "wish" | "savings";
+type EntryKind = "task" | "event" | "bill" | "wish" | "savings";
 
 interface UnifiedEntry {
   id: string;
@@ -124,9 +113,6 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
     else if (e.kind === "event") {
       const ev = s.events.find((x) => x.id === e.refId);
       if (ev) edit("event", { item: ev });
-    } else if (e.kind === "reminder") {
-      const rm = s.reminders.find((x) => x.id === e.refId);
-      if (rm) edit("reminder", { item: rm });
     } else if (e.kind === "bill") {
       const bl = s.bills.find((x) => x.id === e.refId);
       if (bl) edit("bill", { item: bl });
@@ -150,9 +136,6 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
       } else {
         toast({ title: "Task reopened", body: e.title, tone: "info" });
       }
-    } else if (e.kind === "reminder") {
-      patch("reminders", e.refId, { done: !e.completed });
-      toast({ title: e.completed ? "Reminder reopened" : "Reminder done", body: e.title });
     } else if (e.kind === "bill") {
       if (e.completed) {
         if (!(await confirm(markUnpaidQuestion(getState().bills.find((b) => b.id === e.refId))))) return;
@@ -167,8 +150,8 @@ function UnifiedTaskRow({ e, today }: { e: UnifiedEntry; today: string }) {
     }
   };
 
-  const canComplete = e.kind === "task" || e.kind === "reminder" || e.kind === "bill" || e.kind === "wish";
-  const storeName = ({ task: "tasks", event: "events", reminder: "reminders", bill: "bills", wish: "wishlist", savings: "savings" } as const)[e.kind];
+  const canComplete = e.kind === "task" || e.kind === "bill" || e.kind === "wish";
+  const storeName = ({ task: "tasks", event: "events", bill: "bills", wish: "wishlist", savings: "savings" } as const)[e.kind];
 
   return (
     <li className="list-row row-enter group flex items-start gap-3 rounded-[var(--r-sm)] px-3 py-2.5">
@@ -295,7 +278,7 @@ export default function Tasks() {
   const [sort, setSort] = useState<Sort>("due");
   const [q, setQ] = useState("");
 
-  // Unify Tasks + dated Agenda items (events, reminders, bills, planned purchases, savings targets)
+  // Unify Tasks + dated Agenda items (events, bills, planned purchases, savings targets)
   const unified = useMemo<UnifiedEntry[]>(() => {
     const out: UnifiedEntry[] = [];
 
@@ -356,27 +339,6 @@ export default function Tasks() {
         icon: m.icon,
         badgeLabel: `Event · ${m.label}`,
         alarmBadge,
-      });
-    });
-
-    s.reminders.forEach((r) => {
-      const m = REMINDER_CATS[r.category];
-      out.push({
-        id: "r_" + r.id,
-        refId: r.id,
-        kind: "reminder",
-        title: r.title,
-        description: r.notes,
-        date: r.date,
-        time: r.time,
-        category: REMINDER_TO_TASK_CAT[r.category],
-        completed: r.done,
-        completedSortKey: r.date,
-        createdAt: `${r.date}T00:00:00.000Z`,
-        color: m.color,
-        icon: m.icon,
-        badgeLabel: `Reminder · ${m.label}`,
-        repeatLabel: r.repeat !== "none" ? (r.repeat === "yearly" ? "Yearly" : "Monthly") : undefined,
       });
     });
 
@@ -441,7 +403,7 @@ export default function Tasks() {
     });
 
     return out;
-  }, [s.tasks, s.events, s.reminders, s.bills, s.wishlist, s.savings, today]);
+  }, [s.tasks, s.events, s.bills, s.wishlist, s.savings, today]);
 
   const counts = useMemo(
     () => ({

@@ -3,6 +3,7 @@
 // the emulators), and drives headless Chrome. Run: npm run test:browser (inside
 // `firebase emulators:exec`). Screenshots and the console log go to tests/.output/behaviour/.
 import { spawn } from "node:child_process";
+import { continueToPage } from "../support/open-page.mjs";
 import { mkdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -195,6 +196,8 @@ const go = async (path) => {
     if (ready === true) { loaded = true; break; }
     await sleep(100);
   }
+  // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+  if (loaded) loaded = await continueToPage(path, ev);
   loadTimes.push(`${path}: ${Date.now() - t0} ms`);
   if (!loaded) {
     const counts = {};

@@ -1,7 +1,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  Bell,
   CalendarDays,
   CircleCheck,
   HandCoins,
@@ -30,7 +29,6 @@ import {
   defaultReminderConfig,
   resolveBillReminder,
   resolveEventReminder,
-  resolveReminderConfig,
   resolveTaskReminder,
 } from "../../data/alarms";
 import {
@@ -42,7 +40,6 @@ import {
   MOODS,
   NOTE_COLORS,
   PRIORITY,
-  REMINDER_CATS,
   SAVINGS_COLORS,
   SAVINGS_ICONS,
   TASK_CATS,
@@ -58,7 +55,6 @@ import type {
   Mood,
   Note,
   Priority,
-  Reminder,
   SavingsGoal,
   Task,
   WishItem,
@@ -295,88 +291,6 @@ export function EventEditor({ open, onClose, item, defaults, onSaved }: EditorPr
         <textarea id="e-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
       </Field>
       <ReminderConfigSection kind="event" value={reminderCfg} onChange={setReminderCfg} hasClockTime={!f.allDay && !!f.startTime} />
-    </FormModal>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-
-export function ReminderEditor({ open, onClose, item, defaults, onSaved }: EditorProps<Reminder>) {
-  const s = useAppState();
-  const toast = useToast();
-  const [f, setF] = useState<Reminder>(() => ({
-    id: uid("r_"),
-    title: "",
-    date: todayISO(),
-    time: "",
-    category: "personal",
-    offsets: [1, 0],
-    customDates: [],
-    repeat: "none",
-    notes: "",
-    done: false,
-    ...defaults,
-    ...item,
-  }));
-  const [reminderCfg, setReminderCfg] = useState(() => resolveReminderConfig({ ...f }, s.settings.alarms));
-  const { errors, check } = useErrors();
-  const set = <K extends keyof Reminder>(k: K, v: Reminder[K]) => setF((x) => ({ ...x, [k]: v }));
-  return (
-    <FormModal
-      open={open}
-      onClose={onClose}
-      title={item ? "Edit reminder" : "New reminder"}
-      description="Heads-ups appear inside MyLifeHub on the days you choose."
-      icon={Bell}
-      accent={REMINDER_CATS[f.category].color}
-      submitLabel={item ? "Save changes" : "Add reminder"}
-      onSubmit={() => {
-        if (
-          !check([
-            ["title", !f.title.trim(), "What should MyLifeHub remind you about?"],
-            ["date", !isValidISO(f.date), "Pick the date this is happening."],
-            ["offsets", !f.offsets.length && !f.customDates.length && !reminderCfg.minutesBefore.length, "Choose at least one day or advance reminder."],
-          ])
-        )
-          return;
-        const saved: Reminder = { ...f, title: f.title.trim(), time: f.time || undefined, reminder: reminderCfg };
-        upsert("reminders", saved);
-        toast({ title: item ? "Reminder updated" : "Reminder set", body: saved.title });
-        onSaved?.(saved);
-        onClose();
-      }}
-      onDelete={item ? () => (remove("reminders", item.id), toast({ title: "Reminder deleted", tone: "info" }), onClose()) : undefined}
-      deleteConfirm={{ title: "Are you sure you want to delete this reminder?", confirmLabel: "Delete Reminder", body: `You won't get heads-ups for "${item?.title}" anymore.` }}
-    >
-      <Field label="Remind me about" error={errors.title} htmlFor="r-title">
-        <input id="r-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Birthday, sale, deadline…" aria-invalid={!!errors.title || undefined} />
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Date" error={errors.date} htmlFor="r-date">
-          <input id="r-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} aria-invalid={!!errors.date || undefined} />
-        </Field>
-        <Field label="Time" hint="Optional" htmlFor="r-time">
-          <TimeInput id="r-time" label="Time" value={f.time} onChange={(v) => set("time", v)} />
-        </Field>
-        <Field label="Repeats">
-          <Select
-            value={f.repeat}
-            onChange={(v) => set("repeat", v)}
-            ariaLabel="Repeats"
-            options={repeatOptions(["none", "monthly", "yearly"])}
-          />
-        </Field>
-      </div>
-      <Field label="Category">
-        <Select value={f.category} onChange={(v) => set("category", v)} options={metaOptions(REMINDER_CATS)} ariaLabel="Category" />
-      </Field>
-      <Field label="Give me a heads-up" error={errors.offsets}>
-        <OffsetPicker offsets={f.offsets} onChange={(v) => set("offsets", v)} customDates={f.customDates} onCustomChange={(v) => set("customDates", v)} />
-      </Field>
-      <ReminderConfigSection kind="reminder" value={reminderCfg} onChange={setReminderCfg} hasClockTime={!!f.time} isRecurring={f.repeat !== "none"} />
-      <Field label="Notes" hint="Optional" htmlFor="r-notes">
-        <textarea id="r-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
-      </Field>
     </FormModal>
   );
 }

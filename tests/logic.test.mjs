@@ -492,6 +492,114 @@ console.log("\n[R] Weekdays and custom repeats; 12-hour times");
 }
 
 // ------------------------------------------------------------------
+console.log("\n[M] Reminders become tasks (one-time conversion, safe to repeat)");
+{
+  const mig = await src("data/reminderMigration.ts");
+  const settings = base().settings.alarms;
+  const mkRem = (over = {}) => ({ id: `r-${++seq}`, title: `Reminder ${seq}`, date: plus(5), category: "birthday", offsets: [], customDates: [], repeat: "none", done: false, ...over });
+  const NOW = Date.now();
+
+  const timed = mkRem({ title: "Mum's birthday", notes: "Buy flowers", time: "18:30", offsets: [7, 1], category: "birthday" });
+  const t1 = mig.reminderToTask(timed, settings, nowIso());
+  check("title, notes, date and time carried over", () => eq([t1.title, t1.description, t1.dueDate, t1.dueTime], ["Mum's birthday", "Buy flowers", timed.date, "18:30"]));
+  check("id comes from the reminder's id", () => eq(t1.id, `rem-${timed.id}`));
+  check("category mapped (Birthday → Personal), priority medium, not repeating, open", () => eq([t1.category, t1.priority, t1.recurring, t1.completed], ["personal", "medium", "none", false]));
+  check("alarm: the same lead times it rang with before (7 d, 1 d, and 1 h for a timed reminder)", () => eq(t1.reminder.minutesBefore, [10080, 1440, 60]) && t1.reminder.enabled === true);
+  check("alarm settings saved on the task (task defaults never replace them)", () => eq(alarms.resolveTaskReminder(t1, settings), alarms.resolveReminderConfig(timed, settings)));
+
+  const custom = { enabled: true, minutesBefore: [30], preset: "persistent", soundEnabled: true, sound: "bells", volume: 0.8, snoozeMinutes: 15, repeatAlarm: true };
+  const withCfg = mkRem({ time: "09:00", reminder: custom });
+  check("a reminder's own alarm settings are kept exactly (sound, volume, snooze, repeat)", () => eq(mig.reminderToTask(withCfg, settings, nowIso()).reminder, custom));
+  const off = mkRem({ reminder: { ...custom, enabled: false } });
+  check("alarms switched off stay off", () => mig.reminderToTask(off, settings, nowIso()).reminder.enabled === false);
+
+  const untimed = mkRem({ date: plus(10), customDates: [plus(3), plus(8), plus(12)], offsets: [0] });
+  const t2 = mig.reminderToTask(untimed, settings, nowIso());
+  check("extra heads-up dates become days-before alerts (7 d and 2 d); one after the date is dropped", () => eq(t2.reminder.minutesBefore, [10080, 2880]) && !t2.dueTime);
+
+  const doneOnce = mkRem({ done: true });
+  check("a done reminder becomes a completed task", () => mig.reminderToTask(doneOnce, settings, nowIso()).completed === true);
+  const doneMonthly = mkRem({ date: "2030-01-31", repeat: "monthly", done: true });
+  const t3 = mig.reminderToTask(doneMonthly, settings, nowIso());
+  check("a done monthly reminder becomes its next occurrence, still to do (the series continues)", () => eq([t3.recurring, t3.completed, t3.dueDate, t3.anchorDay], ["monthly", false, "2030-02-28", 31]));
+  const yearly = mkRem({ date: plus(40), repeat: "yearly" });
+  check("yearly repeat kept", () => eq(mig.reminderToTask(yearly, settings, nowIso()).recurring, "yearly"));
+  check("every converted task passes the task shape the app expects (no reminder-only fields)", () =>
+    [t1, t2, t3].every((t) => Object.keys(t).every((k) => ["id", "title", "description", "priority", "dueDate", "dueTime", "category", "recurring", "completed", "createdAt", "anchorDay", "reminder"].includes(k))));
+
+  // Whole-state conversion
+  const old = mkRem({ title: "Old one" });
+  const key = `reminder:${untimed.id}:${untimed.date}:allday`;
+  const st0 = { ...base(), tasks: [mkTask({ title: "Existing task" })], reminders: [timed, untimed, doneOnce, old],
+    alarmStates: { [key]: { key, status: "upcoming", snoozeCount: 0, firedTriggers: { [`custom:${plus(3)}`]: true, "adv:0": true } } } };
+  const st1 = mig.absorbReminders(st0, NOW);
+  check("all reminders converted, reminders list empty, existing task untouched", () => st1.reminders.length === 0 && st1.tasks.length === 5 && st1.tasks[0].title === "Existing task");
+  const st2 = mig.absorbReminders({ ...st1, reminders: [timed] }, NOW);
+  check("running again with a leftover reminder makes no duplicate", () => st2.tasks.length === 5 && st2.reminders.length === 0);
+  const edited = { ...st1, tasks: st1.tasks.map((t) => (t.id === `rem-${timed.id}` ? { ...t, title: "Edited after conversion" } : t)), reminders: [timed] };
+  check("…and keeps edits made to the converted task", () => mig.absorbReminders(edited, NOW).tasks.find((t) => t.id === `rem-${timed.id}`).title === "Edited after conversion");
+  check("nothing to convert returns the same state", () => mig.absorbReminders(st1, NOW) === st1);
+  const newKey = `task:rem-${untimed.id}:${untimed.date}:allday`;
+  check("alarm progress moved to the task, so heads-ups already shown don't ring again", () =>
+    !st1.alarmStates[key] && st1.alarmStates[newKey]?.key === newKey && eq(st1.alarmStates[newKey].firedTriggers, { "adv:10080": true, "adv:0": true }));
+
+  // The alarm engine fires the same alerts for the reminder and for the task it became
+  const at = new Date(`${plus(3)}T09:30:00`).getTime(); // 7 days before the untimed reminder (10 days out)
+  const evR = alarms.evaluateAlarms({ ...st0, alarmStates: {} }, at);
+  const evT = alarms.evaluateAlarms({ ...st1, alarmStates: {} }, at);
+  const pick = (ev, id) => ev.advanceAlerts.filter((a) => a.refId === id).map((a) => Math.round(a.triggerAtMs / 60000));
+  check("same heads-up alerts before and after conversion (untimed, extra date)", () => pick(evR, untimed.id).length > 0 && eq(pick(evT, `rem-${untimed.id}`), pick(evR, untimed.id)), JSON.stringify(pick(evR, untimed.id)));
+  const at2 = new Date(`${plus(4)}T18:35:00`).getTime(); // just after "1 day before" a timed reminder at 18:30 on day 5
+  const timedPick = (ev, id) => ev.activeAlarms.filter((a) => a.refId === id).map((a) => [a.triggerKey, a.leadMinutes]);
+  check("same alarm for a timed reminder (1 day before)", () => eq(timedPick(alarms.evaluateAlarms({ ...st1, alarmStates: {} }, at2), `rem-${timed.id}`), timedPick(alarms.evaluateAlarms({ ...st0, alarmStates: {} }, at2), timed.id)) && timedPick(alarms.evaluateAlarms({ ...st0, alarmStates: {} }, at2), timed.id).length === 1);
+
+  // Through the store: the conversion runs in the daily upkeep (on opening, and when the day changes)
+  reset({ reminders: [mkRem({ title: "Overdue monthly", date: plus(-40), repeat: "monthly" }), mkRem({ title: "Plain", done: true })] });
+  store.runRollover();
+  const after = base();
+  const monthly = after.tasks.find((t) => t.title === "Overdue monthly");
+  check("store: reminders converted on upkeep", () => after.reminders.length === 0 && after.tasks.length === 2);
+  check("store: a repeating reminder whose date passed first moves to its next date (as before), then converts", () => monthly.dueDate >= today && monthly.recurring === "monthly", monthly.dueDate);
+  check("store: the converted done reminder starts its 30 days in Completed History", () => !!after.tasks.find((t) => t.title === "Plain").retainFrom);
+  const rc2 = store.toggleTask(monthly.id);
+  check("store: completing the converted monthly task brings the next month (normal task repeat)", () => rc2.completed && !!rc2.spawned && base().tasks.some((t) => t.title === "Overdue monthly" && !t.completed && t.dueDate > monthly.dueDate));
+}
+
+// ------------------------------------------------------------------
+console.log("\n[N] The app always opens on Home; old Calendar and Reminders links go to Tasks");
+{
+  const landing = await src("lib/landing.ts");
+  // A minimal page: an address, history.replaceState and sessionStorage
+  const session = new Map();
+  globalThis.sessionStorage = { getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)), removeItem: (k) => session.delete(k) };
+  const savedWindow = globalThis.window;
+  const open = (pathname) => {
+    let path = pathname;
+    globalThis.window = { ...savedWindow, location: { get pathname() { return path; } }, history: { replaceState: (_s, _t, url) => { path = url; } } };
+    landing.openOnHome();
+    return path;
+  };
+  try {
+    for (const p of ["/tasks", "/money", "/plans", "/journal", "/settings", "/calendar", "/reminders", "/plans/goals/g1", "/tasks/", "/no-such-page"]) {
+      check(`opening ${p} starts on Home`, () => eq(open(p), "/"));
+    }
+    for (const p of ["/", "/login", "/signup", "/onboarding", "/inbox", "/notifications"]) {
+      check(`opening ${p} stays there`, () => eq(open(p), p));
+    }
+    landing.keepPageOnNextLoad();
+    check("the app's own update reload comes back on the same page", () => eq(open("/money"), "/money"));
+    check("…only once: the next open starts on Home again", () => eq(open("/money"), "/"));
+  } finally {
+    globalThis.window = savedWindow;
+    delete globalThis.sessionStorage;
+  }
+  check("old links: /calendar → Tasks (upcoming)", () => eq(store.migrateLink("/calendar"), "/tasks?tab=upcoming"));
+  check("old links: /calendar?tab=reminders → Tasks (upcoming)", () => eq(store.migrateLink("/calendar?tab=reminders"), "/tasks?tab=upcoming"));
+  check("old links: /reminders → Tasks (upcoming)", () => eq(store.migrateLink("/reminders"), "/tasks?tab=upcoming"));
+  check("old links: others unchanged (/money?tab=bills)", () => eq(store.migrateLink("/money?tab=bills"), "/money?tab=bills"));
+}
+
+// ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 process.exit(fail ? 1 : 0);

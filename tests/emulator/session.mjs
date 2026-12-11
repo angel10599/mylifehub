@@ -157,10 +157,13 @@ await check("Alice signs in: onboarding skipped, her workspace restored", async 
   const s = store.getState();
   return r.workspaceReady && r.onboarding.completed && s.tasks.some((t) => t.id === "a-task") && s.settings.name === "Alice";
 });
-await check("…with exactly her cloud records (same ids in all 9 collections)", () => {
+await check("…with exactly her cloud records (same ids in all 9 collections; reminders now as tasks)", () => {
   const s = store.getState();
   const ids = (l) => l.map((r) => r.id).sort().join(",");
-  return COLS.every((c) => ids(s[c]) === ids(aCloudBefore.records[c]));
+  // Reminders are tasks now: each of her reminders is the task "rem-<id>", none are left over
+  const before = aCloudBefore.records;
+  const expected = { ...before, tasks: [...before.tasks, ...before.reminders.map((r) => ({ id: `rem-${r.id}` }))], reminders: [] };
+  return before.reminders.length > 0 && COLS.every((c) => ids(s[c]) === ids(expected[c]));
 });
 const E = await account("emma", "Emma");
 as(E);

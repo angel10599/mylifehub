@@ -67,6 +67,7 @@ import {
   toFileRef,
   validateBackupImages,
 } from "./storageQuota";
+import { absorbReminders } from "./reminderMigration";
 import { applyTaskRetention, isUntouchedNextOccurrence, nextOccurrenceTemplate, nextTaskDueDate, taskAnchorDay } from "./taskLifecycle";
 import type {
   AlarmEventStatus,
@@ -228,7 +229,9 @@ export function migrateLink(link: string): string {
     [/^\/goals\/(.+)$/, "/plans/goals/$1"],
     [/^\/goals$/, "/plans?tab=goals"],
     [/^\/bills/, "/money?tab=bills"],
-    [/^\/reminders/, "/calendar?tab=reminders"],
+    // Calendar and Reminders are part of Tasks now (dates, times and alarms live on tasks)
+    [/^\/reminders.*$/, "/tasks?tab=upcoming"],
+    [/^\/calendar.*$/, "/tasks?tab=upcoming"],
   ];
   for (const [re, to] of map) if (re.test(link)) return link.replace(re, to);
   return link;
@@ -792,6 +795,9 @@ function applyCloudPart(part: CloudPart) {
   persistLocalCache();
   emit();
   if (part.kind === "records" && (IMAGE_KINDS as string[]).includes(part.col)) loadMissingImages();
+  // A reminder made by an older version of the app on another device: it becomes a task here
+  // (and the change is uploaded like any other).
+  if (state.reminders.length) setState((s) => rollover(s));
 }
 
 let stopListening: (() => void) | null = null;
@@ -2570,7 +2576,8 @@ export function reopenBill(id: string) {
 /**
  * Daily upkeep, run when the app loads and when the day changes:
  * - moves paid recurring bills to their next cycle once the paid cycle's due date has passed;
- * - moves repeating reminders forward;
+ * - turns reminders into tasks (reminders are tasks now; see reminderMigration.ts), after moving
+ *   a repeating reminder whose date has passed to its next date, as it always was on opening;
  * - removes completed tasks whose 30 days in Completed History are over (and starts the 30 days
  *   for completed tasks saved without a completion time);
  * - records this month's budget (carried forward from the previous month).
@@ -2590,9 +2597,10 @@ export function rollover(s: AppState, nowMs = Date.now()): AppState {
     while (date < today) date = r.repeat === "yearly" ? addYears(date, 1) : addMonths(date, 1);
     return { ...r, date, done: false };
   });
-  const tasks = applyTaskRetention(s.tasks, nowMs);
+  const absorbed = absorbReminders({ ...s, reminders }, nowMs);
+  const tasks = applyTaskRetention(absorbed.tasks, nowMs);
   const settings = ensureMonthlyBudgets(s.settings, s, today);
-  return { ...s, bills, reminders, tasks, settings, lastOpened: today };
+  return { ...absorbed, bills, tasks, settings, lastOpened: today };
 }
 
 export function runRollover() {
@@ -2837,7 +2845,7 @@ export function rescheduleScheduledItem(params: {
         }
       }
     } else if (kind === "event") {
-      link = "/calendar";
+      link = "/tasks?tab=upcoming";
       const e = s.events.find((x) => x.id === refId);
       if (e) {
         title = e.title;
@@ -2851,7 +2859,7 @@ export function rescheduleScheduledItem(params: {
         bills = s.bills.map((x) => (x.id === refId ? { ...x, dueDate: newDate, dueTime: newTime ?? x.dueTime } : x));
       }
     } else if (kind === "reminder") {
-      link = "/calendar?tab=reminders";
+      link = "/tasks?tab=upcoming";
       const r = s.reminders.find((x) => x.id === refId);
       if (r) {
         title = r.title;

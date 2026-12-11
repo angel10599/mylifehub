@@ -3,6 +3,7 @@
 // Firebase emulators only. Run: npm run test:browser (inside `firebase emulators:exec`).
 // Screenshots and the browser console log go to tests/.output/account-flow/.
 import { spawn } from "node:child_process";
+import { continueToPage, inAppNavExpr } from "../support/open-page.mjs";
 import { mkdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -192,7 +193,8 @@ const shot = async (name) => {
   writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, "base64"));
 };
 const J = JSON.stringify;
-const go = async (path) => { await send("Page.navigate", { url: APP + path }); await sleep(500); };
+// A fresh load shows Home (the app always opens there); other pages are opened inside the app
+const go = async (path) => { await send("Page.navigate", { url: APP + path }); await sleep(500); await continueToPage(path, ev); };
 const setVal = (sel, v) => ev(`(() => { const el = document.querySelector(${J(sel)}); if (!el) return false;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${J(v)});
   el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
@@ -298,7 +300,17 @@ try {
   console.log("\n[U3] New user signs out, Alice signs in");
   await logout();
   ok("sign-out returns to the login page", (await path()) === "/login");
-  await login(A_EMAIL, A_PW);
+  // Signed out, a page's address shows the sign-in screen; signing in there still goes to Home
+  await send("Page.navigate", { url: APP + "/money?tab=bills" });
+  ok("signed out, a page's address shows the sign-in screen", (await waitFor(`location.pathname === '/login' && !!document.querySelector('#auth-email')`, 20000)) >= 0, await path());
+  // A protected page asked for inside the app (no reload): the sign-in screen, which used to
+  // continue to that page afterwards; now it continues to Home
+  await ev(`(history.pushState(null, "", "/money?tab=bills"), dispatchEvent(new PopStateEvent("popstate")), true)`);
+  await sleep(300);
+  await waitFor(`location.pathname === '/login' && !!document.querySelector('#auth-email')`, 20000);
+  await setVal("#auth-email", A_EMAIL);
+  await setVal("#auth-password", A_PW);
+  await ev(`document.querySelector('button[type=submit]').click(), true`);
   ok("Alice skips onboarding and gets her Dashboard", (await waitFor(`location.pathname === '/' && ${bodyHas("ALICE-PRIVATE task")}`, 25000)) >= 0);
   st = await appState();
   ok("Alice's store holds exactly her 4 records", recordCount(st) === 4 && st.settings.name === "Alice");
@@ -315,10 +327,13 @@ try {
   await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   st = await appState();
   ok("the new user's workspace is still empty, none of Alice's records", recordCount(st) === 0 && !(await showsAlice()));
+  // Typing a page's address loads the app afresh: it opens on Home, never on the typed page
   await send("Page.navigate", { url: APP + "/tasks?tab=all" });
   const tasksSamples = await watchFor(4000, `${J(ALICE_MARKERS)}.some(t => document.body.innerText.includes(t))`);
-  ok("Tasks page never shows any of Alice's data while loading", tasksSamples.every((x) => x === false), `${tasksSamples.length} samples`);
-  ok("Tasks page shows its empty state once loaded", (await waitFor(`!${catVisible} && (${bodyHas("No tasks yet")} || ${bodyHas("Nothing")})`, 25000)) >= 0, await ev("document.body.innerText.slice(0, 120).replace(/\n/g, ' | ')"));
+  ok("loading the app again never shows any of Alice's data", tasksSamples.every((x) => x === false), `${tasksSamples.length} samples`);
+  ok("a typed page address opens on Home", (await waitFor(`location.pathname === '/' && !${catVisible} && ${bodyHas("Today's tasks")}`, 25000)) >= 0, await ev("location.pathname"));
+  await ev(inAppNavExpr("/tasks?tab=all"));
+  ok("Tasks page shows its empty state once loaded", (await waitFor(`location.pathname === '/tasks' && !${catVisible} && (${bodyHas("No tasks yet")} || ${bodyHas("Nothing")})`, 25000)) >= 0, await ev("document.body.innerText.slice(0, 120).replace(/\n/g, ' | ')"));
 
   console.log("\n[U5] Browser refresh");
   // Record, from inside the reloading page itself, whether the cat loading screen appeared, so the
@@ -335,13 +350,13 @@ try {
   await ev("(window.__beforeReload = true, true)");
   const reloadSent = await send("Page.reload", {});
   await sleep(500);
-  await waitFor(`location.pathname === '/tasks' && !${catVisible}`, 25000);
+  await waitFor(`location.pathname === '/' && !${catVisible}`, 25000);
   const after = await ev(`JSON.stringify({ reloaded: !window.__beforeReload, nav: performance.getEntriesByType('navigation')[0]?.type, cat: window.__catSeen || '' })`);
   const r = typeof after === "string" ? JSON.parse(after) : { reloaded: false, nav: "?", cat: "" };
   ok("refresh really reloaded the page", r.reloaded && r.nav === "reload", `${after}${reloadSent?.error ? " · reload error: " + reloadSent.error.message : ""}`);
   ok("refresh shows the cat while restoring", r.cat.length > 0, r.cat || after);
   if (watcher?.result?.identifier) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: watcher.result.identifier });
-  ok("then restores the same (new) user's workspace", (await waitFor(`location.pathname === '/tasks' && !${catVisible}`, 25000)) >= 0);
+  ok("then restores the same (new) user's workspace, on Home (not the Tasks page that was open)", (await waitFor(`location.pathname === '/' && !${catVisible} && ${bodyHas("Today's tasks")}`, 25000)) >= 0, await ev("location.pathname"));
   st = await appState();
   ok("still 0 records and the onboarding budget", recordCount(st) === 0 && st.settings.monthlyBudget === 18000 && !(await showsAlice()));
 
@@ -362,7 +377,7 @@ try {
   while (attempts < 4 && retryMs < 0) {
     attempts++;
     await clickBtn("Try again");
-    retryMs = await waitFor(`!${catVisible} && !${bodyHas("We couldn't open your space")} && location.pathname === '/tasks'`, 20000, 300);
+    retryMs = await waitFor(`!${catVisible} && !${bodyHas("We couldn't open your space")} && location.pathname === '/'`, 20000, 300);
   }
   ok("Try again loads the workspace once the connection is back", retryMs >= 0, `attempt ${attempts}`);
   st = await appState();

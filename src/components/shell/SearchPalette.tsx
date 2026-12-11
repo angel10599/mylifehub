@@ -1,4 +1,4 @@
-import { CalendarDays, CornerDownLeft, Heart, Lightbulb, ListTodo, NotebookPen, PiggyBank, ReceiptText, Search, Target, BellRing, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarDays, CornerDownLeft, Heart, Lightbulb, ListTodo, NotebookPen, PiggyBank, ReceiptText, Search, Target, Wallet, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -70,8 +70,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
     return [
       ...DESTINATIONS.map((n) => ({ id: "p" + n.to, group: "Pages", title: n.label, icon: n.icon, run: go(n.to), text: `${n.label} ${n.keywords ?? ""}` })),
       ...s.tasks.map((t) => ({ id: t.id, group: "Tasks", title: t.title, sub: t.completed ? "Completed" : t.dueDate ? `Due ${formatDate(t.dueDate)}` : "No due date", icon: ListTodo, run: go("/tasks", () => edit("task", { item: t })), text: `${t.title} ${t.description ?? ""}` })),
-      ...s.events.map((e) => ({ id: e.id, group: "Events", title: e.title, sub: formatDate(e.date, { weekday: "short", month: "short", day: "numeric" }), icon: CalendarDays, run: go(`/calendar?tab=calendar&date=${e.date}`, () => edit("event", { item: e })), text: `${e.title} ${e.location ?? ""} ${e.notes ?? ""}` })),
-      ...s.reminders.map((r) => ({ id: r.id, group: "Reminders", title: r.title, sub: formatDate(r.date), icon: BellRing, run: go("/calendar?tab=reminders", () => edit("reminder", { item: r })), text: `${r.title} ${r.notes ?? ""}` })),
+      ...s.events.map((e) => ({ id: e.id, group: "Events", title: e.title, sub: formatDate(e.date, { weekday: "short", month: "short", day: "numeric" }), icon: CalendarDays, run: go("/tasks?tab=all", () => edit("event", { item: e })), text: `${e.title} ${e.location ?? ""} ${e.notes ?? ""}` })),
       ...s.bills.map((b) => ({ id: b.id, group: "Bills", title: b.name, sub: `${money(b.amount)} · due ${formatDate(b.dueDate)}`, icon: ReceiptText, run: go("/money?tab=bills", () => edit("bill", { item: b })), text: `${b.name} ${b.notes ?? ""} ${b.category}` })),
       ...s.savings.map((g) => ({ id: g.id, group: "Savings", title: g.name, sub: money(g.target), icon: PiggyBank, run: go(`/plans?tab=savings&focus=${g.id}`), text: `${g.name} ${g.description ?? ""}` })),
       ...s.wishlist.map((w) => ({ id: w.id, group: "Wishlist", title: w.name, sub: money(w.price), icon: Heart, run: go("/plans?tab=wishlist", () => edit("wish", { item: w })), text: `${w.name} ${w.notes ?? ""} ${w.category}` })),

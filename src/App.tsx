@@ -19,7 +19,6 @@ import { ThemeRuntime } from "./theme/runtime";
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const OnboardingPage = lazy(() => import("./pages/OnboardingPage"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
-const CalendarPage = lazy(() => import("./pages/CalendarPage"));
 const Tasks = lazy(() => import("./pages/Tasks"));
 const MoneyPage = lazy(() => import("./pages/MoneyPage"));
 const PlansPage = lazy(() => import("./pages/PlansPage"));
@@ -142,7 +141,6 @@ function FinishWorkspaceSetup() {
 function RequireAuth({ children, allowOnboarding = false }: { children: ReactNode; allowOnboarding?: boolean }) {
   const { user, loading, phase, loadingReason, openedWithSession, workspaceError, onboarding, retryWorkspace } = useAuth();
   const confirmedLogout = useConfirmedLogout();
-  const loc = useLocation();
   const online = useOnline();
   // Opened without a connection: load the account by itself as soon as the connection is back.
   useEffect(() => {
@@ -154,7 +152,8 @@ function RequireAuth({ children, allowOnboarding = false }: { children: ReactNod
     return <AccountLoading label={LOADING_LABEL["sign-in"]} />;
   }
   if (!user) {
-    return <Navigate to="/login" state={{ from: loc }} replace />;
+    // Signing in always continues on Home, never on the page that was asked for
+    return <Navigate to="/login" replace />;
   }
   if (phase === "loading" || phase === "idle") {
     // Opening the app signed in: skeletons after the splash. Signing in or switching: the cat screen.
@@ -226,7 +225,6 @@ export default function App() {
                       }
                     >
                       <Route index element={<Dashboard />} />
-                      <Route path="calendar" element={<CalendarPage />} />
                       <Route path="tasks" element={<Tasks />} />
                       <Route path="money" element={<MoneyPage />} />
                       <Route path="plans" element={<PlansPage />} />
@@ -234,7 +232,8 @@ export default function App() {
                       <Route path="journal" element={<Journal />} />
                       <Route path="settings" element={<Settings />} />
 
-                      <Route path="reminders" element={<Redirect to="/calendar?view=reminders" />} />
+                      <Route path="calendar" element={<Redirect to="/tasks" />} />
+                      <Route path="reminders" element={<Redirect to="/tasks" />} />
                       <Route path="agenda" element={<Redirect to="/tasks" />} />
                       <Route path="bills" element={<Redirect to="/money?tab=bills" />} />
                       <Route path="savings" element={<Redirect to="/plans?tab=savings" />} />

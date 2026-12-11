@@ -11,6 +11,7 @@
 // Run: npm run test:browser (inside `firebase emulators:exec`). Set CHROME_PATH / EDGE_PATH if the
 // browsers aren't in the default place. Output goes to tests/.output/live-sync-browser/.
 import { spawn } from "node:child_process";
+import { continueToPage } from "../support/open-page.mjs";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -188,7 +189,9 @@ async function launch(name, exe, port) {
     await ev(`window.__lsOldDoc = true`);
     await s("Page.navigate", { url: APP + path });
     await b.waitFor(`!window.__lsOldDoc && document.readyState !== "loading"`, 30000);
-    return b.waitFor(READY, 45000);
+    const ready = await b.waitFor(READY, 45000);
+    // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+    return ready !== false && (await continueToPage(path, ev)) ? ready : false;
   };
   b.shot = async (file) => { const r = await s("Page.captureScreenshot", { format: "png" }); if (r.result?.data) writeFileSync(join(OUT, `${file}.png`), Buffer.from(r.result.data, "base64")); };
   /** Real mouse click at the element's centre; false if it isn't there or something covers it. */

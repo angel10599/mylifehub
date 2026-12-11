@@ -122,25 +122,6 @@ function MoneySkeleton() {
   );
 }
 
-function CalendarSkeleton() {
-  return (
-    <>
-      <Header actions={2} />
-      <div className="glass panel-pad">
-        <div className="mb-5 flex justify-between gap-3">
-          <Bone w={180} h={22} r={10} />
-          <Bone w={160} h={36} r={14} />
-        </div>
-        <div className="grid grid-cols-7 gap-2">
-          {Array.from({ length: 35 }, (_, i) => (
-            <Bone key={i} h={74} r={14} />
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}
-
 function CardsSkeleton() {
   return (
     <>
@@ -164,8 +145,6 @@ export function PageSkeleton({ path }: { path: string }) {
       <ListSkeleton />
     ) : path.startsWith("/money") ? (
       <MoneySkeleton />
-    ) : path.startsWith("/calendar") ? (
-      <CalendarSkeleton />
     ) : (
       <CardsSkeleton />
     );
@@ -221,8 +200,8 @@ export function AppShellSkeleton({ path, notice }: { path: string; notice?: Reac
       <div className="mobile-nav glass-strong" aria-hidden>
         {Array.from({ length: 5 }, (_, i) => (
           <div key={i} className="mnav-item">
-            {i === 2 ? <Bone w={50} h={50} r={999} style={{ translate: "0 -14px" }} /> : <Bone w={22} h={22} r={7} />}
-            {i !== 2 && <Bone w={34} h={8} />}
+            <Bone w={22} h={22} r={7} />
+            <Bone w={34} h={8} />
           </div>
         ))}
       </div>
