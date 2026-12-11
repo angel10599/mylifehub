@@ -78,7 +78,7 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
   );
 }
 
-/** A savings jar on the Plans page: the jar (it fills as you save), name + ⋯, saved of target, pace, then History and Add savings. */
+/** A savings jar on the Plans page: the jar (it fills as you save), name + ⋯ (Edit, History, …), saved of target, pace, then Add savings. */
 export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGoal; focused: boolean; onHistory: () => void; i?: number }) {
   const edit = useEditor();
   const confirm = useConfirm();
@@ -131,6 +131,7 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
           )}
           items={[
             { label: ACTION_LABEL.edit, icon: Pencil, onSelect: () => edit("savings", { item: g }) },
+            { label: ACTION_LABEL.history, icon: History, onSelect: onHistory },
             { label: "Take out or correct", icon: Minus, onSelect: () => edit("contribution", { defaults: { goalId: g.id, mode: "take" } }) },
             {
               label: g.achieved ? "Reopen goal" : "Mark as achieved",
@@ -162,20 +163,15 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
       row3={<p className={cx("text-[0.78rem]", late ? "font-semibold text-[#c0444b]" : "text-soft")}>{pace}</p>}
       meta={full ? `${Math.round(pct)}% · target reached` : `${Math.round(pct)}% · ${money(left, { decimals: false })} left`}
       actions={
-        <>
-          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Savings history" title="Savings history" onClick={onHistory}>
-            <History size={16} aria-hidden="true" />
+        g.achieved ? (
+          <Tag color="#22a876" icon={Trophy}>
+            Achieved
+          </Tag>
+        ) : (
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => edit("contribution", { defaults: { goalId: g.id, mode: "add" } })}>
+            <HandCoins size={15} aria-hidden="true" /> Add savings
           </button>
-          {g.achieved ? (
-            <Tag color="#22a876" icon={Trophy}>
-              Achieved
-            </Tag>
-          ) : (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => edit("contribution", { defaults: { goalId: g.id, mode: "add" } })}>
-              <HandCoins size={15} aria-hidden="true" /> Add savings
-            </button>
-          )}
-        </>
+        )
       }
     />
   );

@@ -2279,6 +2279,41 @@ img {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* A linked card (goals open their page, wishes their edit form): the title's click area covers the whole card; the right-hand item and the
+   actions sit above it, so their own buttons and menus never trigger the card's navigation. */
+.plan-card.is-linked {
+  cursor: pointer;
+}
+.plan-card.is-linked .plan-title-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.plan-card.is-linked:hover .plan-title-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.plan-card.is-linked .plan-title-link:focus-visible {
+  outline: none;
+}
+.plan-card.is-linked .plan-title-link:focus-visible::after {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
+}
+.plan-over {
+  position: relative;
+  z-index: 1;
+  cursor: auto;
+}
+/* On a linked card only real controls up there take the click; labels (a goal's status tag) and the gaps
+   between buttons let it through to the card */
+.plan-card.is-linked .plan-over {
+  pointer-events: none;
+}
+.plan-card.is-linked .plan-over :is(a, button, input, select, textarea, [role="button"]) {
+  pointer-events: auto;
+}
 /* The dashed "add" card that ends each section, in the app's dashed-box style */
 .plan-add-card {
   display: flex;
