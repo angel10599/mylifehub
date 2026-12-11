@@ -2066,6 +2066,25 @@ img {
   background: rgb(255 255 255 / 0.1);
 }
 
+/* Journal entries only: the card takes its mood's color (MOOD_PAPER). Entries without a mood keep
+   the plain glass card; notes (.note-paper) are not affected. */
+.journal-card[data-mood] {
+  background: linear-gradient(165deg, color-mix(in srgb, var(--mood) 62%, white), var(--mood));
+  border-color: color-mix(in srgb, var(--mood) 55%, var(--c-border));
+}
+:root[data-mode="dark"] .journal-card[data-mood] {
+  background: linear-gradient(165deg, color-mix(in srgb, var(--mood) 22%, var(--c-glass)), color-mix(in srgb, var(--mood) 12%, var(--c-glass)));
+  border-color: color-mix(in srgb, var(--mood) 30%, transparent);
+}
+/* The picked mood in the journal form shows the color the entry will get */
+.mood-choice.is-picked {
+  background: var(--mood);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mood) 55%, var(--c-text));
+}
+:root[data-mode="dark"] .mood-choice.is-picked {
+  background: color-mix(in srgb, var(--mood) 28%, var(--c-glass));
+}
+
 /* Dark mode: quieter edges so panels separate by tone, not outlines */
 :root[data-mode="dark"] .glass {
   border-color: color-mix(in srgb, var(--c-border) 45%, transparent);

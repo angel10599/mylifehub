@@ -6,7 +6,7 @@ import { PageTabs, TabPanel, useTabParam } from "../components/ui/PageTabs";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, ExpandableText, PageHeader } from "../components/ui/Misc";
 import { Menu } from "../components/ui/Overlay";
-import { MOODS, NOTE_COLORS } from "../data/meta";
+import { MOOD_PAPER, MOODS, NOTE_COLORS } from "../data/meta";
 import { ACTION_LABEL } from "../data/options";
 import { patch, remove, useAppState } from "../data/store";
 import type { Mood, Note } from "../data/types";
@@ -187,7 +187,12 @@ function JournalView() {
           </section>
         ) : (
           shown.map((e) => (
-            <article key={e.id} className="glass row-enter group relative overflow-hidden p-5 sm:p-6">
+            <article
+              key={e.id}
+              className="journal-card glass row-enter group relative overflow-hidden p-5 sm:p-6"
+              data-mood={e.mood}
+              style={e.mood ? { ["--mood" as string]: MOOD_PAPER[e.mood] } : undefined}
+            >
               <div className="flex gap-4">
                 <div className="flex w-14 flex-none flex-col items-center text-center">
                   <span className="num text-[2rem] leading-none font-semibold">{fromISO(e.date).getDate()}</span>

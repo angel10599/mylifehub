@@ -199,6 +199,19 @@ export const MOODS: Record<Mood, { label: string; color: string }> = {
   stressed: { label: "Stressed", color: HUE.red },
 };
 
+/**
+ * Journal entries only: the card's background follows the entry's mood (soft versions of the mood
+ * faces' colors). Notes keep their own paper colors (NOTE_COLORS).
+ */
+export const MOOD_PAPER: Record<Mood, string> = {
+  radiant: "#fbedbf",
+  happy: "#fde0cf",
+  calm: "#d3f1e3",
+  tired: "#d8e7fb",
+  low: "#e6e1ef",
+  stressed: "#fbd9d9",
+};
+
 export const NOTE_COLORS: Record<Note["color"], string> = {
   lilac: "#e6dcfb",
   mint: "#d4f1e4",
