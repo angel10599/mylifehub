@@ -1,8 +1,7 @@
-import { HandCoins, Heart, PiggyBank, Plus, Target } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { HandCoins, Heart, PiggyBank, Plus } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
-import { EmptyState, PageHeader } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL, metaOptions, withAll, withCounts } from "../data/options";
@@ -12,15 +11,18 @@ import type { Goal, GoalCategory, GoalStatus, SavingsGoal, WishCategory, WishIte
 import { compareDeadlines } from "../lib/date";
 import { money } from "../lib/format";
 import { GoalCard } from "../sections/GoalsView";
+import { AddCard, ICON, PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
 import { HistoryModal, SavingsGoalCard } from "../sections/SavingsView";
 import { WishCard } from "../sections/WishlistView";
 
-type PlanTypeFilter = "all" | "goals" | "savings" | "wishlist";
+type PlanTypeParam = "all" | "goals" | "savings" | "wishlist";
 type StatusFilter = "all" | GoalStatus;
 type AreaFilter = "all" | GoalCategory;
 type PlanSort = "deadline" | "progress" | "newest";
 
-const VALID_TYPES = new Set<PlanTypeFilter>(["all", "goals", "savings", "wishlist"]);
+const VALID_TYPES = new Set<PlanTypeParam>(["all", "goals", "savings", "wishlist"]);
+const KIND_OF: Record<Exclude<PlanTypeParam, "all">, PlanKind> = { goals: "goal", savings: "jar", wishlist: "wish" };
+const SECTION_ORDER: PlanKind[] = ["goal", "jar", "wish"];
 
 const STATUS_OPTIONS = withAll(ALL_LABEL.statuses, metaOptions(GOAL_STATUS));
 const AREA_OPTIONS = withAll(ALL_LABEL.areas, metaOptions(GOAL_CATS));
@@ -44,32 +46,26 @@ const WISH_AREA: Record<WishCategory, GoalCategory> = {
 };
 
 type PlanItem =
-  | { id: string; planType: "goals"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; goal: Goal }
-  | { id: string; planType: "savings"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; savings: SavingsGoal }
-  | { id: string; planType: "wishlist"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; wish: WishItem };
+  | { id: string; kind: "goal"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; goal: Goal }
+  | { id: string; kind: "jar"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; savings: SavingsGoal }
+  | { id: string; kind: "wish"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; wish: WishItem };
+
+const inView = (x: PlanItem, only: PlanKind | null) => !only || x.kind === only;
+const matchesStatus = (x: PlanItem, st: StatusFilter) => st === "all" || x.status === st;
+const matchesArea = (x: PlanItem, ar: AreaFilter) => ar === "all" || x.area === ar;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const whole = (n: number) => money(n, { decimals: false });
 
 export default function PlansPage() {
   const s = useAppState();
   const edit = useEditor();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
 
-  const rawType = (params.get("type") || params.get("tab") || "all") as PlanTypeFilter;
-  const planType: PlanTypeFilter = VALID_TYPES.has(rawType) ? rawType : "all";
+  // ?type= (or the older ?tab=) shows one section on its own: it's where "See all" and links from Home go.
+  const rawType = (params.get("type") || params.get("tab") || "all") as PlanTypeParam;
+  const only: PlanKind | null = VALID_TYPES.has(rawType) && rawType !== "all" ? KIND_OF[rawType] : null;
   const focus = params.get("focus");
-
-  const setPlanType = (next: PlanTypeFilter) => {
-    setParams(
-      (p) => {
-        const n = new URLSearchParams(p);
-        n.delete("tab");
-        n.delete("focus");
-        if (next === "all") n.delete("type");
-        else n.set("type", next);
-        return n;
-      },
-      { replace: true },
-    );
-  };
 
   const [status, setStatus] = useState<StatusFilter>("all");
   const [area, setArea] = useState<AreaFilter>("all");
@@ -83,11 +79,11 @@ export default function PlansPage() {
     }
   }, [focus]);
 
-  const allItems = useMemo<PlanItem[]>(() => {
-    const items: PlanItem[] = [
+  const allItems = useMemo<PlanItem[]>(
+    () => [
       ...s.goals.map((g) => ({
         id: g.id,
-        planType: "goals" as const,
+        kind: "goal" as const,
         status: g.status,
         area: g.category,
         targetDate: g.targetDate,
@@ -97,7 +93,7 @@ export default function PlansPage() {
       })),
       ...s.savings.map((g) => ({
         id: g.id,
-        planType: "savings" as const,
+        kind: "jar" as const,
         status: (g.achieved ? "done" : savedAmount(g) > 0 ? "active" : "planned") as GoalStatus,
         area: savingsArea(g),
         targetDate: g.targetDate,
@@ -107,7 +103,7 @@ export default function PlansPage() {
       })),
       ...s.wishlist.map((w) => ({
         id: w.id,
-        planType: "wishlist" as const,
+        kind: "wish" as const,
         status: (w.purchased ? "done" : w.savingsGoalId ? "active" : "planned") as GoalStatus,
         area: WISH_AREA[w.category],
         targetDate: w.plannedDate,
@@ -115,17 +111,14 @@ export default function PlansPage() {
         createdAt: w.createdAt,
         wish: w,
       })),
-    ];
-    return items;
-  }, [s.goals, s.savings, s.wishlist]);
+    ],
+    [s.goals, s.savings, s.wishlist],
+  );
 
-  const matchesType = (x: PlanItem, t: PlanTypeFilter) => t === "all" || x.planType === t;
-  const matchesStatus = (x: PlanItem, st: StatusFilter) => st === "all" || x.status === st;
-  const matchesArea = (x: PlanItem, ar: AreaFilter) => ar === "all" || x.area === ar;
-
+  // Filters apply inside every section; the sort orders items within a section (finished ones last).
   const filtered = useMemo(() => {
-    const out = allItems.filter((x) => matchesType(x, planType) && matchesStatus(x, status) && matchesArea(x, area));
-    return [...out].sort((a, b) => {
+    const out = allItems.filter((x) => inView(x, only) && matchesStatus(x, status) && matchesArea(x, area));
+    return out.sort((a, b) => {
       if (status === "all" && (a.status === "done") !== (b.status === "done")) {
         return Number(a.status === "done") - Number(b.status === "done");
       }
@@ -133,25 +126,35 @@ export default function PlansPage() {
       if (sort === "newest") return b.createdAt.localeCompare(a.createdAt);
       return compareDeadlines({ date: a.targetDate }, { date: b.targetDate }) || b.progress - a.progress;
     });
-  }, [allItems, planType, status, area, sort]);
+  }, [allItems, only, status, area, sort]);
 
-  // Dynamic faceted counts reflecting active sibling filters
-  const typeCount = (t: PlanTypeFilter) => allItems.filter((x) => matchesType(x, t) && matchesStatus(x, status) && matchesArea(x, area)).length;
-  const statusCount = (st: StatusFilter) => allItems.filter((x) => matchesType(x, planType) && matchesStatus(x, st) && matchesArea(x, area)).length;
-  const areaCount = (ar: AreaFilter) => allItems.filter((x) => matchesType(x, planType) && matchesStatus(x, status) && matchesArea(x, ar)).length;
+  // Faceted counts that reflect the other active filter
+  const statusCount = (st: StatusFilter) => allItems.filter((x) => inView(x, only) && matchesStatus(x, st) && matchesArea(x, area)).length;
+  const areaCount = (ar: AreaFilter) => allItems.filter((x) => inView(x, only) && matchesStatus(x, status) && matchesArea(x, ar)).length;
+  const hasFilters = status !== "all" || area !== "all";
 
   const totalSaved = s.savings.reduce((a, g) => a + savedAmount(g), 0);
-  const activeItems = status === "all" ? filtered.filter((x) => x.status !== "done") : filtered;
-  const doneItems = status === "all" ? filtered.filter((x) => x.status === "done") : [];
-  const hasFilters = planType !== "all" || status !== "all" || area !== "all";
+  const totalTarget = s.savings.reduce((a, g) => a + g.target, 0);
+  const wanted = s.wishlist.filter((w) => !w.purchased);
+  const summary: Record<PlanKind, string> = {
+    goal: `${s.goals.filter((g) => g.status === "active").length} in progress`,
+    jar: `${whole(totalSaved)} of ${whole(totalTarget)} saved`,
+    wish: `${whole(wanted.reduce((a, w) => a + w.price, 0))} total`,
+  };
+  const create: Record<PlanKind, () => void> = {
+    goal: () => edit("goal"),
+    jar: () => edit("savings"),
+    wish: () => edit("wish"),
+  };
 
-  const renderCard = (item: PlanItem, i: number) => {
-    if (item.planType === "goals") return <GoalCard key={`g-${item.id}`} g={item.goal} i={i} />;
-    if (item.planType === "savings") {
+  const renderCard = (item: PlanItem, i: number): ReactNode => {
+    if (item.kind === "goal") return <GoalCard key={item.id} g={item.goal} i={i} />;
+    if (item.kind === "jar") {
       return (
         <SavingsGoalCard
-          key={`s-${item.id}`}
+          key={item.id}
           g={item.savings}
+          i={i}
           focused={focus === item.id}
           onHistory={() => {
             setHistoryFor(item.savings);
@@ -160,60 +163,58 @@ export default function PlansPage() {
         />
       );
     }
-    return <WishCard key={`w-${item.id}`} w={item.wish} i={i} />;
+    return <WishCard key={item.id} w={item.wish} i={i} />;
   };
 
-  return (
-    <div>
-      <PageHeader
-        title="Plans"
-        subtitle={`${filtered.length} ${filtered.length === 1 ? "plan" : "plans"} shown · ${money(totalSaved, { decimals: false })} saved across ${s.savings.length} jars`}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            {s.savings.length > 0 && (
-              <button className="btn btn-sm sm:min-h-[38px]" onClick={() => edit("contribution")}>
-                <HandCoins size={15} /> Add savings
-              </button>
-            )}
-            <button className="btn btn-sm sm:min-h-[38px]" onClick={() => edit("savings")}>
-              <PiggyBank size={15} /> New jar
-            </button>
-            <button className="btn btn-sm sm:min-h-[38px]" onClick={() => edit("wish")}>
-              <Heart size={15} /> Add wish
-            </button>
-            <button className="btn btn-primary btn-sm sm:min-h-[38px]" onClick={() => edit("goal")}>
-              <Plus size={16} /> New goal
-            </button>
-          </div>
-        }
-      />
+  const sections = only ? [only] : SECTION_ORDER;
 
-      {/* Filter row: plan type, status, area, sort */}
-      <section className="glass-soft mb-5 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] p-3.5" aria-label="Plan filters">
-        <div className="filter-select">
-          <Select<PlanTypeFilter>
-            compact
-            value={planType}
-            onChange={setPlanType}
-            ariaLabel="Plan type"
-            options={withCounts<PlanTypeFilter>(
-              [
-                { value: "all", label: ALL_LABEL.types },
-                { value: "goals", label: "Goals", icon: Target },
-                { value: "savings", label: "Savings", icon: PiggyBank },
-                { value: "wishlist", label: "Wishlist", icon: Heart },
-              ],
-              typeCount,
-            )}
-          />
+  return (
+    <div className="plans-page">
+      <header className="plans-head">
+        <div className="plans-title">
+          <h1>Plans</h1>
+          <p>
+            {plural(filtered.length, "plan", "plans")} shown · {whole(totalSaved)} saved across {plural(s.savings.length, "jar", "jars")}
+          </p>
         </div>
+        <div className="plans-head-actions">
+          {s.savings.length > 0 && (
+            <button type="button" className="btn" onClick={() => edit("contribution")}>
+              <HandCoins {...ICON} aria-hidden="true" /> Add savings
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => edit("savings")}>
+            <PiggyBank {...ICON} aria-hidden="true" /> New jar
+          </button>
+          <button type="button" className="btn" onClick={() => edit("wish")}>
+            <Heart {...ICON} aria-hidden="true" /> Add wish
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => edit("goal")}>
+            <Plus {...ICON} aria-hidden="true" /> New goal
+          </button>
+        </div>
+      </header>
+
+      <div className="plans-filters" role="group" aria-label="Plan filters">
         <div className="filter-select">
           <Select<StatusFilter> compact value={status} onChange={setStatus} ariaLabel="Status" options={withCounts(STATUS_OPTIONS, statusCount)} />
         </div>
         <div className="filter-select">
           <Select<AreaFilter> compact value={area} onChange={setArea} ariaLabel="Area" options={withCounts(AREA_OPTIONS, areaCount)} />
         </div>
-        <div className="filter-select">
+        {hasFilters && (
+          <button
+            type="button"
+            className="btn btn-ghost plans-reset"
+            onClick={() => {
+              setStatus("all");
+              setArea("all");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
+        <div className="filter-select plans-sort">
           <Select<PlanSort>
             compact
             icon={SORT_ICON}
@@ -227,52 +228,21 @@ export default function PlansPage() {
             ]}
           />
         </div>
-      </section>
+      </div>
 
-      {filtered.length === 0 ? (
-        <section className="glass panel-pad">
-          <EmptyState
-            art="target"
-            title={hasFilters ? "No matching plans" : "No plans yet"}
-            body={hasFilters ? "Try a different plan type, status or area." : "Start with a goal, savings jar, or wishlist item."}
-            action={
-              hasFilters ? (
-                <button
-                  type="button"
-                  className="btn btn-tint btn-sm"
-                  onClick={() => {
-                    setPlanType("all");
-                    setStatus("all");
-                    setArea("all");
-                  }}
-                >
-                  Reset filters
-                </button>
-              ) : (
-                <button type="button" className="btn btn-tint btn-sm" onClick={() => edit("goal")}>
-                  <Plus size={14} /> New goal
-                </button>
-              )
-            }
-          />
-        </section>
-      ) : (
-        <div className="grid gap-7">
-          {activeItems.length > 0 && (
-            <div className="stagger plans-grid grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {activeItems.map((item, i) => renderCard(item, i))}
+      {sections.map((kind) => {
+        const items = filtered.filter((x) => x.kind === kind);
+        const p = PLAN_KIND[kind];
+        return (
+          <PlanSection key={kind} kind={kind} summary={summary[kind]} seeAll={only ? { to: "/plans", label: "All plans" } : { to: `/plans?type=${p.param}`, label: "See all" }}>
+            {items.length === 0 && hasFilters && <p className="plans-none">{p.none}</p>}
+            <div className="plan-grid stagger">
+              {items.map((item, i) => renderCard(item, i))}
+              <AddCard kind={kind} onClick={create[kind]} />
             </div>
-          )}
-          {doneItems.length > 0 && (
-            <div>
-              <h2 className="h-section mb-4">Achieved · {doneItems.length}</h2>
-              <div className="stagger plans-grid grid grid-cols-1 gap-4 opacity-90 sm:grid-cols-2 xl:grid-cols-4">
-                {doneItems.map((item, i) => renderCard(item, i))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+          </PlanSection>
+        );
+      })}
 
       <HistoryModal goal={s.savings.find((g) => g.id === historyFor?.id) ?? historyFor} open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>

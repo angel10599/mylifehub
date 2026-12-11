@@ -1,14 +1,11 @@
-import { CalendarDays, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { toggleMilestone } from "../components/forms/Editors";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle, Star } from "../components/illustrations/Shapes";
-import { Checkbox, Segmented } from "../components/ui/Controls";
-import { useToast } from "../components/ui/Feedback";
-import { EmptyState, ExpandableText, SoftImage, Tag } from "../components/ui/Misc";
+import { Segmented } from "../components/ui/Controls";
+import { EmptyState, SoftImage } from "../components/ui/Misc";
 import { Select } from "../components/ui/Overlay";
-import { ProgressRing } from "../components/ui/Progress";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL } from "../data/options";
 import { goalProgress } from "../data/selectors";
@@ -16,6 +13,7 @@ import { useAppState } from "../data/store";
 import type { Goal, GoalCategory, GoalStatus } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, todayISO } from "../lib/date";
 import { cx } from "../lib/format";
+import { GoalRing, PlanBar, PlanCard } from "./PlanParts";
 
 type GoalSort = "deadline" | "progress" | "newest";
 
@@ -31,84 +29,53 @@ export function GoalCover({ g, className }: { g: Goal; className?: string }) {
   return <SoftImage src={g.image} alt="" className={className} fallback={fallback} />;
 }
 
+/** A goal on the Plans page: ring, title + status, description · area, bar, date + Update progress. */
 export function GoalCard({ g, i }: { g: Goal; i: number }) {
   const today = todayISO();
-  const toast = useToast();
-  const m = GOAL_CATS[g.category];
   const p = goalProgress(g);
-  const next = g.milestones.find((x) => !x.done);
   const left = g.targetDate ? daysUntil(g.targetDate, today) : null;
-  const overdue = g.status !== "done" && left !== null && left < 0;
+  const done = g.status === "done";
+  const overdue = !done && left !== null && left < 0;
+  const status = GOAL_STATUS[g.status];
+  const sub = [g.description?.trim(), GOAL_CATS[g.category].label].filter(Boolean).join(" · ");
+  const when = !g.targetDate
+    ? "No target date"
+    : done
+      ? `Achieved · ${formatDate(g.targetDate)}`
+      : overdue
+        ? `${formatDate(g.targetDate)} · past target`
+        : left === 0
+          ? `${formatDate(g.targetDate)} · due today`
+          : `${formatDate(g.targetDate)} · ${left === 1 ? "1 day" : `${left} days`} left`;
   return (
-    <article className="glass sheen group flex flex-col overflow-hidden" style={{ ["--i" as string]: i }}>
-      <Link to={`/plans/goals/${g.id}`} className="block" aria-label={`Open ${g.title}`}>
-        <GoalCover g={g} className="h-24 transition-[height] duration-500 group-hover:h-28" />
-      </Link>
-      <div className="flex flex-1 flex-col p-5">
-        <div className="-mt-12 mb-2 flex items-end justify-between gap-2">
-          <div className="glass-strong rounded-full p-1">
-            <ProgressRing value={p} size={62} stroke={6} color={m.color} label={`${p}% complete`}>
-              <span className="num text-[0.95rem] font-semibold">{p}%</span>
-            </ProgressRing>
-          </div>
-          <Tag color={GOAL_STATUS[g.status].color}>{GOAL_STATUS[g.status].label}</Tag>
-        </div>
-        <Link to={`/plans/goals/${g.id}`} className="hover:underline-offset-2">
-          <h3 className="h-card break-words leading-snug">{g.title}</h3>
+    <PlanCard
+      id={`goal-${g.id}`}
+      done={done}
+      style={{ ["--i" as string]: i }}
+      tile={
+        <span role="img" aria-label={`${p}% complete`} className="grid place-items-center">
+          <GoalRing value={p} />
+        </span>
+      }
+      title={
+        <Link to={`/plans/goals/${g.id}`} className="plan-title-link">
+          {g.title}
         </Link>
-        {g.description && <ExpandableText text={g.description} lines={2} className="text-soft mt-1.5 text-[0.84rem] leading-relaxed" />}
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          <Tag color={m.color} icon={m.icon}>
-            {m.label}
-          </Tag>
-          {g.targetDate && (
-            <Tag color={overdue ? "#d9574f" : left === 0 && g.status !== "done" ? "var(--c-primary)" : "#9a93b0"} icon={CalendarDays}>
-              {g.status === "done"
-                ? formatDate(g.targetDate, { month: "short", year: "numeric" })
-                : overdue
-                  ? `Past target · ${formatDate(g.targetDate)}`
-                  : left === 0
-                    ? "Due today"
-                    : `${left === 1 ? "1 day" : `${left} days`} left · ${formatDate(g.targetDate)}`}
-            </Tag>
-          )}
-        </div>
-        {g.milestones.length > 0 && (
-          <div className="mt-3 flex items-center gap-1" aria-hidden>
-            {g.milestones.map((ms, j) => (
-              <span key={ms.id} className="flex flex-1 items-center gap-1">
-                <span className="size-2.5 flex-none rounded-full" style={{ background: ms.done ? m.color : "color-mix(in srgb, var(--c-text) 14%, transparent)" }} />
-                {j < g.milestones.length - 1 && <span className="h-[2px] flex-1 rounded" style={{ background: ms.done ? `color-mix(in srgb, ${m.color} 60%, transparent)` : "color-mix(in srgb, var(--c-text) 10%, transparent)" }} />}
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="mt-auto pt-3">
-          {next ? (
-            <div className="glass-soft flex items-start gap-2.5 !rounded-[var(--r-sm)] px-2.5 py-2">
-              <div className="pt-0.5">
-                <Checkbox
-                  checked={false}
-                  size={22}
-                  color={m.color}
-                  label={`Mark milestone "${next.title}" done`}
-                  onChange={() => {
-                    toggleMilestone(g, next.id);
-                    toast({ title: "Milestone reached", body: next.title, tone: "celebrate" });
-                  }}
-                />
-              </div>
-              <span className="min-w-0 flex-1">
-                <span className="text-soft block text-[0.7rem]">Next step</span>
-                <span className="block break-words text-[0.85rem] leading-snug font-medium">{next.title}</span>
-              </span>
-            </div>
-          ) : (
-            <p className="text-soft text-[0.8rem]">{g.milestones.length ? "Every milestone is done." : "Progress is set by hand on this goal."}</p>
-          )}
-        </div>
-      </div>
-    </article>
+      }
+      right={
+        <span className="tag plan-chip" style={{ ["--tag" as string]: status.color }}>
+          {status.label}
+        </span>
+      }
+      sub={<span title={sub}>{sub}</span>}
+      row3={<PlanBar value={p} label={`${g.title} progress`} />}
+      meta={<span className={cx(overdue && "plan-meta-alert")}>{when}</span>}
+      actions={
+        <Link to={`/plans/goals/${g.id}`} className="btn" aria-label={`Update progress on ${g.title}`}>
+          Update progress
+        </Link>
+      }
+    />
   );
 }
 

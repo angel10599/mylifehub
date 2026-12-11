@@ -1,24 +1,24 @@
-import { ArrowDownRight, CalendarDays, Check, Ellipsis, ExternalLink, Flag, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
+import { ArrowDownRight, Check, Ellipsis, ExternalLink, Flag, Heart as HeartIcon, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Heart } from "../components/illustrations/Shapes";
 import { Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
-import { EmptyState, ExpandableText, SoftImage, Tag } from "../components/ui/Misc";
+import { EmptyState, SoftImage } from "../components/ui/Misc";
 import { Menu, Select } from "../components/ui/Overlay";
-import { ProgressBar } from "../components/ui/Progress";
-import { WishArt } from "../components/widgets/shared";
 import { PRIORITY, WISH_CATS } from "../data/meta";
 import { ACTION_LABEL, ALL_LABEL, PRIORITY_OPTIONS, PRIORITY_ORDER, SORT_ICON, SORT_LABEL, completionLabel, withAll, withCounts } from "../data/options";
 import { savingsProgress } from "../data/selectors";
 import { patch, remove, useAppState } from "../data/store";
 import type { Priority, WishCategory, WishItem } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, relativeDay, todayISO } from "../lib/date";
-import { money } from "../lib/format";
+import { cx, money } from "../lib/format";
+import { PlanCard } from "./PlanParts";
 
 type Sort = "date" | "priority" | "price-asc" | "price-desc" | "newest";
 
+/** A wish on the Plans page: photo, name + price, category · note, priority chip, buy date + ⋯ and Bought it. */
 export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const s = useAppState();
   const edit = useEditor();
@@ -30,39 +30,75 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const dropped = w.previousPrice !== undefined && w.previousPrice > w.price;
   const n = w.plannedDate ? daysUntil(w.plannedDate, today) : null;
   const overdue = !w.purchased && n !== null && n < 0;
+  const note = w.notes?.trim().replace(/\s+/g, " ");
+  const sub = [WISH_CATS[w.category].label, note && `note: ${note}`].filter(Boolean).join(" · ");
+  const when = w.purchased
+    ? `Bought${w.purchasedOn ? ` ${formatDate(w.purchasedOn)}` : ""}`
+    : !w.plannedDate
+      ? "No date planned"
+      : overdue
+        ? `Past target · ${formatDate(w.plannedDate)}`
+        : `Buy ${relativeDay(w.plannedDate, today).toLowerCase()} · ${formatDate(w.plannedDate)}`;
+  const fallback = (
+    <span className="plan-tile-icon" aria-hidden="true">
+      <HeartIcon size={40} strokeWidth={1.8} />
+    </span>
+  );
   return (
-    <article className="glass sheen group flex flex-col overflow-hidden transition-transform duration-500 hover:-translate-y-1" style={{ ["--i" as string]: i }}>
-      <div className="relative">
-        <SoftImage src={w.image} alt={w.name} className="aspect-[4/3]" fallback={<WishArt category={w.category} className="aspect-[4/3]" />} />
-        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-          <span className="tag !bg-[color-mix(in_srgb,var(--c-glass)_88%,transparent)]" style={{ ["--tag" as string]: PRIORITY[w.priority].color }}>
-            <span className="dot" /> {PRIORITY[w.priority].label}
+    <PlanCard
+      done={w.purchased}
+      style={{ ["--i" as string]: i }}
+      tile={
+        <>
+          <SoftImage src={w.image} alt={w.name} className="plan-tile-img" fallback={fallback} />
+          {w.purchased && (
+            <span className="plan-tile-badge" aria-hidden="true">
+              <Check size={16} strokeWidth={2.4} />
+            </span>
+          )}
+        </>
+      }
+      title={
+        <button type="button" className="plan-title-link" onClick={() => edit("wish", { item: w })}>
+          {w.name}
+        </button>
+      }
+      right={
+        <span className="plan-amount">
+          <span className="num plan-amount-main">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>
+        </span>
+      }
+      sub={<span title={sub}>{sub}</span>}
+      row3={
+        <div className="plan-chips">
+          <span className="tag plan-chip" style={{ ["--tag" as string]: PRIORITY[w.priority].color }}>
+            <span className="dot plan-dot" /> {PRIORITY[w.priority].label} priority
           </span>
           {dropped && (
-            <span className="tag !bg-[color-mix(in_srgb,var(--c-glass)_88%,transparent)]" style={{ ["--tag" as string]: "#22a876" }}>
-              <ArrowDownRight size={12} /> Price dropped
+            <span className="tag plan-chip" style={{ ["--tag" as string]: "#22a876" }} title={`Was ${money(w.previousPrice!, { decimals: false })}`}>
+              <ArrowDownRight size={13} aria-hidden="true" /> Price dropped
+            </span>
+          )}
+          {goal && !w.purchased && (
+            <span className="tag plan-chip" style={{ ["--tag" as string]: goal.color }}>
+              <PiggyBank size={13} aria-hidden="true" /> {goal.name} · {Math.round(savingsProgress(goal))}%
             </span>
           )}
         </div>
-        {w.purchased && (
-          <div className="absolute inset-0 grid place-items-center bg-[color-mix(in_srgb,var(--c-glass)_55%,transparent)] backdrop-blur-[2px]">
-            <span className="tag !px-3 !py-1.5 text-sm" style={{ ["--tag" as string]: "#22a876" }}>
-              <Check size={14} /> Bought {w.purchasedOn ? formatDate(w.purchasedOn) : ""}
-            </span>
-          </div>
-        )}
-      </div>
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-start gap-2">
-          <button className="min-w-0 flex-1 text-left" onClick={() => edit("wish", { item: w })}>
-            <h3 className="h-card break-words leading-snug">{w.name}</h3>
-            <p className="text-soft text-[0.78rem]">{WISH_CATS[w.category].label}</p>
-          </button>
+      }
+      meta={<span className={cx(overdue && "plan-meta-alert")}>{when}</span>}
+      actions={
+        <>
+          {w.link && (
+            <a className="btn btn-icon" href={w.link} target="_blank" rel="noreferrer noopener" aria-label={`Open product page for ${w.name}`} title="Shop">
+              <ExternalLink size={18} strokeWidth={1.8} aria-hidden="true" />
+            </a>
+          )}
           <Menu
             label={`Actions for ${w.name}`}
             trigger={(p) => (
-              <button {...p} className="btn btn-ghost btn-icon btn-sm -mt-1 -mr-1 flex-none">
-                <Ellipsis size={16} />
+              <button {...p} type="button" className="btn btn-icon">
+                <Ellipsis size={18} strokeWidth={1.8} aria-hidden="true" />
               </button>
             )}
             items={[
@@ -95,50 +131,18 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
               },
             ]}
           />
-        </div>
-        <p className="mt-2 flex items-baseline gap-2">
-          <span className="num text-[1.4rem] leading-none font-[560]">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>
-          {w.previousPrice !== undefined && w.previousPrice !== w.price && <span className="num text-soft text-sm line-through">{money(w.previousPrice, { decimals: false })}</span>}
-        </p>
-        <div className="text-soft mt-2 grid gap-1.5 text-[0.78rem]">
-          {w.plannedDate && !w.purchased && (
-            <div>
-              <Tag color={overdue ? "#d9574f" : n === 0 ? "var(--c-primary)" : "#9a93b0"} icon={CalendarDays}>
-                {overdue ? `Past target · ${formatDate(w.plannedDate)}` : `Buy ${relativeDay(w.plannedDate, today).toLowerCase()} · ${formatDate(w.plannedDate)}`}
-              </Tag>
-            </div>
-          )}
-          {w.notes && <ExpandableText text={w.notes} lines={2} className="leading-relaxed" />}
-        </div>
-        {goal && !w.purchased && (
-          <div className="glass-soft mt-3 !rounded-[var(--r-sm)] p-2.5">
-            <p className="mb-1.5 flex items-center gap-1.5 text-[0.76rem] font-medium">
-              <PiggyBank size={13} style={{ color: goal.color }} /> Saving from {goal.name} · {Math.round(savingsProgress(goal))}%
-            </p>
-            <ProgressBar value={savingsProgress(goal)} color={goal.color} thin label={`${goal.name} progress`} />
-          </div>
-        )}
-        <div className="mt-auto flex flex-wrap gap-2 pt-4">
           {!w.purchased ? (
-            <button
-              className="btn btn-primary btn-sm flex-1"
-              onClick={() => void markPurchased(w.id)}
-            >
-              <ShoppingBag size={15} /> Bought it
+            <button type="button" className="btn" onClick={() => void markPurchased(w.id)}>
+              <ShoppingBag size={18} strokeWidth={1.8} aria-hidden="true" /> Bought it
             </button>
           ) : (
-            <button className="btn btn-sm flex-1" onClick={() => void returnToWishlist(w.id)}>
-              <RotateCcw size={14} /> Back to wishlist
+            <button type="button" className="btn" onClick={() => void returnToWishlist(w.id)}>
+              <RotateCcw size={18} strokeWidth={1.8} aria-hidden="true" /> Back to wishlist
             </button>
           )}
-          {w.link && (
-            <a className="btn btn-sm" href={w.link} target="_blank" rel="noreferrer noopener" aria-label={`Open product page for ${w.name}`}>
-              <ExternalLink size={14} /> Shop
-            </a>
-          )}
-        </div>
-      </div>
-    </article>
+        </>
+      }
+    />
   );
 }
 
