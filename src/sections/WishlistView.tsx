@@ -1,14 +1,15 @@
-import { ArrowDownRight, Check, Ellipsis, ExternalLink, Flag, Heart as HeartIcon, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
+import { ArrowDownRight, Ellipsis, ExternalLink, Flag, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Heart } from "../components/illustrations/Shapes";
 import { Segmented } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
-import { EmptyState, SoftImage } from "../components/ui/Misc";
+import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
 import { Menu, Select } from "../components/ui/Overlay";
+import { WishArt } from "../components/widgets/shared";
 import { PRIORITY, WISH_CATS } from "../data/meta";
-import { ACTION_LABEL, ALL_LABEL, PRIORITY_OPTIONS, PRIORITY_ORDER, SORT_ICON, SORT_LABEL, completionLabel, withAll, withCounts } from "../data/options";
+import { ACTION_LABEL, ALL_LABEL, PRIORITY_OPTIONS, PRIORITY_ORDER, SORT_ICON, SORT_LABEL, withAll, withCounts } from "../data/options";
 import { savingsProgress } from "../data/selectors";
 import { patch, remove, useAppState } from "../data/store";
 import type { Priority, WishCategory, WishItem } from "../data/types";
@@ -18,13 +19,13 @@ import { PlanCard } from "./PlanParts";
 
 type Sort = "date" | "priority" | "price-asc" | "price-desc" | "newest";
 
-/** A wish on the Plans page: photo, name + price, category · note, priority chip, buy date + ⋯ and Bought it. */
+/** A wish on the Plans page: photo, name + price + ⋯, category · note, priority, buy date + Bought it. */
 export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const s = useAppState();
   const edit = useEditor();
   const confirm = useConfirm();
   const toast = useToast();
-  const { markPurchased, returnToWishlist, togglePurchased } = useWishPurchase();
+  const { markPurchased, returnToWishlist } = useWishPurchase();
   const today = todayISO();
   const goal = w.savingsGoalId ? s.savings.find((g) => g.id === w.savingsGoalId) : undefined;
   const dropped = w.previousPrice !== undefined && w.previousPrice > w.price;
@@ -39,66 +40,24 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
       : overdue
         ? `Past target · ${formatDate(w.plannedDate)}`
         : `Buy ${relativeDay(w.plannedDate, today).toLowerCase()} · ${formatDate(w.plannedDate)}`;
-  const fallback = (
-    <span className="plan-tile-icon" aria-hidden="true">
-      <HeartIcon size={40} strokeWidth={1.8} />
-    </span>
-  );
   return (
     <PlanCard
       done={w.purchased}
       style={{ ["--i" as string]: i }}
-      tile={
-        <>
-          <SoftImage src={w.image} alt={w.name} className="plan-tile-img" fallback={fallback} />
-          {w.purchased && (
-            <span className="plan-tile-badge" aria-hidden="true">
-              <Check size={16} strokeWidth={2.4} />
-            </span>
-          )}
-        </>
-      }
+      tile={<SoftImage src={w.image} alt={w.name} className="plan-tile-img" fallback={<WishArt category={w.category} className="plan-tile-img" />} />}
       title={
         <button type="button" className="plan-title-link" onClick={() => edit("wish", { item: w })}>
           {w.name}
         </button>
       }
       right={
-        <span className="plan-amount">
-          <span className="num plan-amount-main">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>
-        </span>
-      }
-      sub={<span title={sub}>{sub}</span>}
-      row3={
-        <div className="plan-chips">
-          <span className="tag plan-chip" style={{ ["--tag" as string]: PRIORITY[w.priority].color }}>
-            <span className="dot plan-dot" /> {PRIORITY[w.priority].label} priority
-          </span>
-          {dropped && (
-            <span className="tag plan-chip" style={{ ["--tag" as string]: "#22a876" }} title={`Was ${money(w.previousPrice!, { decimals: false })}`}>
-              <ArrowDownRight size={13} aria-hidden="true" /> Price dropped
-            </span>
-          )}
-          {goal && !w.purchased && (
-            <span className="tag plan-chip" style={{ ["--tag" as string]: goal.color }}>
-              <PiggyBank size={13} aria-hidden="true" /> {goal.name} · {Math.round(savingsProgress(goal))}%
-            </span>
-          )}
-        </div>
-      }
-      meta={<span className={cx(overdue && "plan-meta-alert")}>{when}</span>}
-      actions={
         <>
-          {w.link && (
-            <a className="btn btn-icon" href={w.link} target="_blank" rel="noreferrer noopener" aria-label={`Open product page for ${w.name}`} title="Shop">
-              <ExternalLink size={18} strokeWidth={1.8} aria-hidden="true" />
-            </a>
-          )}
+          <span className="num flex-none pt-0.5 text-[1.05rem] font-semibold">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>
           <Menu
             label={`Actions for ${w.name}`}
             trigger={(p) => (
-              <button {...p} type="button" className="btn btn-icon">
-                <Ellipsis size={18} strokeWidth={1.8} aria-hidden="true" />
+              <button {...p} type="button" className="btn btn-ghost btn-icon btn-sm -mt-1 -mr-1 flex-none">
+                <Ellipsis size={16} />
               </button>
             )}
             items={[
@@ -114,11 +73,6 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
                   },
                 })),
               {
-                label: completionLabel("wish", w.purchased),
-                icon: w.purchased ? RotateCcw : ShoppingBag,
-                onSelect: () => togglePurchased(w.id),
-              },
-              {
                 label: ACTION_LABEL.delete,
                 icon: Trash,
                 danger: true,
@@ -131,13 +85,41 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
               },
             ]}
           />
+        </>
+      }
+      sub={<span title={sub}>{sub}</span>}
+      row3={
+        <div className="flex flex-wrap gap-1.5">
+          <span className="tag" style={{ ["--tag" as string]: PRIORITY[w.priority].color }}>
+            <span className="dot" /> {PRIORITY[w.priority].label} priority
+          </span>
+          {dropped && (
+            <Tag color="#22a876" icon={ArrowDownRight}>
+              Price dropped
+            </Tag>
+          )}
+          {goal && !w.purchased && (
+            <Tag color={goal.color} icon={PiggyBank}>
+              {goal.name} · {Math.round(savingsProgress(goal))}%
+            </Tag>
+          )}
+        </div>
+      }
+      meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
+      actions={
+        <>
+          {w.link && (
+            <a className="btn btn-ghost btn-icon btn-sm" href={w.link} target="_blank" rel="noreferrer noopener" aria-label={`Open product page for ${w.name}`} title="Shop">
+              <ExternalLink size={15} aria-hidden="true" />
+            </a>
+          )}
           {!w.purchased ? (
-            <button type="button" className="btn" onClick={() => void markPurchased(w.id)}>
-              <ShoppingBag size={18} strokeWidth={1.8} aria-hidden="true" /> Bought it
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void markPurchased(w.id)}>
+              <ShoppingBag size={15} aria-hidden="true" /> Bought it
             </button>
           ) : (
-            <button type="button" className="btn" onClick={() => void returnToWishlist(w.id)}>
-              <RotateCcw size={18} strokeWidth={1.8} aria-hidden="true" /> Back to wishlist
+            <button type="button" className="btn btn-sm" onClick={() => void returnToWishlist(w.id)}>
+              <RotateCcw size={14} aria-hidden="true" /> Back to wishlist
             </button>
           )}
         </>
