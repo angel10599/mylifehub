@@ -49,7 +49,11 @@ export function AddCard({ kind, onClick }: { kind: PlanKind; onClick: () => void
   );
 }
 
-/** One plan card: a square picture tile, then title (with its right-hand item), subtitle, an optional extra row, and meta + actions. */
+/**
+ * One plan card: a square picture tile, then title (with its right-hand item), subtitle, an optional extra row, and meta + actions.
+ * `linked`: the title is a link whose click area is stretched over the whole card (CSS), so clicking the card opens it;
+ * the right-hand item and the actions sit above that area and keep their own behavior.
+ */
 export function PlanCard({
   tile,
   tileColor,
@@ -63,6 +67,7 @@ export function PlanCard({
   className,
   style,
   done,
+  linked,
 }: {
   tile: ReactNode;
   /** tints the tile (a category, jar or priority color); photos cover it */
@@ -77,23 +82,24 @@ export function PlanCard({
   className?: string;
   style?: CSSProperties;
   done?: boolean;
+  linked?: boolean;
 }) {
   return (
-    <article id={id} className={cx("glass plan-card", done && "is-done", className)} style={style}>
+    <article id={id} className={cx("glass plan-card", done && "is-done", linked && "is-linked", className)} style={style}>
       <div className="plan-tile" style={tileColor ? ({ ["--tile" as string]: tileColor } as CSSProperties) : undefined}>
         {tile}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex min-w-0 items-start gap-2">
           <h3 className="h-card min-w-0 flex-1 break-words leading-snug">{title}</h3>
-          {right}
+          {right && <div className="plan-over flex flex-none items-start gap-2">{right}</div>}
         </div>
         {sub && <p className="plan-sub text-soft text-[0.84rem]">{sub}</p>}
         {row3}
         {(meta || actions) && (
           <div className="mt-auto flex flex-wrap items-center gap-x-2.5 gap-y-2 pt-1.5">
             {meta && <span className="text-soft min-w-0 text-[0.78rem]">{meta}</span>}
-            {actions && <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</div>}
+            {actions && <div className="plan-over ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</div>}
           </div>
         )}
       </div>

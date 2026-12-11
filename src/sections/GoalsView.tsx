@@ -1,16 +1,17 @@
 import { Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle, Star } from "../components/illustrations/Shapes";
-import { Segmented } from "../components/ui/Controls";
+import { Checkbox, Range, Segmented } from "../components/ui/Controls";
+import { useToast } from "../components/ui/Feedback";
 import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
-import { Select } from "../components/ui/Overlay";
+import { Modal, Select } from "../components/ui/Overlay";
 import { ProgressRing } from "../components/ui/Progress";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL } from "../data/options";
 import { goalProgress } from "../data/selectors";
-import { useAppState } from "../data/store";
+import { patch, useAppState } from "../data/store";
 import type { Goal, GoalCategory, GoalStatus } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, todayISO } from "../lib/date";
 import { cx } from "../lib/format";
@@ -30,9 +31,108 @@ export function GoalCover({ g, className }: { g: Goal; className?: string }) {
   return <SoftImage src={g.image} alt="" className={className} fallback={fallback} />;
 }
 
-/** A goal on the Plans page: progress ring, title + status, description · area, target date + Update progress. */
+/**
+ * "Update progress" from a goal card: the same controls as the goal page — the progress slider when the goal has
+ * no milestones, the milestone checkboxes when it has — as a draft that is saved only on Save.
+ */
+export function GoalProgressModal({ g, open, onClose }: { g: Goal; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const m = GOAL_CATS[g.category];
+  const [manual, setManual] = useState(g.manualProgress);
+  const [doneIds, setDoneIds] = useState<Set<string>>(() => new Set(g.milestones.filter((x) => x.done).map((x) => x.id)));
+  // Start from the saved values each time the dialog opens (and if the goal changes elsewhere meanwhile)
+  useEffect(() => {
+    if (!open) return;
+    setManual(g.manualProgress);
+    setDoneIds(new Set(g.milestones.filter((x) => x.done).map((x) => x.id)));
+  }, [open, g.manualProgress, g.milestones]);
+  const hasSteps = g.milestones.length > 0;
+  const draftPct = hasSteps ? Math.round((doneIds.size / g.milestones.length) * 100) : manual;
+  const changed = hasSteps ? g.milestones.some((x) => x.done !== doneIds.has(x.id)) : manual !== g.manualProgress;
+
+  const save = () => {
+    if (!changed) return onClose();
+    const today = todayISO();
+    if (hasSteps) {
+      const reached = g.milestones.filter((x) => !x.done && doneIds.has(x.id));
+      patch("goals", g.id, {
+        milestones: g.milestones.map((x) => {
+          const done = doneIds.has(x.id);
+          if (done === x.done) return x;
+          return done ? { ...x, done: true, doneOn: today } : { ...x, done: false, doneOn: undefined };
+        }),
+      });
+      toast(reached.length ? { title: reached.length === 1 ? "Milestone reached" : `${reached.length} milestones reached`, body: reached.map((x) => x.title).join(", "), tone: "celebrate" } : { title: "Progress updated", body: g.title });
+    } else {
+      patch("goals", g.id, { manualProgress: manual });
+      toast({ title: "Progress updated", body: `${g.title} · ${manual}%`, tone: manual > g.manualProgress ? "celebrate" : "info" });
+    }
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Update progress"
+      description={g.title}
+      icon={m.icon}
+      accent={m.color}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" onClick={save}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div className="mb-4 flex items-center gap-4">
+        <ProgressRing value={draftPct} size={64} stroke={7} color={m.color} label={`${draftPct}% complete`}>
+          <span className="num text-[0.95rem] font-semibold">{draftPct}%</span>
+        </ProgressRing>
+        <p className="text-soft text-sm">{hasSteps ? "Tick the milestones you've reached." : "Set how far along this goal is."}</p>
+      </div>
+      {hasSteps ? (
+        <ul className="grid gap-1">
+          {g.milestones.map((ms) => {
+            const done = doneIds.has(ms.id);
+            return (
+              <li key={ms.id} className="list-row flex items-center gap-3 rounded-[var(--r-sm)] px-1 py-2">
+                <Checkbox
+                  checked={done}
+                  color={m.color}
+                  label={`Mark "${ms.title}" ${done ? "not done" : "done"}`}
+                  onChange={() =>
+                    setDoneIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(ms.id)) next.delete(ms.id);
+                      else next.add(ms.id);
+                      return next;
+                    })
+                  }
+                />
+                <span className="min-w-0 flex-1 break-words text-[0.92rem]">
+                  {/* inline, so the strike-through follows the words rather than the whole row */}
+                  <span className={cx(done && "done-text")}>{ms.title}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <Range label="Progress" value={manual} min={0} max={100} step={5} format={(v) => `${v}%`} onChange={setManual} />
+      )}
+    </Modal>
+  );
+}
+
+/** A goal on the Plans page: progress ring, title + status, description · area, target date + Update progress. Clicking the card opens the goal. */
 export function GoalCard({ g, i }: { g: Goal; i: number }) {
   const today = todayISO();
+  const [updating, setUpdating] = useState(false);
   const m = GOAL_CATS[g.category];
   const p = goalProgress(g);
   const left = g.targetDate ? daysUntil(g.targetDate, today) : null;
@@ -50,33 +150,37 @@ export function GoalCard({ g, i }: { g: Goal; i: number }) {
           ? `Due today · ${formatDate(g.targetDate)}`
           : `${formatDate(g.targetDate)} · ${left === 1 ? "1 day" : `${left} days`} left`;
   return (
-    <PlanCard
-      id={`goal-${g.id}`}
-      done={done}
-      style={{ ["--i" as string]: i }}
-      tileColor={m.color}
-      tile={
-        <ProgressRing value={p} size={80} stroke={8} color={m.color} label={`${p}% complete`}>
-          <span className="num text-[1.05rem] font-semibold">{p}%</span>
-        </ProgressRing>
-      }
-      title={
-        <Link to={`/plans/goals/${g.id}`} className="plan-title-link">
-          {g.title}
-        </Link>
-      }
-      right={<Tag color={status.color}>{status.label}</Tag>}
-      sub={<span title={sub}>{sub}</span>}
-      meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
-      actions={
-        // A finished goal has nothing left to update; its title still opens the goal page
-        !done && (
-          <Link to={`/plans/goals/${g.id}`} className="btn btn-primary btn-sm" aria-label={`Update progress on ${g.title}`}>
-            Update progress
+    <>
+      <PlanCard
+        id={`goal-${g.id}`}
+        done={done}
+        linked
+        style={{ ["--i" as string]: i }}
+        tileColor={m.color}
+        tile={
+          <ProgressRing value={p} size={80} stroke={8} color={m.color} label={`${p}% complete`}>
+            <span className="num text-[1.05rem] font-semibold">{p}%</span>
+          </ProgressRing>
+        }
+        title={
+          <Link to={`/plans/goals/${g.id}`} className="plan-title-link" aria-label={`Open ${g.title}`}>
+            {g.title}
           </Link>
-        )
-      }
-    />
+        }
+        right={<Tag color={status.color}>{status.label}</Tag>}
+        sub={<span title={sub}>{sub}</span>}
+        meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
+        actions={
+          // A finished goal has nothing left to update; the card still opens the goal page
+          !done && (
+            <button type="button" className="btn btn-primary btn-sm" aria-label={`Update progress on ${g.title}`} onClick={() => setUpdating(true)}>
+              Update progress
+            </button>
+          )
+        }
+      />
+      <GoalProgressModal g={g} open={updating} onClose={() => setUpdating(false)} />
+    </>
   );
 }
 

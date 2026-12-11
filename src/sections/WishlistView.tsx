@@ -19,7 +19,7 @@ import { PlanCard } from "./PlanParts";
 
 type Sort = "date" | "priority" | "price-asc" | "price-desc" | "newest";
 
-/** A wish on the Plans page: photo, name + price + ⋯, category · note, priority, buy date + Bought it. */
+/** A wish on the Plans page: photo, name + price + ⋯, category · note, priority, buy date + Bought it. Clicking the card opens its edit form. */
 export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const s = useAppState();
   const edit = useEditor();
@@ -43,10 +43,11 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
   return (
     <PlanCard
       done={w.purchased}
+      linked
       style={{ ["--i" as string]: i }}
       tile={<SoftImage src={w.image} alt={w.name} className="plan-tile-img" fallback={<WishArt category={w.category} className="plan-tile-img" />} />}
       title={
-        <button type="button" className="plan-title-link" onClick={() => edit("wish", { item: w })}>
+        <button type="button" className="plan-title-link" aria-label={`Edit ${w.name}`} onClick={() => edit("wish", { item: w })}>
           {w.name}
         </button>
       }
