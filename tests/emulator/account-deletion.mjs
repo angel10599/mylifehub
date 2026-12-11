@@ -65,10 +65,12 @@ async function fullAccount(name) {
   emu.setDb(c.db);
   const r = await store.bindAuthenticatedUser(user);
   if (!r.workspaceReady) await store.initializeNewWorkspace(user, answers());
+  await store.clearAuthenticatedSession();
+  // Written with the app closed: an open app turns reminders into tasks as they arrive, and these
+  // reminder documents (as an older version of the app leaves them) must be deleted with the account too
   await sync.writeFullWorkspace(user.uid, { ...sample, settings: { ...sample.settings, name } }, false, { includeWorkspace: false });
   await sync.uploadUserFileTx(user.uid, { fileId: `${name}_img1`, name: "one", data: jpeg(20_000, "a"), parentKind: "savings", parentId: sample.savings[0].id });
   await sync.uploadUserFileTx(user.uid, { fileId: `${name}_img2`, name: "two", data: jpeg(10_000, "b"), parentKind: "wishlist", parentId: sample.wishlist[0].id });
-  await store.clearAuthenticatedSession();
   return { ...c, user, uid: user.uid, email, password };
 }
 /** Every document under users/{uid}, with its fields (emulator admin access). */

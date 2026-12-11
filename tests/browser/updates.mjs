@@ -8,6 +8,7 @@
 // Run: npm run test:browser (inside `firebase emulators:exec`). Screenshots and the console log go
 // to tests/.output/updates/.
 import { spawn } from "node:child_process";
+import { SPLASH_GONE, continueToPage } from "../support/open-page.mjs";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -226,6 +227,8 @@ const go = async (path) => {
   await send("Page.navigate", { url: APP + path });
   await sleep(300);
   await waitFor(READY, 40000);
+  // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+  await continueToPage(path, ev);
   await sleep(400);
 };
 /** Clicks with a real mouse press at the element's centre: whatever is on top there gets it. */
@@ -394,8 +397,15 @@ try {
   deploy({ root: D.dir });
   await forceCheck();
   ok("notice shown", await waitFor(noticeShown, 8000));
+  // The reload above shows the opening splash for a moment; the page can be used once it has faded
+  await waitFor(SPLASH_GONE, 15000);
   await setOffline(true);
-  ok("ticked \"Offline me\" while offline", (await realClick(`css:[role=checkbox][aria-label=${J('Mark "Offline me" done')}]`)) && (await waitFor(bodyHas("Task completed"), 4000)));
+  const offBox =`document.querySelector(${J(`[role=checkbox][aria-label=${J('Mark "Offline me" done')}]`)})`;
+  const beforeOff = await ev(`(() => { const b = ${offBox}; if (!b) return { box: false, path: location.pathname + location.search, text: document.body.innerText.slice(0, 300) }; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { box: true, path: location.pathname + location.search, hit: !!at && (at === b || b.contains(at)), at: at ? at.tagName + "." + String(at.className).slice(0, 80) : null }; })()`);
+  const tickedOff = (await realClick(`css:[role=checkbox][aria-label=${J('Mark "Offline me" done')}]`)) && (await waitFor(bodyHas("Task completed"), 4000));
+  if (!tickedOff) await shot("u9-tick-not-registered");
+  const afterOff = tickedOff ? null : await ev(`({ boxStill: !!${offBox}, notDone: !!document.querySelector(${J(`[role=checkbox][aria-label=${J('Mark "Offline me" not done')}]`)}), toasts: [...document.querySelectorAll('[role=status], [role=alert]')].map((e) => e.innerText.slice(0, 60)).filter(Boolean) })`);
+  ok("ticked \"Offline me\" while offline", tickedOff, tickedOff ? "" : J({ before: beforeOff, after: afterOff }));
   await mark("u9");
   loads = docLoads;
   await realClick("Reload MyLifeHub", NOTICE);

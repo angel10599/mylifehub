@@ -1,4 +1,4 @@
-import { ArrowRightLeft, BellRing, CalendarDays, Heart, Inbox, Lightbulb, ListTodo, NotebookPen, ReceiptText, Target, Trash, type LucideIcon } from "lucide-react";
+import { ArrowRightLeft, CalendarDays, Heart, Inbox, Lightbulb, ListTodo, NotebookPen, ReceiptText, Target, Trash, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { remove, setState, upsert, useAppState } from "../../data/store";
 import type { Capture } from "../../data/types";
@@ -7,28 +7,28 @@ import { useEditor, type EditorKind } from "../forms/EditorContext";
 import { Sparkle } from "../illustrations/Shapes";
 import { useConfirm, useToast } from "../ui/Feedback";
 import { EmptyState } from "../ui/Misc";
-import { Drawer, Menu } from "../ui/Overlay";
+import { Menu, Modal } from "../ui/Overlay";
 
-const TARGETS: { kind: EditorKind; label: string; icon: LucideIcon; field: string }[] = [
-  { kind: "task", label: "Task", icon: ListTodo, field: "title" },
-  { kind: "reminder", label: "Reminder", icon: BellRing, field: "title" },
-  { kind: "event", label: "Event", icon: CalendarDays, field: "title" },
-  { kind: "wish", label: "Wishlist item", icon: Heart, field: "name" },
-  { kind: "bill", label: "Bill", icon: ReceiptText, field: "name" },
-  { kind: "goal", label: "Goal", icon: Target, field: "title" },
-  { kind: "note", label: "Note", icon: NotebookPen, field: "body" },
-];
+type Destination = { kind: EditorKind; label: string; icon: LucideIcon; field: string };
+const TASK: Destination = { kind: "task", label: "Task", icon: ListTodo, field: "title" };
+const EVENT: Destination = { kind: "event", label: "Event", icon: CalendarDays, field: "title" };
+const WISH: Destination = { kind: "wish", label: "Wishlist item", icon: Heart, field: "name" };
+const BILL: Destination = { kind: "bill", label: "Bill", icon: ReceiptText, field: "name" };
+const GOAL: Destination = { kind: "goal", label: "Goal", icon: Target, field: "title" };
+const NOTE: Destination = { kind: "note", label: "Note", icon: NotebookPen, field: "body" };
+const TARGETS = [TASK, EVENT, WISH, BILL, GOAL, NOTE];
 
 /** A light guess at where a thought belongs, from the words in it. */
 function suggest(text: string) {
   const t = text.toLowerCase();
-  if (/\b(pay|bill|due|rent|subscription|installment)\b/.test(t)) return TARGETS[4];
-  if (/\b(birthday|anniversary|sale|remind|renew|deadline|expires?)\b/.test(t)) return TARGETS[1];
-  if (/\b(meet|meeting|appointment|dinner|party|class|check-?up|concert)\b/.test(t)) return TARGETS[2];
-  if (/\b(want|wish|gadget|shoes|dress|earbuds)\b/.test(t)) return TARGETS[3];
-  if (/\b(idea|thought|recipe|list|remember that)\b/.test(t)) return TARGETS[6];
-  if (/\b(learn|someday|goal|start a|get better)\b/.test(t)) return TARGETS[5];
-  return TARGETS[0];
+  if (/\b(pay|bill|due|rent|subscription|installment)\b/.test(t)) return BILL;
+  // Birthdays, deadlines and "remind me" things are tasks with a date (and an alarm if wanted)
+  if (/\b(birthday|anniversary|sale|remind|renew|deadline|expires?)\b/.test(t)) return TASK;
+  if (/\b(meet|meeting|appointment|dinner|party|class|check-?up|concert)\b/.test(t)) return EVENT;
+  if (/\b(want|wish|gadget|shoes|dress|earbuds)\b/.test(t)) return WISH;
+  if (/\b(idea|thought|recipe|list|remember that)\b/.test(t)) return NOTE;
+  if (/\b(learn|someday|goal|start a|get better)\b/.test(t)) return GOAL;
+  return TASK;
 }
 
 export function addCaptures(lines: string[]) {
@@ -41,7 +41,7 @@ function CaptureRow({ c }: { c: Capture }) {
   const toast = useToast();
   const confirm = useConfirm();
   const s = suggest(c.text);
-  const move = (target: (typeof TARGETS)[number]) =>
+  const move = (target: Destination) =>
     edit(target.kind, {
       defaults: { [target.field]: c.text } as never,
       // The editor confirms the save with its own message
@@ -104,7 +104,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ open: useCallback(() => setOpen(true), []) }}>
       {children}
-      <Drawer
+      <Modal
         open={open}
         onClose={close}
         icon={Lightbulb}
@@ -163,7 +163,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
             ))}
           </ul>
         )}
-      </Drawer>
+      </Modal>
     </Ctx.Provider>
   );
 }

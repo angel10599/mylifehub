@@ -217,11 +217,11 @@ export function upcomingItems(s: AppState, today = todayISO(), days = 30): Upcom
   });
   s.events.forEach((e) => {
     if (inRange(e.date))
-      items.push({ id: "e" + e.id, refId: e.id, kind: "event", title: e.title, date: e.date, time: e.allDay ? undefined : e.startTime, detail: e.location, link: "/calendar", category: e.category });
+      items.push({ id: "e" + e.id, refId: e.id, kind: "event", title: e.title, date: e.date, time: e.allDay ? undefined : e.startTime, detail: e.location, link: "/tasks?tab=upcoming", category: e.category });
   });
   s.reminders.forEach((r) => {
     if (!r.done && inRange(r.date))
-      items.push({ id: "r" + r.id, refId: r.id, kind: "reminder", title: r.title, date: r.date, time: r.time, link: "/calendar?tab=reminders", category: r.category });
+      items.push({ id: "r" + r.id, refId: r.id, kind: "reminder", title: r.title, date: r.date, time: r.time, link: "/tasks?tab=upcoming", category: r.category });
   });
   s.tasks.forEach((t) => {
     if (!t.completed && t.dueDate && t.dueDate > today && t.priority === "high" && inRange(t.dueDate))
@@ -255,7 +255,7 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
       title: r.title,
       body: n === 0 ? `Today${r.time ? ` at ${formatTime(r.time)}` : ""}` : n < 0 ? "This was yesterday" : `${relativeDay(r.date, today)} — ${formatDate(r.date, { weekday: "short", month: "short", day: "numeric" })}`,
       at: at(trig),
-      link: "/calendar?tab=reminders",
+      link: "/tasks?tab=upcoming",
       urgent: n <= 1,
     });
   });
@@ -296,7 +296,7 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
         title: `${n === 0 ? "Today" : "Tomorrow"}: ${e.title}`,
         body: e.allDay ? "All day" + (e.location ? ` · ${e.location}` : "") : `${formatTime(e.startTime)}${e.location ? ` · ${e.location}` : ""}`,
         at: at(n === 0 ? today : addDays(today, 0), "06:30"),
-        link: "/calendar",
+        link: "/tasks?tab=upcoming",
       });
   });
 

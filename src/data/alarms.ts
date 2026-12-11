@@ -569,7 +569,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
       time: e.allDay ? undefined : e.startTime,
       hasClockTime: !e.allDay && !!e.startTime,
       config: resolveEventReminder(e, settings),
-      link: "/calendar",
+      link: "/tasks?tab=upcoming",
     });
   }
 
@@ -599,7 +599,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
       time: r.time,
       hasClockTime: !!r.time,
       config: resolveReminderConfig(r, settings),
-      link: "/calendar?view=reminders",
+      link: "/tasks?tab=upcoming",
       customDates: r.customDates,
     });
   }

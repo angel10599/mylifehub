@@ -693,57 +693,94 @@ img {
     font-weight: 600;
   }
 
-  /* 12-hour time field (<TimeInput>): [hh : mm] [AM | PM] [×] */
-  .time12 {
+  /* 12-hour time field (<TimeInput>): a button showing the time [clock 9:30 AM v] [x]; it opens
+     hour / minute / AM-PM lists to choose from, so nothing is typed. */
+  .time-field {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.4rem;
     min-width: 0;
   }
-  .time12-box {
-    display: inline-flex;
-    flex: 0 0 auto;
-    width: auto;
-    align-items: center;
-    gap: 0.1rem;
-    padding-inline: 0.8rem;
-    cursor: text;
+  .time-field > .time-trigger {
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  .time12-box:focus-within {
-    border-color: var(--c-primary);
-    background: color-mix(in srgb, var(--c-glass) 92%, transparent);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--c-glow) 35%, transparent);
+  /* When there is little room (a short phone screen) the lists get shorter; Done stays in view. */
+  .time-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    max-height: inherit;
+    overflow: hidden;
+    padding: 0.6rem;
   }
-  .time12-box:has([aria-invalid="true"]) {
-    border-color: #e57085;
-    box-shadow: 0 0 0 3px rgb(229 112 133 / 0.15);
+  .time-picker-cols {
+    display: grid;
+    flex: 0 1 auto;
+    min-height: 0;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0.4rem;
   }
-  .time12-part {
-    width: 2.4ch;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    outline: none;
-    color: inherit;
-    font: inherit;
-    font-size: 1rem; /* 16px: phones don't zoom in on focus */
-    font-variant-numeric: tabular-nums;
+  .time-col-wrap {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .time-col-label {
+    display: block;
+    padding-bottom: 0.3rem;
+    color: var(--c-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
     text-align: center;
   }
-  .time12-part::placeholder {
-    color: color-mix(in srgb, var(--c-muted) 80%, transparent);
+  .time-col {
+    position: relative; /* offsetTop of the entries is measured from the list */
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 196px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px;
+    border-radius: var(--r-sm);
+    background: var(--tint);
+    scrollbar-width: thin;
+    outline: none;
   }
-  .time12 .seg button {
-    min-height: 36px;
-    padding-inline: 0.8rem;
+  .time-col:focus-visible {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-glow) 45%, transparent);
   }
-  .time12-compact .time12-box {
-    min-height: 38px;
-    padding-block: 0.2rem;
+  .time-opt {
+    display: grid;
+    place-items: center;
+    min-height: 40px; /* comfortable to tap */
+    border-radius: var(--r-xs);
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--t-fast);
   }
-  .time12-compact .seg button {
-    min-height: 30px;
+  .time-opt:hover {
+    background: color-mix(in srgb, var(--c-primary) 22%, transparent);
+  }
+  .time-opt[aria-selected="true"] {
+    background: var(--c-button);
+    color: var(--c-button-ink);
+    font-weight: 600;
+  }
+  .time-picker-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--line);
   }
 
   /* Dropdowns: one trigger for every <Select>. Rules for wording and use: src/data/options.ts */
@@ -1051,10 +1088,15 @@ img {
     position: fixed;
     inset: 0;
     z-index: 60;
-    background: color-mix(in srgb, var(--c-text) 22%, transparent);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    /* Dims and blurs the page behind a pop-up so the pop-up is clearly the focus. A fixed dark
+       tint (not the text colour, which turns light in dark mode) so it dims in both modes. */
+    background: rgb(28 16 40 / 0.42);
+    backdrop-filter: blur(14px) saturate(0.85);
+    -webkit-backdrop-filter: blur(14px) saturate(0.85);
     animation: fade-in var(--t-med) var(--ease-out);
+  }
+  :root[data-mode="dark"] .scrim {
+    background: rgb(4 2 10 / 0.58);
   }
   .scrim.closing {
     animation: fade-out 200ms ease-in forwards;
@@ -1078,23 +1120,13 @@ img {
   .modal.closing {
     animation: modal-out 200ms ease-in forwards;
   }
+  /* Phones: still a centred pop-up (not a bottom sheet), a little narrower margin, and never taller
+     than the visible screen between the notch and the home bar; the body scrolls inside. */
   @media (max-width: 640px) {
     .modal,
     .modal.wide {
-      left: 0;
-      right: 0;
-      top: auto;
-      bottom: 0;
-      width: 100%;
-      max-height: 92dvh;
-      translate: none;
-      border-bottom-left-radius: 0;
-      border-bottom-right-radius: 0;
-      animation: sheet-in 420ms var(--ease-out);
-      padding-bottom: env(safe-area-inset-bottom);
-    }
-    .modal.closing {
-      animation: sheet-out 220ms ease-in forwards;
+      width: calc(100vw - 24px);
+      max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     }
   }
 
@@ -1443,10 +1475,10 @@ img {
     padding: 12px 16px 10px;
   }
   .content {
-    /* Room for the bottom bar, its raised + button and the device's home indicator */
-    padding: 8px 16px calc(var(--mnav-h) + 34px + env(safe-area-inset-bottom));
+    /* Room for the bottom bar and the device's home indicator */
+    padding: 8px 16px calc(var(--mnav-h) + 26px + env(safe-area-inset-bottom));
   }
-  /* Home, Calendar, [+], Tasks, Money: five equal columns, so + is exactly in the middle */
+  /* Tasks, Money, Home, Plans, Journal: five equal columns, so Home is exactly in the middle */
   .mobile-nav {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1505,35 +1537,6 @@ img {
   background: var(--tint);
   animation: pop-in 260ms var(--ease-spring);
 }
-.mnav-center {
-  display: grid;
-  place-items: center;
-  height: 100%;
-}
-/* The + button: round, a little raised above the bar, in the theme's pastel purple */
-.mnav-add {
-  width: 56px;
-  height: 56px;
-  display: grid;
-  place-items: center;
-  border-radius: 999px;
-  color: var(--c-button-ink);
-  background: linear-gradient(140deg, var(--c-secondary), var(--c-button));
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--c-bg1, #f4eff9) 85%, transparent),
-    0 12px 26px -10px var(--c-button),
-    inset 0 1px 0 rgb(255 255 255 / 0.45);
-  translate: 0 -14px;
-  -webkit-tap-highlight-color: transparent;
-  transition: transform var(--t-fast) var(--ease-spring);
-}
-.mnav-add:active {
-  transform: scale(0.92);
-}
-.mnav-add:focus-visible {
-  outline: 2px solid var(--c-primary);
-  outline-offset: 4px;
-}
 @media (max-width: 359px) {
   :root {
     --mnav-h: 60px;
@@ -1541,36 +1544,6 @@ img {
   .mnav-item {
     font-size: 0.62rem;
   }
-  .mnav-add {
-    width: 50px;
-    height: 50px;
-  }
-}
-
-/* Quick add sheet (the bottom bar's + on phones) */
-.quick-sheet-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-height: 104px;
-  padding: 14px;
-  text-align: left;
-  border-radius: var(--r-md) !important;
-  transition: transform var(--t-fast) var(--ease-spring);
-}
-.quick-sheet-item:active {
-  transform: scale(0.97);
-}
-.quick-sheet-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 4px;
-  border-radius: 12px;
-  color: var(--c-primary);
-  background: var(--tint);
 }
 
 /* ───────────────────────── Dashboard grid & Home motion ───────────────────────── */
@@ -1943,12 +1916,6 @@ img {
 @keyframes modal-out {
   to { opacity: 0; scale: 0.96; translate: -50% calc(-50% + 8px); }
 }
-@keyframes sheet-in {
-  from { transform: translateY(100%); }
-}
-@keyframes sheet-out {
-  to { transform: translateY(100%); }
-}
 @keyframes pop-in {
   from { opacity: 0; transform: scale(0.94) translateY(-4px); }
 }
@@ -2237,47 +2204,6 @@ img {
   }
 }
 
-/* ───────────────────────── Drawer ───────────────────────── */
-
-.drawer {
-  position: fixed;
-  z-index: 56;
-  top: 12px;
-  right: 12px;
-  bottom: 12px;
-  width: min(440px, calc(100vw - 24px));
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--r-lg);
-  animation: drawer-in 420ms var(--ease-out);
-}
-.drawer.closing {
-  animation: drawer-out 220ms ease-in forwards;
-}
-}
-
-@keyframes drawer-in {
-  from { opacity: 0.4; transform: translateX(calc(100% + 24px)); }
-}
-@keyframes drawer-out {
-  to { opacity: 0; transform: translateX(60px); }
-}
-@media (max-width: 640px) {
-  .drawer {
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    max-height: 88dvh;
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-    padding-bottom: env(safe-area-inset-bottom);
-    animation: sheet-in 420ms var(--ease-out);
-  }
-  .drawer.closing {
-    animation: sheet-out 220ms ease-in forwards;
-  }
 }
 
 /* Quick-capture count uses the calmer primary tone, not the alert pink */

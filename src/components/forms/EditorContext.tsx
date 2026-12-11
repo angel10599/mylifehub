@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import type { Bill, CalendarEvent, Expense, Goal, Note, Reminder, SavingsGoal, Task, WishItem } from "../../data/types";
+import type { Bill, CalendarEvent, Expense, Goal, Note, SavingsGoal, Task, WishItem } from "../../data/types";
 import {
   BillEditor,
   ContributionEditor,
@@ -7,7 +7,6 @@ import {
   ExpenseEditor,
   GoalEditor,
   NoteEditor,
-  ReminderEditor,
   SavingsEditor,
   TaskEditor,
   WishEditor,
@@ -16,7 +15,6 @@ import {
 type KindMap = {
   task: Task;
   event: CalendarEvent;
-  reminder: Reminder;
   bill: Bill;
   expense: Expense;
   savings: SavingsGoal;
@@ -41,7 +39,6 @@ export const useEditor = () => useContext(Ctx);
 const COMPONENTS: { [K in EditorKind]: React.ComponentType<any> } = {
   task: TaskEditor,
   event: EventEditor,
-  reminder: ReminderEditor,
   bill: BillEditor,
   expense: ExpenseEditor,
   savings: SavingsEditor,

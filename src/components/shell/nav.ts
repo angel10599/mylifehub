@@ -28,10 +28,9 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-/** The main navigation: six places plus Settings. */
+/** The main navigation: five pages plus Settings. */
 export const NAV_MAIN: NavItem[] = [
   { to: "/", label: "Home", icon: House },
-  { to: "/calendar", label: "Calendar", icon: CalendarDays },
   { to: "/tasks", label: "Tasks", icon: ListTodo },
   { to: "/money", label: "Money", icon: Wallet },
   { to: "/plans", label: "Plans", icon: Sparkles },
@@ -43,8 +42,7 @@ export const ALL_NAV = [...NAV_MAIN, NAV_SETTINGS];
 /** Every tab and section, so search can jump straight to it. */
 export const DESTINATIONS: (NavItem & { keywords?: string })[] = [
   ...ALL_NAV,
-  { to: "/calendar?view=reminders", label: "Calendar › Reminders", icon: BellRing, keywords: "heads-up birthday sale" },
-  { to: "/tasks?tab=upcoming", label: "Tasks › Upcoming", icon: CalendarDays, keywords: "agenda schedule list upcoming deadlines" },
+  { to: "/tasks?tab=upcoming", label: "Tasks › Upcoming", icon: CalendarDays, keywords: "agenda schedule calendar reminders list upcoming deadlines" },
   { to: "/money?tab=bills", label: "Money › Bills", icon: ReceiptText, keywords: "payments due" },
   { to: "/money?tab=spending", label: "Money › Spending & budget", icon: Wallet, keywords: "expenses budget breakdown" },
   { to: "/money?tab=history", label: "Money › History", icon: Wallet, keywords: "payments transactions activity" },

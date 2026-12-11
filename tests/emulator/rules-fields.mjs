@@ -144,6 +144,7 @@ const lastMonthDay = date.addMonths(today, -1);
 const seeded = clone(sample);
 seeded.settings = { ...seeded.settings, monthlyBudget: 25000 };
 delete seeded.settings.monthlyBudgets;
+seeded.reminders = []; // this section is about tasks, budgets and the wishlist ([9] covers reminders)
 seeded.tasks = [
   task({ id: "t-expired", title: "Finished long ago", completed: true, completedAt: new Date(Date.now() - 31 * DAY).toISOString(), dueDate: "2026-09-01" }),
   task({ id: "t-recent", title: "Finished last week", completed: true, completedAt: new Date(Date.now() - 7 * DAY).toISOString() }),
@@ -205,6 +206,75 @@ await expectOk("…without changing anything further in the cloud", async () => 
   return JSON.stringify(again.tasks.map((t) => t.id).sort()) === JSON.stringify(cloud.tasks.map((t) => t.id).sort()) && !store.getStorageError();
 });
 await store.clearAuthenticatedSession();
+
+// ------------------------------------------------------------------
+console.log("\n[9] Reminders become tasks: real sign-in, rules and sync");
+{
+  emu.setDb(E.db);
+  const plus = (n) => date.addDays(today, n);
+  const legacy = clone(sample);
+  legacy.tasks = [task({ id: "t-keep", title: "Existing task", dueDate: today })];
+  legacy.reminders = [
+    ...clone(sample.reminders ?? []),
+    { id: "r-done", title: "Paid the rent", date: today, category: "bill", offsets: [], customDates: [], repeat: "none", done: true },
+    { id: "r-month", title: "Water bill", date: plus(3), time: "08:15", category: "bill", offsets: [1], customDates: [], repeat: "monthly", notes: "Account 1234", done: false,
+      reminder: { enabled: true, minutesBefore: [1440, 30], preset: "persistent", soundEnabled: true, sound: "bells", volume: 0.7, snoozeMinutes: 10, repeatAlarm: true } },
+    { id: "r-extra", title: "Concert tickets on sale", date: plus(9), category: "sale", offsets: [0], customDates: [plus(2), plus(6)], repeat: "none", done: false },
+  ];
+  const remIds = legacy.reminders.map((r) => r.id);
+  await sync.syncUserProfile(ue);
+  await expectOk(`cloud workspace as the previous app version left it (${remIds.length} reminders, 1 task)`, () => sync.writeFullWorkspace(ue.uid, legacy, false));
+  await expectOk("signing in converts every reminder into a task", async () => {
+    await store.bindAuthenticatedUser(ue);
+    const s = store.getState();
+    return s.reminders.length === 0 && remIds.every((id) => s.tasks.some((t) => t.id === `rem-${id}`));
+  });
+  await expectOk("the converted tasks pass the Firestore rules and are uploaded", () => store.flushCloudSync().then(() => !store.getStorageError() || Promise.reject(new Error(store.getStorageError()))));
+  let c9 = (await sync.fetchUserWorkspace(ue.uid)).rawState;
+  await expectOk("cloud: every reminder is now exactly one task", () => remIds.every((id) => c9.tasks.filter((t) => t.id === `rem-${id}`).length === 1) && c9.tasks.length === 1 + remIds.length, `${c9.tasks.length} tasks`);
+  await expectOk("cloud: no reminders left", () => c9.reminders.length === 0);
+  await expectOk("cloud: the existing task is untouched", () => c9.tasks.find((t) => t.id === "t-keep")?.title === "Existing task");
+  await expectOk("cloud: titles, notes and times kept; dates kept (repeating ones on their next date)", () =>
+    legacy.reminders.every((r) => {
+      const t = c9.tasks.find((x) => x.id === `rem-${r.id}`);
+      return t.title === r.title && (t.dueTime ?? null) === (r.time ?? null) && (t.description ?? null) === (r.notes ?? null)
+        && (r.repeat === "none" ? t.dueDate === r.date && t.recurring === "none" : t.recurring === r.repeat && t.dueDate >= today);
+    }));
+  const m = c9.tasks.find((t) => t.id === "rem-r-month");
+  await expectOk("cloud: a reminder's own alarm settings kept exactly", () => JSON.stringify(m.reminder) === JSON.stringify(legacy.reminders.find((r) => r.id === "r-month").reminder));
+  await expectOk("cloud: extra heads-up dates became days-before alerts", () => JSON.stringify(c9.tasks.find((t) => t.id === "rem-r-extra").reminder.minutesBefore) === JSON.stringify([10080, 4320]));
+  await expectOk("cloud: the done reminder is a completed task with its 30-day retention started", () => { const t = c9.tasks.find((x) => x.id === "rem-r-done"); return t.completed === true && typeof t.retainFrom === "string"; });
+
+  // A reminder delete that never reached the cloud (interrupted upload) or a reminder an older
+  // version of the app wrote again: converted on the next sign-in, without a second task.
+  await store.clearAuthenticatedSession();
+  localStorage.clear();
+  const leftover = legacy.reminders[0];
+  await setDoc(doc(E.db, "users", ue.uid, "reminders", leftover.id), rec(ue.uid, leftover));
+  await expectOk("a leftover reminder is converted on the next sign-in, with no duplicate task", async () => {
+    await store.bindAuthenticatedUser(ue);
+    await store.flushCloudSync();
+    const c = (await sync.fetchUserWorkspace(ue.uid)).rawState;
+    return c.reminders.length === 0 && c.tasks.filter((t) => t.id === `rem-${leftover.id}`).length === 1 && c.tasks.length === c9.tasks.length && !store.getStorageError();
+  });
+
+  // An older app version on another device adds a reminder while this one is open.
+  const { signInWithEmailAndPassword } = await import("firebase/auth");
+  const OLD = client("old-device");
+  await signInWithEmailAndPassword(OLD.auth, "eve@example.com", "password-e");
+  await warmUp(OLD.db);
+  const added = { id: "r-live", title: "Dentist (added on an old phone)", date: plus(4), time: "15:00", category: "appointment", offsets: [1], customDates: [], repeat: "none", done: false };
+  await setDoc(doc(OLD.db, "users", ue.uid, "reminders", added.id), rec(ue.uid, added));
+  await expectOk("a reminder added by an older app on another device becomes a task here while open", async () => {
+    for (let i = 0; i < 60 && !store.getState().tasks.some((t) => t.id === "rem-r-live"); i++) await new Promise((r) => setTimeout(r, 250));
+    if (!store.getState().tasks.some((t) => t.id === "rem-r-live")) throw new Error("not converted within 15 s");
+    await store.flushCloudSync();
+    const c = (await sync.fetchUserWorkspace(ue.uid)).rawState;
+    return c.reminders.length === 0 && c.tasks.filter((t) => t.id === "rem-r-live").length === 1 && c.tasks.find((t) => t.id === "rem-r-live").dueTime === "15:00";
+  });
+  await store.clearAuthenticatedSession();
+  await terminate(OLD.db);
+}
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));

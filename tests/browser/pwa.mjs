@@ -14,6 +14,7 @@
 // launching from an icon (headless Chrome has no install command), Android/iOS browsers themselves.
 // Standalone mode and the phone browsers are emulated (display mode, user agent, touch, screen).
 import { spawn } from "node:child_process";
+import { continueToPage } from "../support/open-page.mjs";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -223,7 +224,8 @@ async function openTab({ context, emulate } = {}) {
     while (Date.now() - t0 < ms) { if ((await ev(expr)) === true) return true; await sleep(200); }
     return false;
   };
-  tab.go = async (path) => { await s("Page.navigate", { url: APP + path }); await sleep(400); return tab.waitFor(READY, 45000); };
+  // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+  tab.go = async (path) => { await s("Page.navigate", { url: APP + path }); await sleep(400); const ready = await tab.waitFor(READY, 45000); return ready && (await continueToPage(path, ev)); };
   tab.shot = async (name) => { const r = await s("Page.captureScreenshot", { format: "png" }); if (r.result?.data) writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, "base64")); };
   /** Real mouse click at the element's centre (whatever is on top there gets it). */
   tab.click = async (target, scope = "document") => {
@@ -336,13 +338,13 @@ try {
   // ======================================================== signed in, every module
   console.log("\n[P2] Signed in: every module and a dialog work under the service worker");
   ok("A signs in", await signIn(tab, ACC.A));
-  const modules = ["/", "/calendar", "/tasks", "/money", "/plans", "/journal", "/settings"];
+  const modules = ["/", "/tasks", "/money", "/plans", "/journal", "/settings"];
   const broken = [];
   for (const p of modules) {
     const loaded = await tab.go(p);
     if (!loaded || (await tab.ev(`!!document.querySelector('[data-error-kind]')`)) || !(await tab.ev(`!!document.querySelector('main#main')`))) broken.push(p);
   }
-  ok("each page opens through the worker (full page loads)", broken.length === 0, broken.join(" ") || modules.join(" "));
+  ok("each page opens through the worker (a full load, then the page inside the app)", broken.length === 0, broken.join(" ") || modules.join(" "));
   await tab.go("/tasks");
   ok("A's own tasks are shown", await tab.waitFor(bodyHas("PIA task 1"), 10000));
   await tab.click("New task");
@@ -409,7 +411,7 @@ try {
   await app.go("/settings");
   ok("Settings says it's the installed app", await app.waitFor(bodyHas("You're using the installed MyLifeHub app."), 8000));
   const navBroken = [];
-  for (const p of ["/calendar", "/tasks", "/money", "/plans", "/journal", "/"]) {
+  for (const p of ["/tasks", "/money", "/plans", "/journal", "/"]) {
     await app.click(`css:aside.sidebar a.nav-item[href="${p}"]`);
     if (!(await app.waitFor(`location.pathname === ${J(p)} && !!document.querySelector('main#main') && !document.querySelector('[data-error-kind]')`, 15000))) navBroken.push(p);
   }
@@ -418,6 +420,10 @@ try {
   app = await openTab({ emulate: standalone });
   await app.go("/");
   ok("closing and opening the app again: still signed in", await app.waitFor(`!!document.querySelector('main#main') && ${bodyHas("Today's tasks")}`, 40000));
+  // The installed app opened on a page's address (e.g. from history) still starts on Home
+  await app.s("Page.navigate", { url: APP + "/money?tab=bills" });
+  await sleep(400);
+  ok("the installed app opened on another page's address starts on Home", await app.waitFor(`location.pathname === '/' && !!document.querySelector('main#main') && ${bodyHas("Today's tasks")}`, 40000));
   await app.shot("p4-standalone-home");
 
   // ======================================================== offline
@@ -445,8 +451,11 @@ try {
   await setOffline(app, true);
   await app.waitFor(bodyHas("You're offline"), 5000);
   // The tick must have registered (the task leaves the list) before the app is closed.
+  const before2 = await app.ev(`(() => { const b = ${task2Box}; if (!b) return { box: false, path: location.pathname }; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { box: true, path: location.pathname, hit: !!at && (at === b || b.contains(at)), at: at ? at.tagName + "." + String(at.className).slice(0, 60) : null }; })()`);
   const ticked2 = (await app.click(`css:[role=checkbox][aria-label=${J('Mark "PIA task 2" done')}]`)) && (await app.waitFor(`!${task2Box}`, 3000));
-  ok("ticked \"PIA task 2\" offline (the tick registered), then closed the app before reconnecting", ticked2);
+  if (!ticked2) await app.shot("p5-tick2-not-registered");
+  const after2 = ticked2 ? null : await app.ev(`import('/src/data/store.ts').then((m) => (m.getState().tasks.find((t) => t.id === 'A-t2') ?? {}).completed).catch(() => 'n/a')`);
+  ok("ticked \"PIA task 2\" offline (the tick registered), then closed the app before reconnecting", ticked2, ticked2 ? "" : J({ before: before2, completedInApp: after2 }));
   await sleep(2500);
   await app.close();
   await sleep(1000);

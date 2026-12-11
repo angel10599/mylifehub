@@ -81,7 +81,7 @@ const WIDGET_NAMES: Record<WidgetId, { name: string; hint: string }> = {
   tasks: { name: "Today's tasks", hint: "Tick off what's due" },
   money: { name: "Money", hint: "Budget and upcoming bills" },
   savings: { name: "Savings jars", hint: "Your closest goals" },
-  week: { name: "This week", hint: "Calendar preview and what's coming" },
+  week: { name: "This week", hint: "A 7-day preview of what's coming" },
   goals: { name: "Goals", hint: "Progress and next steps" },
   wishlist: { name: "Wishlist", hint: "Things you're planning to buy" },
   mood: { name: "Mood check-in", hint: "Start a journal entry" },
@@ -348,9 +348,8 @@ function Layout() {
           </Link>
         </div>
       </Card>
-      <Card title="Navigation & calendar">
+      <Card title="Navigation">
         <SwitchRow checked={!st.sidebarCompact} onChange={(v) => updateSettings({ sidebarCompact: !v })} label="Show labels in the sidebar" hint="Turn off for a compact, icon-only sidebar on wide screens." />
-        <SwitchRow checked={st.showCalendarExtras} onChange={(v) => updateSettings({ showCalendarExtras: v })} label="Show bills, tasks and reminders on the calendar" hint="They appear as dashed entries next to your events." />
       </Card>
     </div>
   );

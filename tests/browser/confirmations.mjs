@@ -4,6 +4,7 @@
 // Run: npm run test:browser (inside `firebase emulators:exec`). Screenshots and the console log go
 // to tests/.output/confirmations/.
 import { spawn } from "node:child_process";
+import { continueToPage } from "../support/open-page.mjs";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -208,6 +209,8 @@ const go = async (path) => {
     if (ready === true) break;
     await sleep(100);
   }
+  // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+  await continueToPage(path, ev);
   await sleep(400);
 };
 const J = JSON.stringify;

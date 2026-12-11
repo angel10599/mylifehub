@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, Sparkles, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { takeAccountDeletedNotice } from "../data/accountDeletion";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { formatAuthError, getRememberedEmail, useAuth } from "../auth/AuthContext";
 import { Logo, Sparkle } from "../components/illustrations/Shapes";
 import { Ambient } from "../components/shell/Ambient";
@@ -50,11 +50,8 @@ export default function LoginPage() {
     sendPasswordReset,
   } = useAuth();
 
-  const loc = useLocation();
-  const redirectTarget = (loc.state as { from?: { pathname?: string; search?: string } } | null)?.from;
-  const redirectTo = redirectTarget?.pathname && redirectTarget.pathname !== "/login"
-    ? `${redirectTarget.pathname}${redirectTarget.search ?? ""}`
-    : "/";
+  // Signing in always continues on Home, never on a page from before
+  const redirectTo = "/";
 
   const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState("");

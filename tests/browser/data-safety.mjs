@@ -10,6 +10,7 @@
 // cloud, and is no longer kept once the cloud confirmed it. Each timing runs several times.
 // Run: npm run test:browser (inside `firebase emulators:exec`). Output goes to tests/.output/data-safety-browser/.
 import { spawn } from "node:child_process";
+import { continueToPage } from "../support/open-page.mjs";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
@@ -188,7 +189,8 @@ async function openTab() {
     await s("Page.navigate", { url: APP + path });
     await tab.waitFor(`!window.__dsOldDoc && document.readyState !== "loading"`, 30000);
   };
-  tab.go = async (path) => { await tab.open(path); return tab.waitFor(READY, 45000); };
+  // A fresh load shows Home (the app always opens there); other pages are opened inside the app
+  tab.go = async (path) => { await tab.open(path); const ready = await tab.waitFor(READY, 45000); return ready && (await continueToPage(path, ev)); };
   tab.shot = async (name) => { const r = await s("Page.captureScreenshot", { format: "png" }); if (r.result?.data) writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, "base64")); };
   /**
    * Real mouse click at the element's centre. Returns false if the element isn't there, else

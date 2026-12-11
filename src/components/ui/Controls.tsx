@@ -1,6 +1,7 @@
-import { Plus, X } from "lucide-react";
+import { ChevronDown, Clock, Plus, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx, currencySymbol } from "../../lib/format";
+import { Popover } from "./Overlay";
 
 export function Field({
   label,
@@ -365,10 +366,88 @@ export function joinTime(hour: string, minute: string, pm: boolean): string {
   return `${String((h % 12) + (pm ? 12 : 0)).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+const HOUR_OPTIONS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => ({ value: String(i).padStart(2, "0"), label: String(i).padStart(2, "0") }));
+const HALF_OPTIONS = [
+  { value: "AM", label: "AM" },
+  { value: "PM", label: "PM" },
+];
+
+/** One list in the time picker (hours, minutes or AM/PM): tap an entry, or use the arrow keys. */
+function TimeColumn({
+  label,
+  options,
+  value,
+  onPick,
+  colRef,
+}: {
+  label: string;
+  options: { value: string; label: string }[];
+  value: string;
+  onPick: (v: string) => void;
+  colRef?: React.RefObject<HTMLDivElement | null>;
+}) {
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = colRef ?? ownRef;
+  const listId = useId();
+  const idx = options.findIndex((o) => o.value === value);
+
+  /** Scrolls the list (never the page) so the chosen entry is in view; centred when the picker opens. */
+  const reveal = (center: boolean) => {
+    const col = ref.current;
+    const el = col?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!col || !el) return;
+    if (center) col.scrollTop = el.offsetTop - col.clientHeight / 2 + el.offsetHeight / 2;
+    else if (el.offsetTop < col.scrollTop) col.scrollTop = el.offsetTop;
+    else if (el.offsetTop + el.offsetHeight > col.scrollTop + col.clientHeight) col.scrollTop = el.offsetTop + el.offsetHeight - col.clientHeight;
+  };
+  useLayoutEffect(() => reveal(true), []);
+  useEffect(() => reveal(false), [value]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    const n = options.length;
+    const next =
+      e.key === "ArrowDown" ? (idx < 0 ? 0 : (idx + 1) % n)
+      : e.key === "ArrowUp" ? (idx < 0 ? n - 1 : (idx - 1 + n) % n)
+      : e.key === "Home" ? 0
+      : e.key === "End" ? n - 1
+      : e.key === "PageDown" ? Math.min(n - 1, Math.max(0, idx) + 5)
+      : e.key === "PageUp" ? Math.max(0, idx - 5)
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    onPick(options[next].value);
+  };
+
+  return (
+    <div className="time-col-wrap">
+      <span className="time-col-label" aria-hidden>
+        {label}
+      </span>
+      <div
+        ref={ref}
+        className="time-col"
+        role="listbox"
+        aria-label={label}
+        tabIndex={0}
+        aria-activedescendant={idx >= 0 ? `${listId}-${idx}` : undefined}
+        onKeyDown={onKey}
+      >
+        {options.map((o, i) => (
+          <div key={o.value} id={`${listId}-${i}`} role="option" aria-selected={o.value === value} className="time-opt" onClick={() => onPick(o.value)}>
+            {o.label}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
- * A clock time in 12-hour form: hour : minutes and AM / PM, the same on every device (a native
- * time input follows the device's locale and may show 24-hour time). The value stays the stored
- * 24-hour "HH:MM" ("" for no time), so scheduling is unchanged.
+ * A clock time in 12-hour form, chosen from lists rather than typed: the field is a button
+ * showing the time ("9:30 AM"); it opens hour, minute and AM / PM lists. It looks the same on
+ * every device (a native time input follows the device's locale and may show 24-hour time).
+ * The value stays the stored 24-hour "HH:MM" ("" for no time), so scheduling is unchanged.
  */
 export function TimeInput({
   value,
@@ -386,7 +465,7 @@ export function TimeInput({
   /** Names the field for screen readers ("Time", "Starts"…). */
   label: string;
   invalid?: boolean;
-  /** Shows a clear button while a time is set (for optional times). */
+  /** Offers Clear while a time is set (for optional times). */
   clearable?: boolean;
   compact?: boolean;
   className?: string;
@@ -395,8 +474,9 @@ export function TimeInput({
   const [hour, setHour] = useState(initial?.hour ?? "");
   const [minute, setMinute] = useState(initial?.minute ?? "");
   const [pm, setPm] = useState(initial?.pm ?? new Date().getHours() >= 12);
-  const hourRef = useRef<HTMLInputElement>(null);
-  const minuteRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const hourColRef = useRef<HTMLDivElement>(null);
   const sent = useRef(value ?? "");
 
   // A time set from outside (a default, a reset) replaces what is shown.
@@ -409,122 +489,116 @@ export function TimeInput({
     if (p) setPm(p.pm);
   }, [value]);
 
+  // Opening puts the keyboard on the hour list.
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setTimeout(() => hourColRef.current?.focus({ preventScroll: true }), 30);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
   const commit = (h: string, m: string, isPm: boolean) => {
     const next = joinTime(h, m, isPm);
     if (next === sent.current) return;
     sent.current = next;
     onChange(next);
   };
-
-  const onHour = (raw: string) => {
-    let d = raw.replace(/\D/g, "").slice(0, 2);
-    if (d.length === 2 && (Number(d) > 12 || Number(d) === 0)) d = d.slice(1);
-    setHour(d);
-    commit(d, minute, pm);
-    // "1" may still become 10–12; any other digit is a whole hour.
-    if (d.length === 2 || (d.length === 1 && Number(d) > 1)) {
-      minuteRef.current?.focus();
-      minuteRef.current?.select();
-    }
+  /** Choosing an hour first means on the hour until minutes are chosen. */
+  const pickHour = (h: string) => {
+    const m = minute || "00";
+    setHour(h);
+    setMinute(m);
+    commit(h, m, pm);
   };
-  const onMinute = (raw: string) => {
-    let d = raw.replace(/\D/g, "").slice(0, 2);
-    if (d.length === 1 && Number(d) > 5) d = `0${d}`;
-    if (d.length === 2 && Number(d) > 59) d = d.slice(1);
-    setMinute(d);
-    commit(hour, d, pm);
+  const pickMinute = (m: string) => {
+    setMinute(m);
+    commit(hour, m, pm);
   };
-  /** Arrow keys step the hour (1–12) or the minutes (00–59), wrapping around. */
-  const step = (part: "h" | "m", dir: 1 | -1) => {
-    if (part === "h") {
-      const h = Number(hour) || (dir === 1 ? 0 : 1);
-      const next = String(((h - 1 + dir + 12) % 12) + 1);
-      setHour(next);
-      commit(next, minute, pm);
-    } else {
-      const m = minute === "" ? 0 : Number(minute);
-      const next = String((m + dir + 60) % 60).padStart(2, "0");
-      setMinute(next);
-      commit(hour, next, pm);
-    }
+  const pickHalf = (v: string) => {
+    setPm(v === "PM");
+    commit(hour, minute, v === "PM");
+  };
+  const done = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
   };
   const clear = () => {
     setHour("");
     setMinute("");
     commit("", "", pm);
-    hourRef.current?.focus();
+    done();
   };
 
-  const partProps = {
-    type: "text",
-    inputMode: "numeric" as const,
-    autoComplete: "off",
-    maxLength: 2,
-    placeholder: "--",
-    className: "time12-part",
-  };
+  const has = hour !== "";
+  const shown = has ? `${hour}:${minute || "00"} ${pm ? "PM" : "AM"}` : "Select time";
   return (
-    <div className={cx("time12", compact && "time12-compact", className)} role="group" aria-label={label}>
-      <div className="input time12-box" onClick={(e) => e.target === e.currentTarget && hourRef.current?.focus()}>
-        <input
-          {...partProps}
-          ref={hourRef}
-          id={id}
-          value={hour}
-          aria-label={`${label}, hour`}
-          aria-invalid={invalid || undefined}
-          onChange={(e) => onHour(e.target.value)}
-          onBlur={(e) => {
-            if (!hour) return;
-            setHour(String(Number(hour)));
-            // Leaving with only an hour typed means on the hour: show the :00 that was saved.
-            if (minute === "" && e.relatedTarget !== minuteRef.current) setMinute("00");
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-              e.preventDefault();
-              step("h", e.key === "ArrowUp" ? 1 : -1);
-            }
-          }}
-        />
-        <span aria-hidden className="text-soft">
-          :
-        </span>
-        <input
-          {...partProps}
-          ref={minuteRef}
-          value={minute}
-          aria-label={`${label}, minutes`}
-          onChange={(e) => onMinute(e.target.value)}
-          onBlur={() => minute.length === 1 && setMinute(minute.padStart(2, "0"))}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-              e.preventDefault();
-              step("m", e.key === "ArrowUp" ? 1 : -1);
-            } else if (e.key === "Backspace" && minute === "") {
-              e.preventDefault();
-              hourRef.current?.focus();
-            }
-          }}
-        />
-      </div>
-      <Segmented
-        value={pm ? "PM" : "AM"}
-        onChange={(v) => {
-          setPm(v === "PM");
-          commit(hour, minute, v === "PM");
+    <div className={cx("time-field", className)}>
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        className={cx("input select-trigger time-trigger", compact && "select-compact")}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${label}: ${has ? shown : "not set"}`}
+        aria-invalid={invalid || undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+          }
         }}
-        ariaLabel={`${label}, AM or PM`}
-        options={[
-          { value: "AM", label: "AM" },
-          { value: "PM", label: "PM" },
-        ]}
-      />
-      {clearable && (hour || minute) && (
-        <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Clear ${label.toLowerCase()}`} onClick={clear}>
+      >
+        <Clock size={16} className="flex-none opacity-70" />
+        <span className={cx("flex-1 truncate tabular-nums", !has && "text-soft")}>{shown}</span>
+        <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-300", open && "rotate-180")} />
+      </button>
+      {clearable && has && (
+        <button type="button" className="btn btn-ghost btn-icon btn-sm flex-none" aria-label={`Clear ${label.toLowerCase()}`} onClick={clear}>
           <X size={16} />
         </button>
       )}
+      <Popover anchor={triggerRef} open={open} onClose={() => setOpen(false)} width={272} label={`Choose ${label.toLowerCase()}`}>
+        <div
+          className="time-picker"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.target as HTMLElement).getAttribute("role") === "listbox") {
+              e.preventDefault();
+              done();
+            }
+          }}
+        >
+          <div className="time-picker-cols">
+            <TimeColumn label="Hour" options={HOUR_OPTIONS} value={hour} onPick={pickHour} colRef={hourColRef} />
+            <TimeColumn label="Minute" options={MINUTE_OPTIONS} value={minute} onPick={pickMinute} />
+            <TimeColumn label="AM / PM" options={HALF_OPTIONS} value={pm ? "PM" : "AM"} onPick={pickHalf} />
+          </div>
+          <div className="time-picker-foot">
+            <span className="text-soft min-w-0 flex-1 truncate text-sm tabular-nums" aria-live="polite">
+              {has ? shown : "Pick an hour"}
+            </span>
+            {clearable && has && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={clear}>
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={done}
+              onKeyDown={(e) => {
+                // Tab past the last control returns to the field instead of leaving the form.
+                if (e.key === "Tab" && !e.shiftKey) {
+                  e.preventDefault();
+                  done();
+                }
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      </Popover>
     </div>
   );
 }

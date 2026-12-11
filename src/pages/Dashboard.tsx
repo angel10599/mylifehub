@@ -402,7 +402,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
           >
             {[
               { to: "/tasks", icon: ListTodo, value: tasksToday.length, label: tasksToday.length === 1 ? "Task" : "Tasks", full: tasksToday.length === 1 ? "1 task left today" : `${tasksToday.length} tasks left today` },
-              { to: "/calendar", icon: CalendarDays, value: eventsTodayList.length, label: eventsTodayList.length === 1 ? "Event" : "Events", full: eventsTodayList.length === 1 ? "1 event today" : `${eventsTodayList.length} events today` },
+              { to: "/tasks?tab=today", icon: CalendarDays, value: eventsTodayList.length, label: eventsTodayList.length === 1 ? "Event" : "Events", full: eventsTodayList.length === 1 ? "1 event today" : `${eventsTodayList.length} events today` },
               { to: "/money?tab=bills", icon: ReceiptText, value: billsSoon, label: billsSoon === 1 ? "Bill" : "Bills", full: billsSoon === 1 ? "1 bill this week" : `${billsSoon} bills this week` },
             ].map((x) => (
               <Link
@@ -698,10 +698,6 @@ function WeekPreview() {
       const e = s.events.find((x) => x.id === it.refId);
       if (e) return edit("event", { item: e });
     }
-    if (it.kind === "reminder") {
-      const r = s.reminders.find((x) => x.id === it.refId);
-      if (r) return edit("reminder", { item: r });
-    }
     if (it.kind === "bill") {
       const b = s.bills.find((x) => x.id === it.refId);
       if (b) return edit("bill", { item: b });
@@ -721,7 +717,7 @@ function WeekPreview() {
     <Panel
       title="This week"
       subtitle={day ? formatDate(day, { weekday: "long", month: "short", day: "numeric" }) : `${list.length} upcoming`}
-      action={<SeeAll to={day ? `/calendar?date=${day}` : "/tasks"} label={day ? "Open day" : "See all"} />}
+      action={<SeeAll to={day && day > today ? "/tasks?tab=upcoming" : "/tasks"} label="See all" />}
     >
       <div ref={ribbonRef} className="home-day-track mb-3" role="group" aria-label="Pick a day">
         {thumb && <span className="home-day-thumb" style={{ left: thumb.left, width: thumb.width }} aria-hidden />}

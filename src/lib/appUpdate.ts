@@ -15,6 +15,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { flushCloudSync } from "../data/store";
+import { keepPageOnNextLoad } from "./landing";
 import { refreshServiceWorker } from "./serviceWorker";
 
 export const BUILD_META_NAME = "mylifehub-build";
@@ -224,6 +225,8 @@ export function reloadMyLifeHub(): void {
     reloadAttempt = { target: latest, attempts, at: Date.now() };
     writeSession(RELOAD_KEY, JSON.stringify(reloadAttempt));
   }
+  // The person pressed Reload while using a page: come back on that page, not Home
+  keepPageOnNextLoad();
   window.location.reload();
 }
 

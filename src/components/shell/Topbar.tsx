@@ -19,7 +19,6 @@ import {
   ReceiptText,
   Search,
   Settings,
-  Sparkles,
   Target,
   Trash,
   UserRound,
@@ -70,9 +69,8 @@ export const QUICK_GROUPS: { label: string; items: QuickAction[] }[] = [
   {
     label: "Your day",
     items: [
-      { id: "task", kind: "task", label: "Task", icon: ListTodo, hint: "Something to do" },
-      { id: "event", kind: "event", label: "Event", icon: CalendarDays, hint: "Goes on your calendar" },
-      { id: "reminder", kind: "reminder", label: "Reminder", icon: BellRing, hint: "A heads-up before a date" },
+      { id: "task", kind: "task", label: "Task", icon: ListTodo, hint: "To-dos, dates and alarms" },
+      { id: "event", kind: "event", label: "Event", icon: CalendarDays, hint: "Something happening at a time" },
     ],
   },
   {
@@ -272,7 +270,7 @@ function CaptureRow({ count, at, onOpen }: { count: number; at: string; onOpen: 
             {timeAgo(at)}
           </time>
         </span>
-        <span className="text-soft mt-0.5 block text-[0.8rem] leading-snug">Sort them into tasks, reminders or notes.</span>
+        <span className="text-soft mt-0.5 block text-[0.8rem] leading-snug">Sort them into tasks, events or notes.</span>
       </button>
     </li>
   );
@@ -281,7 +279,7 @@ function CaptureRow({ count, at, onOpen }: { count: number; at: string; onOpen: 
 const EMPTY: Record<BellTab, { title: string; body: string }> = {
   all: { title: "Nothing here", body: "Reminders, due bills, milestones and brain-dump notes show up here." },
   messages: { title: "No messages", body: "Savings milestones, wishlist dates and brain-dump notes show up here." },
-  reminders: { title: "No reminders", body: "Reminders, due bills, tasks and events show up here." },
+  reminders: { title: "No reminders", body: "Due tasks, bills and events show up here." },
 };
 
 function NotificationCenter() {
@@ -472,12 +470,10 @@ function AccountMenu() {
   // After the menu has closed, so the panel that opens next gets the focus.
   const afterClose = (fn: () => void) => () => window.setTimeout(fn, 80);
 
-  // The bottom bar on phones has Home, Calendar, Tasks and Money; everything else is here.
+  // The bottom bar on phones has the five pages; the rest is here.
   const phonePages: AccountItem[] = phone
     ? [
         { id: "profile", label: "Profile", hint: "Name, currency, budget", icon: UserRound, onSelect: () => nav("/settings?section=general") },
-        { id: "plans", label: "Plans", hint: "Goals, savings, wishlist", icon: Sparkles, onSelect: () => nav("/plans") },
-        { id: "journal", label: "Journal", hint: "Entries and notes", icon: NotebookPen, onSelect: () => nav("/journal") },
         { id: "capture", label: "Quick capture", icon: Lightbulb, count: s.captures.length, onSelect: afterClose(capture.open) },
         { id: "notifications", label: "Notifications", icon: Bell, count: unread.length, onSelect: afterClose(() => window.dispatchEvent(new Event(OPEN_NOTIFICATIONS))) },
       ]

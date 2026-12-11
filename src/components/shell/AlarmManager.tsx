@@ -26,6 +26,7 @@ import {
   type MissedAlarmItem,
 } from "../../data/alarms";
 import { PRIORITY } from "../../data/meta";
+import { reminderTaskId } from "../../data/reminderMigration";
 import {
   patch,
   payBill,
@@ -309,8 +310,9 @@ export function AlarmManager() {
       const item = s.bills.find((x) => x.id === refId);
       if (item) return edit("bill", { item });
     } else if (kind === "reminder") {
-      const item = s.reminders.find((x) => x.id === refId);
-      if (item) return edit("reminder", { item });
+      // Reminders are tasks now: open the task it became
+      const item = s.tasks.find((x) => x.id === reminderTaskId(refId));
+      if (item) return edit("task", { item });
     }
     nav(link);
   };
