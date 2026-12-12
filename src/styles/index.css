@@ -1512,6 +1512,41 @@ img {
   --mnav-h: 64px;
 }
 
+/*
+ * The one-time "Install MyLifeHub" notice (InstallApp.tsx) floats over the page. While it shows,
+ * <html> carries data-install-notice and --install-notice-h (the notice's height), and the page keeps
+ * that room free, so the notice never covers a button, card or field:
+ * - wider screens (notice at the bottom): extra space after the content, so the last items scroll
+ *   clear of it; keyboard focus and scrolling stop above it; toasts rise above it.
+ * - phones (notice at the top): the top bar and the page start below it.
+ */
+:root {
+  --install-notice-top: 0px;
+}
+@media (min-width: 768px) {
+  html[data-install-notice] {
+    scroll-padding-bottom: calc(var(--install-notice-h) + 32px);
+  }
+  html[data-install-notice] .content {
+    padding-bottom: calc(76px + var(--install-notice-h));
+  }
+  html[data-install-notice] .toast-region {
+    bottom: calc(28px + var(--install-notice-h));
+  }
+}
+@media (max-width: 767px) {
+  html[data-install-notice] {
+    --install-notice-top: calc(env(safe-area-inset-top) + 0.75rem + var(--install-notice-h));
+    scroll-padding-top: var(--install-notice-top);
+  }
+  html[data-install-notice] .main {
+    padding-top: var(--install-notice-top);
+  }
+  html[data-install-notice] .topbar {
+    top: var(--install-notice-top);
+  }
+}
+
 .mnav-item {
   position: relative;
   min-width: 0;
@@ -2089,6 +2124,27 @@ img {
   background: linear-gradient(165deg, color-mix(in srgb, var(--mood) 22%, var(--c-glass)), color-mix(in srgb, var(--mood) 12%, var(--c-glass)));
   border-color: color-mix(in srgb, var(--mood) 30%, transparent);
 }
+/* Journal entry preview: See more / See less is a clear, finger-sized control in the app's primary
+   color, mixed with the text color so it reads at 4.5:1 or better on every mood's pastel card. */
+.journal-toggle {
+  color: color-mix(in srgb, var(--c-primary) 50%, var(--c-text));
+  gap: 0.25rem;
+  min-height: 32px;
+  margin-top: 0.35rem;
+  margin-left: -0.5rem;
+  padding: 0 0.5rem;
+  border-radius: var(--r-xs);
+  font-size: 0.86rem;
+  text-underline-offset: 3px;
+}
+.journal-toggle:hover,
+.journal-toggle:focus-visible {
+  background: color-mix(in srgb, var(--c-primary) 10%, transparent);
+}
+.journal-toggle:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 1px;
+}
 /* The picked mood in the journal form shows the color the entry will get */
 .mood-choice.is-picked {
   background: var(--mood);
@@ -2255,6 +2311,36 @@ img {
   background: color-mix(in srgb, var(--c-primary) 85%, var(--c-text));
 }
 
+/* ───────────────────────── Tasks page events (pages/Tasks.tsx) ─────────────────────────
+   An event row leads with a small calendar block in its category's color, so events read apart from tasks' checkboxes. */
+.event-date {
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-content: center;
+  width: 2.6rem;
+  min-height: 2.75rem;
+  padding: 0.2rem 0;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--tag) 16%, var(--c-glass));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag) 30%, transparent);
+  color: color-mix(in srgb, var(--tag) 55%, var(--c-text));
+  line-height: 1.05;
+}
+.event-date-mon {
+  font-size: 0.64rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.event-date-day {
+  font-size: 1.12rem;
+  font-weight: 650;
+}
+.event-row.is-past {
+  opacity: 0.72;
+}
+
 /* ───────────────────────── Plans page (pages/PlansPage.tsx, sections/PlanParts.tsx) ─────────────────────────
    Layout only: cards are the app's .glass surfaces with .h-card titles, .tag chips and the standard buttons. */
 .plan-grid {
@@ -2339,25 +2425,34 @@ img {
 .plan-card.is-linked .plan-over :is(a, button, input, select, textarea, [role="button"]) {
   pointer-events: auto;
 }
-/* The dashed "add" card that ends each section, in the app's dashed-box style */
-.plan-add-card {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 112px;
-  border-radius: var(--r);
-  border: 1px dashed var(--line-strong);
-  background: color-mix(in srgb, var(--c-glass) 30%, transparent);
-  color: var(--c-muted);
-  font-size: 0.93rem;
-  font-weight: 500;
-  transition: background-color var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+/* The overview's preview of a section's latest items: at most two columns, so two cards share the row evenly and one keeps its usual width */
+.plan-grid.is-preview {
+  grid-template-columns: repeat(auto-fill, minmax(max(min(440px, 100%), calc((100% - 1rem) / 2)), 1fr));
 }
-.plan-add-card:hover {
-  background: color-mix(in srgb, var(--c-glass) 60%, transparent);
-  border-color: color-mix(in srgb, var(--c-primary) 45%, transparent);
-  color: var(--c-text);
+/* A section with nothing to show: one quiet line pointing at the header's add button, not a card */
+.plan-empty {
+  padding: 0.85rem 1rem;
+  border-radius: var(--r-md);
+}
+/* Phones: the three add buttons share the full width — one row of three when they fit, otherwise rows that fill it */
+@media (max-width: 520px) {
+  .plans-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+    width: 100%;
+    gap: 0.5rem;
+  }
+  .plans-actions > .btn {
+    justify-content: center;
+    gap: 0.35rem;
+    padding-inline: 0.5rem;
+  }
+}
+/* Too narrow for three in a row: two, then the third across the full width */
+@media (max-width: 359px) {
+  .plans-actions > .btn:last-child {
+    grid-column: 1 / -1;
+  }
 }
 @media (min-width: 40rem) {
   .plans-sort {

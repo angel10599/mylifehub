@@ -1,7 +1,7 @@
-import { ArrowLeft, Heart, PiggyBank, Plus, Target, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Heart, PiggyBank, Target, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { IconBadge } from "../components/ui/Misc";
+import { IconBadge, SeeAll } from "../components/ui/Misc";
 import { cx } from "../lib/format";
 
 /**
@@ -11,13 +11,17 @@ import { cx } from "../lib/format";
  */
 export type PlanKind = "goal" | "jar" | "wish";
 
-export const PLAN_KIND: Record<PlanKind, { title: string; add: string; icon: LucideIcon; none: string }> = {
-  goal: { title: "Goals", add: "New goal", icon: Target, none: "No goals match these filters." },
-  jar: { title: "Savings jars", add: "New jar", icon: PiggyBank, none: "No savings jars match these filters." },
-  wish: { title: "Wishlist", add: "Add wish", icon: Heart, none: "No wishes match these filters." },
+/** `type`: the section's own list, /plans?type=… ("See all"). `empty`: shown when there's nothing in it yet; it points at the header's add button. */
+export const PLAN_KIND: Record<PlanKind, { title: string; add: string; type: string; icon: LucideIcon; none: string; empty: string }> = {
+  goal: { title: "Goals", add: "New goal", type: "goals", icon: Target, none: "No goals match these filters.", empty: "No goals yet. Use New goal at the top to add one." },
+  jar: { title: "Savings jars", add: "New jar", type: "savings", icon: PiggyBank, none: "No savings jars match these filters.", empty: "No savings jars yet. Use New jar at the top to start one." },
+  wish: { title: "Wishlist", add: "Add wish", type: "wishlist", icon: Heart, none: "No wishes match these filters.", empty: "Your wishlist is empty. Use Add wish at the top to save something." },
 };
 
-/** A section: icon, title and a short summary, then its cards. `back` links to the full page when one section is shown alone. */
+/**
+ * A section: icon, title and a short summary, then its cards. On the overview it ends with "See all", which opens
+ * this section's full list; when the section is shown alone (`back`), that place holds the way back to all plans.
+ */
 export function PlanSection({ kind, summary, back, children }: { kind: PlanKind; summary: string; back?: boolean; children: ReactNode }) {
   const m = PLAN_KIND[kind];
   const headingId = `plan-section-${kind}`;
@@ -29,23 +33,16 @@ export function PlanSection({ kind, summary, back, children }: { kind: PlanKind;
           {m.title}
         </h2>
         <span className="plan-summary text-soft num text-sm font-medium">{summary}</span>
-        {back && (
+        {back ? (
           <Link to="/plans" className="btn btn-ghost btn-sm text-soft ml-auto">
             <ArrowLeft size={14} aria-hidden="true" /> All plans
           </Link>
+        ) : (
+          <SeeAll to={`/plans?type=${m.type}`} ariaLabel={`See all ${m.title.toLowerCase()}`} className="ml-auto" />
         )}
       </div>
       {children}
     </section>
-  );
-}
-
-/** The dashed card that ends every section's grid and opens the same form as the matching create action. */
-export function AddCard({ kind, onClick }: { kind: PlanKind; onClick: () => void }) {
-  return (
-    <button type="button" className="plan-add-card" onClick={onClick}>
-      <Plus size={16} aria-hidden="true" /> {PLAN_KIND[kind].add}
-    </button>
   );
 }
 

@@ -208,7 +208,7 @@ export function upcomingItems(s: AppState, today = todayISO(), days = 30): Upcom
   });
   s.events.forEach((e) => {
     if (inRange(e.date))
-      items.push({ id: "e" + e.id, refId: e.id, kind: "event", title: e.title, date: e.date, time: e.allDay ? undefined : e.startTime, detail: e.location, link: "/tasks?tab=upcoming", category: e.category });
+      items.push({ id: "e" + e.id, refId: e.id, kind: "event", title: e.title, date: e.date, time: e.allDay ? undefined : e.startTime, detail: e.location, link: `/tasks?type=events&focus=${e.id}`, category: e.category });
   });
   s.reminders.forEach((r) => {
     if (!r.done && inRange(r.date))
@@ -287,7 +287,8 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
         title: `${n === 0 ? "Today" : "Tomorrow"}: ${e.title}`,
         body: e.allDay ? "All day" + (e.location ? ` · ${e.location}` : "") : `${formatTime(e.startTime)}${e.location ? ` · ${e.location}` : ""}`,
         at: at(n === 0 ? today : addDays(today, 0), "06:30"),
-        link: "/tasks?tab=upcoming",
+        // Opens this event itself (not just a list filtered to it)
+        link: `/tasks?type=events&event=${e.id}`,
       });
   });
 

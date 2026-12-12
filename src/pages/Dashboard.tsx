@@ -27,7 +27,7 @@ import { Flower, MoodFace, Sparkle } from "../components/illustrations/Shapes";
 import { Checkbox } from "../components/ui/Controls";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { RESET_LAYOUT_QUESTION } from "../components/ui/confirmations";
-import { EmptyState, IconBadge, SoftImage, Tag } from "../components/ui/Misc";
+import { EmptyState, IconBadge, SeeAll, SoftImage, Tag } from "../components/ui/Misc";
 import { Jar, ProgressBar, ProgressRing } from "../components/ui/Progress";
 import { Countdown, WishArt } from "../components/widgets/shared";
 import { agendaItems, type AgendaItem } from "../data/agenda";
@@ -145,14 +145,6 @@ function Panel({
       )}
       {children}
     </section>
-  );
-}
-
-function SeeAll({ to, label = "See all" }: { to: string; label?: string }) {
-  return (
-    <Link to={to} className="btn btn-ghost btn-sm text-soft group -mr-1.5 flex-none">
-      {label} <ArrowRight size={14} className="transition-transform duration-200 group-hover:translate-x-0.5" />
-    </Link>
   );
 }
 

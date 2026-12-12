@@ -484,7 +484,7 @@ export function AppearanceSettings() {
       </div>
 
       {(dirty || peek) && (
-        <div className="glass-strong sticky top-[86px] z-10 mb-4 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] px-4 py-3 max-md:top-[72px]">
+        <div className="glass-strong sticky top-[86px] z-10 mb-4 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] px-4 py-3 max-md:top-[calc(72px+var(--install-notice-top))]">
           <Eye size={18} className="text-primary flex-none" />
           <p className="min-w-0 flex-1 text-sm">
             {peek ? (

@@ -1,5 +1,5 @@
 import { CircleCheck, Download, Smartphone } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useUpdateState } from "../../lib/appUpdate";
 import {
   installOffered,
@@ -132,15 +132,39 @@ export function useInstallMyLifeHub() {
 }
 
 /**
+ * While the notice is on screen, the page keeps room for it, so it never covers content: this marks
+ * <html data-install-notice> and keeps --install-notice-h at the notice's height (it changes when the
+ * text wraps). index.css turns that into space at the bottom of the page on wider screens and above
+ * the top bar on phones. Removed again as soon as the notice goes.
+ */
+function useRoomForNotice(box: HTMLElement | null) {
+  useLayoutEffect(() => {
+    if (!box) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--install-notice-h", `${Math.ceil(box.getBoundingClientRect().height)}px`);
+    measure();
+    root.setAttribute("data-install-notice", "");
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    ro?.observe(box);
+    return () => {
+      ro?.disconnect();
+      root.removeAttribute("data-install-notice");
+      root.style.removeProperty("--install-notice-h");
+    };
+  }, [box]);
+}
+
+/**
  * A one-time, dismissible suggestion to install MyLifeHub, after a little while in the app. It
  * appears at most once per browser (never again after "Not now", and never inside the installed
- * app), and stays out of the way of the update notice.
+ * app), and stays out of the way of the update notice. While it shows, the page makes room for it.
  */
 export function InstallNotice() {
   const { state, install, dialog } = useInstallMyLifeHub();
   const { showNotice: updateShowing } = useUpdateState();
   const [eligible] = useState(() => !installSuggested());
   const [visible, setVisible] = useState(false);
+  const [box, setBox] = useState<HTMLElement | null>(null);
   const wanted = eligible && shouldSuggestInstall(state, false);
 
   useEffect(() => {
@@ -153,6 +177,7 @@ export function InstallNotice() {
   }, [wanted, visible]);
 
   const show = visible && !state.standalone && !state.installedHere && !updateShowing;
+  useRoomForNotice(show ? box : null);
   return (
     <>
       {show && (
@@ -162,6 +187,7 @@ export function InstallNotice() {
           aria-live="polite"
         >
           <section
+            ref={setBox}
             className="glass-strong pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-[var(--r-md)] p-4 shadow-lg"
             style={{ background: "color-mix(in srgb, var(--c-glass) 94%, var(--c-bg2))" }}
             aria-labelledby="install-notice-title"
