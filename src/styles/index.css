@@ -1181,6 +1181,19 @@ img {
     cursor: not-allowed;
     background: transparent;
   }
+  /* Headed groups inside a dropdown list (Select options with a `group`) */
+  .menu-item + .menu-group,
+  .menu-group + .menu-group {
+    margin-top: 0.3rem;
+    padding-top: 0.3rem;
+    border-top: 1px solid var(--line);
+  }
+  .menu-group-label {
+    padding: 0.35rem 0.7rem 0.2rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--c-muted);
+  }
 
   /* Tooltip via data-tip; shown on hover/focus */
   [data-tip] {
@@ -2210,10 +2223,22 @@ img {
     0 6px 16px -10px var(--shadow-color),
     inset 0 0 0 1px color-mix(in srgb, var(--c-primary) 28%, transparent);
 }
+/* Phones: the equal tabs (Money's three) stay side by side and fully visible; a long label
+   ("Spending & Budget") wraps onto two lines instead of pushing the last tab off screen. */
 @media (max-width: 720px) {
   .ptabs-equal {
-    grid-template-columns: repeat(var(--ptabs-cols, 4), minmax(max-content, 1fr));
-    overflow-x: auto;
+    gap: 0.4rem;
+  }
+  .ptabs-equal .ptab {
+    gap: 0.4rem;
+    padding: 0.3rem 0.45rem;
+    font-size: 0.86rem;
+    line-height: 1.15;
+    white-space: normal;
+    text-align: center;
+  }
+  .ptabs-equal .ptab > svg {
+    flex: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

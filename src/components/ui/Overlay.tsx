@@ -1,5 +1,6 @@
 import { Check, ChevronDown, X, type LucideIcon } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -348,6 +349,17 @@ export function Menu({
 /* Select (custom listbox)                                             */
 /* ------------------------------------------------------------------ */
 
+/** Splits options into runs of the same group, keeping each option's index in the full list. */
+function groupRuns<T extends string>(options: Option<T>[]) {
+  const runs: { group?: string; items: { o: Option<T>; i: number }[] }[] = [];
+  options.forEach((o, i) => {
+    const last = runs[runs.length - 1];
+    if (last && last.group === o.group) last.items.push({ o, i });
+    else runs.push({ group: o.group, items: [{ o, i }] });
+  });
+  return runs;
+}
+
 export interface Option<T extends string> {
   value: T;
   label: string;
@@ -356,12 +368,15 @@ export interface Option<T extends string> {
   hint?: string;
   count?: number;
   disabled?: boolean;
+  /** Heading the option is listed under. Options of one group must be next to each other. */
+  group?: string;
 }
 
 /**
  * The one dropdown used across MyLifeHub. Wording, sizing and layout rules live in
  * src/data/options.ts. Default size matches form inputs; `compact` is the toolbar and
  * filter size. `icon` marks the trigger (e.g. SORT_ICON) when the chosen option has none.
+ * Options with a `group` are listed under that group's heading.
  */
 export function Select<T extends string>({
   value,
@@ -483,31 +498,43 @@ export function Select<T extends string>({
           className="max-h-[inherit] overflow-y-auto p-1.5 outline-none"
           style={{ maxHeight: 300, scrollbarWidth: "thin" }}
         >
-          {options.map((o, i) => (
-            <div
-              key={o.value}
-              id={`${listId}-${i}`}
-              data-index={i}
-              role="option"
-              aria-selected={o.value === value}
-              aria-disabled={o.disabled || undefined}
-              data-active={i === active}
-              className={cx("menu-item", !o.disabled && "cursor-pointer")}
-              onMouseEnter={() => !o.disabled && setActive(i)}
-              onClick={() => !o.disabled && choose(o.value)}
-            >
-              {o.color && <span className="dot" style={{ ["--tag" as string]: o.color }} />}
-              {o.icon && <o.icon size={16} className="flex-none opacity-75" />}
-              <span className="min-w-0 flex-1 leading-snug">
-                {o.label}
-                {o.hint && <span className="text-soft block text-xs font-normal">{o.hint}</span>}
-              </span>
-              {o.count !== undefined && <span className="num text-soft flex-none text-xs font-medium">{o.count}</span>}
-              <span className="grid w-[15px] flex-none place-items-center" aria-hidden={o.value !== value}>
-                {o.value === value && <Check size={15} className="text-primary" />}
-              </span>
-            </div>
-          ))}
+          {groupRuns(options).map((run) => {
+            const items = run.items.map(({ o, i }) => (
+              <div
+                key={o.value}
+                id={`${listId}-${i}`}
+                data-index={i}
+                role="option"
+                aria-selected={o.value === value}
+                aria-disabled={o.disabled || undefined}
+                data-active={i === active}
+                className={cx("menu-item", !o.disabled && "cursor-pointer")}
+                onMouseEnter={() => !o.disabled && setActive(i)}
+                onClick={() => !o.disabled && choose(o.value)}
+              >
+                {o.color && <span className="dot" style={{ ["--tag" as string]: o.color }} />}
+                {o.icon && <o.icon size={16} className="flex-none opacity-75" />}
+                <span className="min-w-0 flex-1 leading-snug">
+                  {o.label}
+                  {o.hint && <span className="text-soft block text-xs font-normal">{o.hint}</span>}
+                </span>
+                {o.count !== undefined && <span className="num text-soft flex-none text-xs font-medium">{o.count}</span>}
+                <span className="grid w-[15px] flex-none place-items-center" aria-hidden={o.value !== value}>
+                  {o.value === value && <Check size={15} className="text-primary" />}
+                </span>
+              </div>
+            ));
+            const headingId = `${listId}-g${run.items[0].i}`;
+            if (!run.group) return <Fragment key={headingId}>{items}</Fragment>;
+            return (
+              <div key={headingId} role="group" aria-labelledby={headingId} className="menu-group">
+                <div id={headingId} role="presentation" className="menu-group-label">
+                  {run.group}
+                </div>
+                {items}
+              </div>
+            );
+          })}
         </div>
       </Popover>
     </>

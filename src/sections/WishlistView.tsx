@@ -1,17 +1,16 @@
-import { ArrowDownRight, Ellipsis, ExternalLink, Flag, Pencil, PiggyBank, Plus, RotateCcw, Search, ShoppingBag, Trash } from "lucide-react";
+import { ArrowDownRight, ExternalLink, PiggyBank, Plus, RotateCcw, Search, ShoppingBag } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { useWishPurchase } from "../components/forms/useWishPurchase";
 import { Heart } from "../components/illustrations/Shapes";
 import { Segmented } from "../components/ui/Controls";
-import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
-import { Menu, Select } from "../components/ui/Overlay";
+import { Select } from "../components/ui/Overlay";
 import { WishArt } from "../components/widgets/shared";
 import { PRIORITY, WISH_CATS } from "../data/meta";
-import { ACTION_LABEL, ALL_LABEL, PRIORITY_OPTIONS, PRIORITY_ORDER, SORT_ICON, SORT_LABEL, withAll, withCounts } from "../data/options";
+import { ALL_LABEL, PRIORITY_OPTIONS, SORT_ICON, SORT_LABEL, withAll, withCounts } from "../data/options";
 import { savingsProgress } from "../data/selectors";
-import { patch, remove, useAppState } from "../data/store";
+import { useAppState } from "../data/store";
 import type { Priority, WishCategory, WishItem } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, relativeDay, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
@@ -19,12 +18,10 @@ import { PlanCard } from "./PlanParts";
 
 type Sort = "date" | "priority" | "price-asc" | "price-desc" | "newest";
 
-/** A wish on the Plans page: photo, name + price + ⋯, category · note, priority, buy date + Bought it. Clicking the card opens its edit form. */
+/** A wish on the Plans page: photo, name + price, category · note, priority, buy date + Bought it. Clicking the card opens its edit form (priority and Delete live there). */
 export function WishCard({ w, i }: { w: WishItem; i: number }) {
   const s = useAppState();
   const edit = useEditor();
-  const confirm = useConfirm();
-  const toast = useToast();
   const { markPurchased, returnToWishlist } = useWishPurchase();
   const today = todayISO();
   const goal = w.savingsGoalId ? s.savings.find((g) => g.id === w.savingsGoalId) : undefined;
@@ -51,43 +48,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
           {w.name}
         </button>
       }
-      right={
-        <>
-          <span className="num flex-none pt-0.5 text-[1.05rem] font-semibold">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>
-          <Menu
-            label={`Actions for ${w.name}`}
-            trigger={(p) => (
-              <button {...p} type="button" className="btn btn-ghost btn-icon btn-sm -mt-1 -mr-1 flex-none">
-                <Ellipsis size={16} />
-              </button>
-            )}
-            items={[
-              { label: ACTION_LABEL.edit, icon: Pencil, onSelect: () => edit("wish", { item: w }) },
-              ...PRIORITY_ORDER
-                .filter((p) => p !== w.priority)
-                .map((p) => ({
-                  label: `Set ${PRIORITY[p].label.toLowerCase()} priority`,
-                  icon: Flag,
-                  onSelect: () => {
-                    patch("wishlist", w.id, { priority: p });
-                    toast({ title: `Priority set to ${PRIORITY[p].label.toLowerCase()}`, body: w.name });
-                  },
-                })),
-              {
-                label: ACTION_LABEL.delete,
-                icon: Trash,
-                danger: true,
-                onSelect: async () => {
-                  if (await confirm({ title: "Are you sure you want to remove this item from your wishlist?", body: `"${w.name}" will be taken off your wishlist.`, confirmLabel: "Remove Item" })) {
-                    remove("wishlist", w.id);
-                    toast({ title: "Deleted from wishlist", tone: "info" });
-                  }
-                },
-              },
-            ]}
-          />
-        </>
-      }
+      right={<span className="num flex-none pt-0.5 text-[1.05rem] font-semibold">{money(w.price, { decimals: !Number.isInteger(w.price) })}</span>}
       sub={<span title={sub}>{sub}</span>}
       row3={
         <div className="flex flex-wrap gap-1.5">
