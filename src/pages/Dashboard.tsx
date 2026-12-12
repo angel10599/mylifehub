@@ -394,7 +394,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
           >
             {[
               { to: "/tasks", icon: ListTodo, value: tasksToday.length, label: tasksToday.length === 1 ? "Task" : "Tasks", full: tasksToday.length === 1 ? "1 task left today" : `${tasksToday.length} tasks left today` },
-              { to: "/tasks?tab=today", icon: CalendarDays, value: eventsTodayList.length, label: eventsTodayList.length === 1 ? "Event" : "Events", full: eventsTodayList.length === 1 ? "1 event today" : `${eventsTodayList.length} events today` },
+              { to: "/tasks?type=events", icon: CalendarDays, value: eventsTodayList.length, label: eventsTodayList.length === 1 ? "Event" : "Events", full: eventsTodayList.length === 1 ? "1 event today" : `${eventsTodayList.length} events today` },
               { to: "/money?tab=bills", icon: ReceiptText, value: billsSoon, label: billsSoon === 1 ? "Bill" : "Bills", full: billsSoon === 1 ? "1 bill this week" : `${billsSoon} bills this week` },
             ].map((x) => (
               <Link
