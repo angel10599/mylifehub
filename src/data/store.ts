@@ -2859,7 +2859,7 @@ export function rescheduleScheduledItem(params: {
         bills = s.bills.map((x) => (x.id === refId ? { ...x, dueDate: newDate, dueTime: newTime ?? x.dueTime } : x));
       }
     } else if (kind === "reminder") {
-      link = "/tasks?tab=upcoming";
+      link = "/tasks?type=tasks&tab=upcoming";
       const r = s.reminders.find((x) => x.id === refId);
       if (r) {
         title = r.title;

@@ -291,7 +291,7 @@ try {
   st = await appState();
   const copies = st.tasks.filter((t) => t.title === "UI daily" && !t.completed);
   ok("exactly one open next occurrence, due tomorrow", copies.length === 1 && copies[0].dueDate === date.addDays(today, 1), copies.map((c) => c.dueDate).join(","));
-  await go("/tasks?tab=upcoming");
+  await go("/tasks?type=tasks&tab=upcoming");
   ok("Upcoming shows the next occurrence", await waitFor(`[...document.querySelectorAll('li')].some(li => li.innerText.includes('UI daily'))`, 10000));
   await shot("02b-tasks-upcoming");
 
