@@ -212,8 +212,21 @@ function JournalView() {
                     <h3 className="font-display mt-0.5 text-[1.3rem] leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100, "WONK" 1' }}>
                       {e.title}
                     </h3>
-                    <p className="measure mt-2 text-[0.95rem] leading-relaxed whitespace-pre-line">{e.body}</p>
                   </button>
+                  {/* A short preview (first paragraph, at most 3 lines); See more shows the whole saved entry. Clicking the text still opens it for editing. */}
+                  {e.body && (
+                    <div className="journal-body mt-2 cursor-pointer" onClick={() => edit("note", { item: e })}>
+                      <ExpandableText
+                        text={e.body}
+                        lines={3}
+                        firstParagraph
+                        moreLabel="See more"
+                        lessLabel="See less"
+                        className="measure text-[0.95rem] leading-relaxed"
+                        toggleClassName="journal-toggle"
+                      />
+                    </div>
+                  )}
                   {e.tags.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {e.tags.map((t) => (

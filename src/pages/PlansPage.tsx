@@ -1,4 +1,3 @@
-import { PiggyBank, Plus } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
@@ -9,10 +8,10 @@ import { ALL_LABEL, SORT_ICON, SORT_LABEL, metaOptions, withAll, withCounts } fr
 import { goalProgress, savingsProgress } from "../data/selectors";
 import { savedAmount, useAppState } from "../data/store";
 import type { Goal, GoalCategory, GoalStatus, SavingsGoal, WishCategory, WishItem } from "../data/types";
-import { compareDeadlines } from "../lib/date";
-import { money } from "../lib/format";
+import { compareDeadlines, fromISO, toISO, todayISO } from "../lib/date";
+import { cx, money } from "../lib/format";
 import { GoalCard } from "../sections/GoalsView";
-import { AddCard, PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
+import { PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
 import { HistoryModal, SavingsGoalCard } from "../sections/SavingsView";
 import { WishCard } from "../sections/WishlistView";
 
@@ -60,8 +59,50 @@ const WISH_AREA: Record<WishCategory, GoalCategory> = {
   other: "financial",
 };
 
-type PlanBase = { id: string; status: StatusKey; done: boolean; area: GoalCategory; targetDate?: string; progress: number; createdAt: string };
+/** How many of each kind the overview shows; "See all" opens the rest. */
+const PREVIEW_COUNT = 2;
+
+/** Milliseconds of an ISO time; 0 when it's missing or unreadable. */
+const msOf = (iso: string | undefined) => {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * When a plan last changed, as far as its record tells (goals, jars and wishes keep no edit time of their own): its
+ * creation time, or a later day of dated activity, counted at that day's end; future-dated activity doesn't count.
+ * `later`: a jar's contributions or a goal's milestones — dated the day the plan was made they may come from its create
+ * form, so they count from the next day on. `any`: always a change (a wish's purchase).
+ */
+function lastActivity(created: number, today: string, { later = [], any = [] }: { later?: (string | undefined)[]; any?: (string | undefined)[] }): number {
+  const createdDay = created ? toISO(new Date(created)) : "";
+  let at = created;
+  const count = (d: string | undefined, after: string) => {
+    if (!d || d <= after || d > today) return;
+    const endOfDay = fromISO(d).getTime() + 86_399_999;
+    if (!Number.isNaN(endOfDay)) at = Math.max(at, endOfDay);
+  };
+  later.forEach((d) => count(d, createdDay));
+  any.forEach((d) => count(d, ""));
+  return at;
+}
+
+type PlanBase = {
+  id: string;
+  status: StatusKey;
+  done: boolean;
+  area: GoalCategory;
+  targetDate?: string;
+  progress: number;
+  createdAt: string;
+  /** creation time and last activity in ms, for the overview's "latest first" (see lastActivity) */
+  created: number;
+  recent: number;
+};
 type PlanItem = (PlanBase & { kind: "goal"; goal: Goal }) | (PlanBase & { kind: "jar"; savings: SavingsGoal }) | (PlanBase & { kind: "wish"; wish: WishItem });
+
+/** Latest activity first, then newest created; ties go by id, so the order is the same on every device and after a reload. */
+const latestFirst = (a: PlanItem, b: PlanItem) => b.recent - a.recent || b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 const inView = (x: PlanItem, only: PlanKind | null) => !only || x.kind === only;
 const matchesStatus = (x: PlanItem, st: StatusFilter) => st === "all" || x.status === st;
@@ -103,9 +144,12 @@ export default function PlansPage() {
     [only],
   );
 
+  const today = todayISO();
   const allItems = useMemo<PlanItem[]>(
     () => [
       ...s.goals.map((g) => ({
+        created: msOf(g.createdAt),
+        recent: lastActivity(msOf(g.createdAt), today, { later: g.milestones.map((x) => x.doneOn) }),
         id: g.id,
         kind: "goal" as const,
         status: `goal:${g.status}` as StatusKey,
@@ -117,6 +161,8 @@ export default function PlansPage() {
         goal: g,
       })),
       ...s.savings.map((g) => ({
+        created: msOf(g.createdAt),
+        recent: lastActivity(msOf(g.createdAt), today, { later: g.history.map((e) => e.date) }),
         id: g.id,
         kind: "jar" as const,
         status: (g.achieved ? "jar:reached" : "jar:saving") as StatusKey,
@@ -128,6 +174,8 @@ export default function PlansPage() {
         savings: g,
       })),
       ...s.wishlist.map((w) => ({
+        created: msOf(w.createdAt),
+        recent: lastActivity(msOf(w.createdAt), today, { any: [w.purchased ? w.purchasedOn : undefined] }),
         id: w.id,
         kind: "wish" as const,
         status: (w.purchased ? "wish:bought" : "wish:wanted") as StatusKey,
@@ -139,7 +187,7 @@ export default function PlansPage() {
         wish: w,
       })),
     ],
-    [s.goals, s.savings, s.wishlist],
+    [s.goals, s.savings, s.wishlist, today],
   );
 
   // Filters apply inside every section; the sort orders items within a section (finished ones last).
@@ -198,17 +246,16 @@ export default function PlansPage() {
     <div>
       <PageHeader
         title="Plans"
-        subtitle={`${plural(filtered.length, "plan", "plans")} shown`}
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => edit("savings")}>
-              <PiggyBank size={16} aria-hidden="true" /> New jar
+        subtitle={only ? `${plural(filtered.length, "plan", "plans")} shown` : `${plural(filtered.length, "plan", "plans")}${hasFilters ? (filtered.length === 1 ? " matches these filters" : " match these filters") : ""}`}
+        actionsClassName="plans-actions"
+        actions={SECTION_ORDER.map((kind) => {
+          const m = PLAN_KIND[kind];
+          return (
+            <button key={kind} type="button" className={cx("btn", kind === "goal" && "btn-primary")} onClick={create[kind]}>
+              <m.icon size={16} aria-hidden="true" /> {m.add}
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => edit("goal")}>
-              <Plus size={16} aria-hidden="true" /> New goal
-            </button>
-          </>
-        }
+          );
+        })}
       />
 
       <section className="glass-soft mb-6 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] p-3.5" aria-label="Plan filters">
@@ -230,32 +277,38 @@ export default function PlansPage() {
             Reset filters
           </button>
         )}
-        <div className="filter-select plans-sort">
-          <Select<PlanSort>
-            compact
-            icon={SORT_ICON}
-            value={sort}
-            onChange={setSort}
-            ariaLabel="Sort by"
-            options={[
-              { value: "deadline", label: SORT_LABEL.target },
-              { value: "progress", label: SORT_LABEL.progress },
-              { value: "newest", label: SORT_LABEL.newest },
-            ]}
-          />
-        </div>
+        {/* The overview always shows each section's latest items; sorting applies to a section's full list */}
+        {only && (
+          <div className="filter-select plans-sort">
+            <Select<PlanSort>
+              compact
+              icon={SORT_ICON}
+              value={sort}
+              onChange={setSort}
+              ariaLabel="Sort by"
+              options={[
+                { value: "deadline", label: SORT_LABEL.target },
+                { value: "progress", label: SORT_LABEL.progress },
+                { value: "newest", label: SORT_LABEL.newest },
+              ]}
+            />
+          </div>
+        )}
       </section>
 
       <div className="grid gap-8">
         {sections.map((kind) => {
           const items = filtered.filter((x) => x.kind === kind);
+          // The overview previews the latest few; the full list keeps the chosen sort.
+          const shown = only ? items : [...items].sort(latestFirst).slice(0, PREVIEW_COUNT);
+          const hasAny = allItems.some((x) => x.kind === kind);
           return (
             <PlanSection key={kind} kind={kind} summary={summary[kind]} back={!!only}>
-              {items.length === 0 && hasFilters && <p className="text-soft mb-3 text-sm">{PLAN_KIND[kind].none}</p>}
-              <div className="plan-grid stagger">
-                {items.map((item, i) => renderCard(item, i))}
-                <AddCard kind={kind} onClick={create[kind]} />
-              </div>
+              {shown.length === 0 ? (
+                <p className="plan-empty glass-soft text-soft text-sm">{hasAny ? PLAN_KIND[kind].none : PLAN_KIND[kind].empty}</p>
+              ) : (
+                <div className={cx("plan-grid stagger", !only && "is-preview")}>{shown.map((item, i) => renderCard(item, i))}</div>
+              )}
             </PlanSection>
           );
         })}

@@ -1,5 +1,6 @@
-import { ImagePlus, Link2, Trash, Upload, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowRight, ChevronDown, ImagePlus, Link2, Trash, Upload, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import {
   MAX_SINGLE_FILE_BYTES,
   canFitUpload,
@@ -39,7 +40,7 @@ export function EmptyState({ art = "cloud", title, body, action, compact }: { ar
   );
 }
 
-export function PageHeader({ title, subtitle, actions, art }: { title: string; subtitle?: ReactNode; actions?: ReactNode; art?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, actionsClassName, art }: { title: string; subtitle?: ReactNode; actions?: ReactNode; actionsClassName?: string; art?: ReactNode }) {
   return (
     <header className="relative mb-6 flex flex-wrap items-end justify-between gap-5 pt-2 sm:mb-7">
       <div className="relative min-w-0">
@@ -47,8 +48,17 @@ export function PageHeader({ title, subtitle, actions, art }: { title: string; s
         <h1 className="h-page relative">{title}</h1>
         {subtitle && <p className="text-soft mt-2 text-[0.96rem] leading-relaxed">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+      {actions && <div className={cx("flex flex-wrap items-center gap-2.5", actionsClassName)}>{actions}</div>}
     </header>
+  );
+}
+
+/** A panel's "See all" link to the full list. `ariaLabel` names what it lists when several are on one page (it should start with the visible label). */
+export function SeeAll({ to, label = "See all", ariaLabel, className }: { to: string; label?: string; ariaLabel?: string; className?: string }) {
+  return (
+    <Link to={to} aria-label={ariaLabel} className={cx("btn btn-ghost btn-sm text-soft group -mr-1.5 flex-none", className)}>
+      {label} <ArrowRight size={14} aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5" />
+    </Link>
   );
 }
 
@@ -307,11 +317,36 @@ const CLAMP_CLS: Record<1 | 2 | 3 | 6, string> = {
 /**
  * Displays complete short text or collapses long notes with an inline
  * "Show more / Show less" toggle without altering stored content.
+ *
+ * `firstParagraph`: the collapsed view shows only the text before the first blank line (still
+ * capped at `lines`), so a multi-paragraph entry previews its opening paragraph. Expanded, the full
+ * text shows with its line breaks and blank lines. `moreLabel` / `lessLabel` / `toggleClassName`
+ * restyle the toggle; without them it looks and reads as before.
  */
-export function ExpandableText({ text, lines = 2, className }: { text: string; lines?: 1 | 2 | 3 | 6; className?: string }) {
+export function ExpandableText({
+  text,
+  lines = 2,
+  className,
+  firstParagraph,
+  moreLabel = "Show more",
+  lessLabel = "Show less",
+  toggleClassName,
+}: {
+  text: string;
+  lines?: 1 | 2 | 3 | 6;
+  className?: string;
+  firstParagraph?: boolean;
+  moreLabel?: string;
+  lessLabel?: string;
+  toggleClassName?: string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
+  const id = useId();
+  const trimmed = text.trim();
+  const preview = firstParagraph ? trimmed.split(/\n[ \t]*\n/)[0] : text;
+  const hiddenParagraphs = firstParagraph && preview.length < trimmed.length;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -325,12 +360,12 @@ export function ExpandableText({ text, lines = 2, className }: { text: string; l
   }, [text, lines, expanded]);
 
   if (!text) return null;
-  const showToggle = expanded || overflows;
+  const showToggle = expanded || overflows || hiddenParagraphs;
 
   return (
     <div className="min-w-0">
-      <p ref={ref} className={cx("break-words whitespace-pre-line", !expanded && CLAMP_CLS[lines], className)}>
-        {text}
+      <p id={id} ref={ref} className={cx("break-words whitespace-pre-line", !expanded && CLAMP_CLS[lines], className)}>
+        {expanded ? text : preview}
       </p>
       {showToggle && (
         <button
@@ -340,9 +375,11 @@ export function ExpandableText({ text, lines = 2, className }: { text: string; l
             setExpanded((v) => !v);
           }}
           aria-expanded={expanded}
-          className="mt-1 inline-flex items-center text-[0.76rem] font-semibold text-primary hover:underline focus-visible:underline"
+          aria-controls={id}
+          className={cx("mt-1 inline-flex items-center text-[0.76rem] font-semibold text-primary hover:underline focus-visible:underline", toggleClassName)}
         >
-          {expanded ? "Show less" : "Show more"}
+          {expanded ? lessLabel : moreLabel}
+          {toggleClassName && <ChevronDown size={15} aria-hidden="true" className={cx("transition-transform duration-200", expanded && "rotate-180")} />}
         </button>
       )}
     </div>

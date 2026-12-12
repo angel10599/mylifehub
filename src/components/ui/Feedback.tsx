@@ -52,7 +52,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastCtx.Provider value={push}>
       {children}
       {createPortal(
-        <div className="pointer-events-none fixed right-4 bottom-4 z-[90] flex flex-col items-end gap-2 max-md:right-1/2 max-md:bottom-[calc(88px+env(safe-area-inset-bottom))] max-md:translate-x-1/2 max-md:items-center" aria-live="polite" role="status">
+        <div className="toast-region pointer-events-none fixed right-4 bottom-4 z-[90] flex flex-col items-end gap-2 max-md:right-1/2 max-md:bottom-[calc(88px+env(safe-area-inset-bottom))] max-md:translate-x-1/2 max-md:items-center" aria-live="polite" role="status">
           {items.map((t) => {
             const Icon = TONE_ICON[t.tone ?? "success"];
             return (

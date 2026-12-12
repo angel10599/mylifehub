@@ -82,6 +82,7 @@ export function repeatOptions<K extends keyof typeof REPEAT_LABEL>(values: reado
 
 export const SORT_LABEL = {
   due: "Due date",
+  date: "Date",
   target: "Target date",
   planned: "Planned date",
   progress: "Progress",

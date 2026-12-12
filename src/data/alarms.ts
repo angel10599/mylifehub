@@ -569,7 +569,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
       time: e.allDay ? undefined : e.startTime,
       hasClockTime: !e.allDay && !!e.startTime,
       config: resolveEventReminder(e, settings),
-      link: "/tasks?tab=upcoming",
+      link: `/tasks?type=events&event=${e.id}`,
     });
   }
 

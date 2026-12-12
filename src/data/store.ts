@@ -2845,7 +2845,7 @@ export function rescheduleScheduledItem(params: {
         }
       }
     } else if (kind === "event") {
-      link = "/tasks?tab=upcoming";
+      link = `/tasks?type=events&event=${refId}`;
       const e = s.events.find((x) => x.id === refId);
       if (e) {
         title = e.title;
