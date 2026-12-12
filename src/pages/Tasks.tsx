@@ -1,12 +1,10 @@
 import {
   AlarmClock,
-  ArrowRight,
   CalendarArrowUp,
   CalendarDays,
   Check,
   Copy,
   Ellipsis,
-  LayoutList,
   ListChecks,
   MapPin,
   Pencil,
@@ -40,8 +38,8 @@ import type { BillCategory, CalendarEvent, EventCategory, Task, TaskCategory, Wi
 import { addDays, compareDeadlines, formatDate, formatLong, formatTime, fromISO, relativeDay, todayISO } from "../lib/date";
 import { cx, money, uid } from "../lib/format";
 
-/** What the page lists (?type=): tasks and events together, or one of them. */
-const TYPES = ["all", "tasks", "events"] as const;
+/** What the page lists (?type=): tasks (the default, also for old ?type=all links) or events. */
+const TYPES = ["tasks", "events"] as const;
 type ShowType = (typeof TYPES)[number];
 
 /** Task statuses (?tab= when tasks are shown). */
@@ -55,24 +53,10 @@ type EventView = (typeof EVENT_VIEWS)[number];
 type Sort = "due" | "newest" | "alpha";
 type EventSort = "date" | "alpha";
 
-/** How many upcoming events the All tab shows above the tasks; the Events tab lists them all. */
-const ALL_TAB_EVENTS = 3;
-
 const REC_LABEL = { none: "", daily: "Daily", weekly: "Weekly", weekdays: "Weekdays", monthly: "Monthly", yearly: "Yearly" };
 
 const BILL_FREQ_LABEL: Record<string, string> = { once: "", weekly: "Weekly", monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly" };
 
-/** The task category an event counts under when the All tab filters by category. */
-const EVENT_TO_TASK_CAT: Record<EventCategory, TaskCategory> = {
-  personal: "personal",
-  work: "work",
-  school: "school",
-  appointment: "health",
-  family: "personal",
-  financial: "errands",
-  shopping: "errands",
-  other: "other",
-};
 const BILL_TO_TASK_CAT: Record<BillCategory, TaskCategory> = {
   electricity: "home",
   water: "home",
@@ -378,9 +362,9 @@ export default function Tasks() {
   const today = todayISO();
 
   const rawType = params.get("type") as ShowType | null;
-  const type: ShowType = rawType && TYPES.includes(rawType) ? rawType : "all";
+  const type: ShowType = rawType && TYPES.includes(rawType) ? rawType : "tasks";
   const rawTab = params.get("tab");
-  const view: View = type !== "events" && rawTab && VIEWS.includes(rawTab as View) ? (rawTab as View) : "today";
+  const view: View = type === "tasks" && rawTab && VIEWS.includes(rawTab as View) ? (rawTab as View) : "today";
   const evView: EventView = type === "events" && rawTab && EVENT_VIEWS.includes(rawTab as EventView) ? (rawTab as EventView) : "upcoming";
   const focus = params.get("focus");
 
@@ -390,7 +374,7 @@ export default function Tasks() {
       () => {
         const n = new URLSearchParams();
         const t = next.type ?? type;
-        if (t !== "all") n.set("type", t);
+        if (t !== "tasks") n.set("type", t);
         if (next.tab) n.set("tab", next.tab);
         if (next.focus) n.set("focus", next.focus);
         return n;
@@ -517,6 +501,8 @@ export default function Tasks() {
     () => ({
       today: unified.filter((e) => !e.completed && !!e.date && e.date <= today).length,
       upcoming: unified.filter((e) => !e.completed && !!e.date && e.date > today).length,
+      // Tab counts: open tasks due today or overdue (only tasks, same as Home's Tasks figure); upcoming events (only events)
+      tasksTab: unified.filter((e) => e.kind === "task" && !e.completed && !!e.date && e.date <= today).length,
       events: events.filter((e) => !e.past).length,
     }),
     [unified, events, today],
@@ -540,12 +526,9 @@ export default function Tasks() {
   const inRange = (e: EventEntry, v: EventView) => (v === "upcoming" ? !e.past : v === "past" ? e.past : true);
   const inEvCat = (e: EventEntry, c: EventCategory | "all") => c === "all" || e.ev.category === c;
   const inEvSearch = (e: EventEntry) => !qq || e.search.includes(qq);
-  // On the All tab the task category filter applies to events too, through the category they count under
-  const inAllTabEvents = (e: EventEntry, c: TaskCategory | "all") => !e.past && (c === "all" || EVENT_TO_TASK_CAT[e.ev.category] === c) && inEvSearch(e);
 
   const viewCount = (v: View) => unified.filter((e) => inView(e, v) && inCat(e, cat) && inSearch(e)).length;
-  const catCount = (c: TaskCategory | "all") =>
-    unified.filter((e) => inView(e, view) && inCat(e, c) && inSearch(e)).length + (type === "all" ? events.filter((e) => inAllTabEvents(e, c)).length : 0);
+  const catCount = (c: TaskCategory | "all") => unified.filter((e) => inView(e, view) && inCat(e, c) && inSearch(e)).length;
   const rangeCount = (v: EventView) => events.filter((e) => inRange(e, v) && inEvCat(e, evCat) && inEvSearch(e)).length;
   const evCatCount = (c: EventCategory | "all") => events.filter((e) => inRange(e, evView) && inEvCat(e, c) && inEvSearch(e)).length;
 
@@ -610,12 +593,6 @@ export default function Tasks() {
     return [...m.entries()];
   }, [eventList, evSort, today]);
 
-  // All tab: the next few events above the tasks
-  const allTabEvents = useMemo(
-    () => events.filter((e) => inAllTabEvents(e, cat)).sort((a, b) => eventChrono(a.ev, b.ev)),
-    [events, cat, qq],
-  );
-
   // A notification (or any link) can open one event: /tasks?type=events&event=<id>
   const openEventId = params.get("event");
   useEffect(() => {
@@ -635,13 +612,13 @@ export default function Tasks() {
     return () => window.clearTimeout(t);
   }, [focus, type]);
 
-  /** After a new task is saved: show it — on a tab and status that list it, with no filter hiding it. */
+  /** After a new task is saved: open the Tasks tab on a status that lists it, with no filter hiding it, and highlight it. */
   const revealTask = (t: Task) => {
     const fits = (v: View) => (v === "all" ? true : v === "today" ? !!t.dueDate && t.dueDate <= today : v === "upcoming" ? !!t.dueDate && t.dueDate > today : false);
-    const tab: View = type !== "events" && fits(view) ? view : !t.dueDate ? "all" : t.dueDate <= today ? "today" : "upcoming";
+    const tab: View = type === "tasks" && fits(view) ? view : !t.dueDate ? "all" : t.dueDate <= today ? "today" : "upcoming";
     setQ("");
     setCat("all");
-    setNav({ type: type === "events" ? "tasks" : type, tab, focus: t.id }, type !== "events");
+    setNav({ type: "tasks", tab, focus: t.id }, type === "tasks");
   };
   /** After a new event is saved: open the Events tab where it is listed, and highlight it. */
   const revealEvent = (ev: CalendarEvent) => {
@@ -649,8 +626,8 @@ export default function Tasks() {
     setEvCat("all");
     setNav({ type: "events", tab: ev.date < today ? "past" : undefined, focus: ev.id }, type === "events");
   };
-  const newTask = () => edit("task", { defaults: { dueDate: type !== "events" && view === "upcoming" ? addDays(today, 1) : today }, onSaved: revealTask });
-  const newEvent = () => edit("event", { defaults: { date: type !== "events" && view === "upcoming" ? addDays(today, 1) : today }, onSaved: revealEvent });
+  const newTask = () => edit("task", { defaults: { dueDate: type === "tasks" && view === "upcoming" ? addDays(today, 1) : today }, onSaved: revealTask });
+  const newEvent = () => edit("event", { defaults: { date: type === "tasks" && view === "upcoming" ? addDays(today, 1) : today }, onSaved: revealEvent });
 
   const progress = todayTaskProgress(s.tasks, today);
   const doneToday = progress.done;
@@ -667,7 +644,6 @@ export default function Tasks() {
   const tasksBlock =
     filtered.length === 0 ? (
       <EmptyState
-        compact={type === "all"}
         art={view === "completed" ? "target" : "note"}
         title={taskFiltered ? "No tasks match" : view === "today" ? "Nothing due today" : view === "upcoming" ? "Nothing scheduled ahead" : view === "completed" ? "No finished tasks yet" : "No tasks yet"}
         body={taskFiltered ? "Try a different search or filter combination." : view === "completed" ? `Ticked tasks collect here for ${COMPLETED_TASK_RETENTION_DAYS} days.` : "Add a task when something comes to mind."}
@@ -744,11 +720,12 @@ export default function Tasks() {
         subtitle={subtitle}
         actions={
           <>
-            <button className="btn" onClick={newEvent}>
-              <CalendarDays size={16} /> New event
-            </button>
+            {/* Same order as the tabs: Tasks, then Events */}
             <button className="btn btn-primary" onClick={newTask}>
               <Plus size={17} /> New task
+            </button>
+            <button className="btn" onClick={newEvent}>
+              <CalendarDays size={16} /> New event
             </button>
           </>
         }
@@ -761,8 +738,7 @@ export default function Tasks() {
         value={type}
         onChange={setType}
         tabs={[
-          { value: "all", label: "All", icon: LayoutList },
-          { value: "tasks", label: "Tasks", icon: ListChecks, count: counts.today },
+          { value: "tasks", label: "Tasks", icon: ListChecks, count: counts.tasksTab },
           { value: "events", label: "Events", icon: CalendarDays, count: counts.events },
         ]}
       />
@@ -776,10 +752,10 @@ export default function Tasks() {
                 <Search size={16} className="text-soft absolute top-1/2 left-3 -translate-y-1/2" />
                 <input
                   className="input !min-h-[40px] !py-1 !pl-9 text-sm"
-                  placeholder={type === "events" ? "Search events" : type === "tasks" ? "Search tasks" : "Search tasks and events"}
+                  placeholder={type === "events" ? "Search events" : "Search tasks"}
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  aria-label={type === "events" ? "Search events" : type === "tasks" ? "Search tasks" : "Search tasks and events"}
+                  aria-label={type === "events" ? "Search events" : "Search tasks"}
                 />
               </div>
               {type === "events" ? (
@@ -869,49 +845,7 @@ export default function Tasks() {
               )}
             </div>
 
-            {type === "events" ? (
-              eventsBlock
-            ) : type === "tasks" ? (
-              tasksBlock
-            ) : (
-              <div className="grid gap-7">
-                <section aria-labelledby="tasks-events-heading">
-                  <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-3">
-                    <CalendarDays size={17} aria-hidden="true" className="text-primary" />
-                    <h2 id="tasks-events-heading" className="h-card">
-                      Upcoming events
-                    </h2>
-                    {allTabEvents.length > 0 && <span className="text-soft num text-[0.82rem]">{allTabEvents.length}</span>}
-                    <button type="button" className="btn btn-ghost btn-sm text-soft group -mr-1.5 ml-auto" onClick={() => setType("events")}>
-                      See all events <ArrowRight size={14} aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5" />
-                    </button>
-                  </div>
-                  {allTabEvents.length === 0 ? (
-                    <p className="text-soft px-3 text-[0.86rem]">{q || cat !== "all" ? "No upcoming events match." : "No upcoming events. Use New event to add one."}</p>
-                  ) : (
-                    <ul className="-mx-1 grid gap-1">
-                      {allTabEvents.slice(0, ALL_TAB_EVENTS).map((e) => (
-                        <EventRow key={e.ev.id} e={e} today={today} focused={focus === e.ev.id} />
-                      ))}
-                    </ul>
-                  )}
-                  {allTabEvents.length > ALL_TAB_EVENTS && (
-                    <p className="text-soft mt-1 px-3 text-[0.8rem]">
-                      {allTabEvents.length - ALL_TAB_EVENTS} more in Events
-                    </p>
-                  )}
-                </section>
-                <section aria-labelledby="tasks-tasks-heading">
-                  <div className="mb-2 flex items-center gap-2 px-3">
-                    <ListChecks size={17} aria-hidden="true" className="text-primary" />
-                    <h2 id="tasks-tasks-heading" className="h-card">
-                      Tasks
-                    </h2>
-                  </div>
-                  {tasksBlock}
-                </section>
-              </div>
-            )}
+            {type === "events" ? eventsBlock : tasksBlock}
           </section>
 
           <aside className="grid gap-5 max-lg:grid-cols-2 max-sm:grid-cols-1">
