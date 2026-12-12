@@ -182,15 +182,6 @@ export function spendingSeriesForMonth(s: AppState, monthKey: string): SpendingT
   });
 }
 
-/** Distinct YYYY-MM months containing financial records, plus current month, newest first. */
-export function availableFinanceMonths(s: AppState, today = todayISO()): string[] {
-  const set = new Set<string>([today.slice(0, 7)]);
-  s.expenses.forEach((e) => set.add(e.date.slice(0, 7)));
-  s.bills.forEach((b) => b.history.forEach((h) => set.add(h.paidOn.slice(0, 7))));
-  s.savings.forEach((g) => g.history.forEach((h) => set.add(h.date.slice(0, 7))));
-  return [...set].filter((k) => /^\d{4}-\d{2}$/.test(k)).sort().reverse();
-}
-
 export type UpcomingKind = "bill" | "event" | "reminder" | "task" | "wish" | "savings";
 export interface UpcomingItem {
   id: string;

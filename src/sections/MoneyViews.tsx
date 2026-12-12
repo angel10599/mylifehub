@@ -32,7 +32,7 @@ import { nextDate, payBill, remove, reopenBill, setMonthBudget, useAppState } fr
 import type { Bill, BillCategory } from "../data/types";
 import { addDays, addMonths, compareDeadlines, formatDate, formatFull, formatTime, fromISO, monthLabel, todayISO, weekdayShort } from "../lib/date";
 import { cx, money } from "../lib/format";
-import { monthColumns, SpendingTrendChart } from "./MoneyOverview";
+import { monthColumns, SpendingTrendChart } from "./MoneyCharts";
 
 const STATUS_COLOR: Record<BillStatus, string> = { overdue: "#d9574f", "due-soon": "#ee7a4c", upcoming: "#3d85dc", paid: "#22a876" };
 const BILL_STATUS_ORDER: BillStatus[] = ["overdue", "due-soon", "upcoming", "paid"];

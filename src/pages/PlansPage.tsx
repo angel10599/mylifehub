@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { PageHeader } from "../components/ui/Misc";
-import { Select } from "../components/ui/Overlay";
+import { Select, type Option } from "../components/ui/Overlay";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL, metaOptions, withAll, withCounts } from "../data/options";
 import { goalProgress, savingsProgress } from "../data/selectors";
@@ -17,7 +17,9 @@ import { HistoryModal, SavingsGoalCard } from "../sections/SavingsView";
 import { WishCard } from "../sections/WishlistView";
 
 type PlanTypeParam = "all" | "goals" | "savings" | "wishlist";
-type StatusFilter = "all" | GoalStatus;
+/** A status belongs to one kind of plan: goals have their own statuses, a jar is saving or reached, a wish is wanted or bought. */
+type StatusKey = `goal:${GoalStatus}` | "jar:saving" | "jar:reached" | "wish:wanted" | "wish:bought";
+type StatusFilter = "all" | StatusKey;
 type AreaFilter = "all" | GoalCategory;
 type PlanSort = "deadline" | "progress" | "newest";
 
@@ -25,7 +27,19 @@ const VALID_TYPES = new Set<PlanTypeParam>(["all", "goals", "savings", "wishlist
 const KIND_OF: Record<Exclude<PlanTypeParam, "all">, PlanKind> = { goals: "goal", savings: "jar", wishlist: "wish" };
 const SECTION_ORDER: PlanKind[] = ["goal", "jar", "wish"];
 
-const STATUS_OPTIONS = withAll(ALL_LABEL.statuses, metaOptions(GOAL_STATUS));
+/** Status choices, listed under each section's heading. Labels follow the cards' own wording and never repeat. */
+const STATUS_BY_KIND: Record<PlanKind, Option<StatusKey>[]> = {
+  goal: metaOptions(GOAL_STATUS).map((o) => ({ ...o, value: `goal:${o.value}` as StatusKey })),
+  jar: [
+    { value: "jar:saving", label: "Saving", color: GOAL_STATUS.active.color },
+    { value: "jar:reached", label: "Reached", color: GOAL_STATUS.done.color },
+  ],
+  wish: [
+    { value: "wish:wanted", label: "Wanted", color: GOAL_STATUS.active.color },
+    { value: "wish:bought", label: "Bought", color: GOAL_STATUS.done.color },
+  ],
+};
+const statusKind = (st: StatusKey) => st.slice(0, st.indexOf(":")) as PlanKind;
 const AREA_OPTIONS = withAll(ALL_LABEL.areas, metaOptions(GOAL_CATS));
 
 function savingsArea(g: SavingsGoal): GoalCategory {
@@ -46,10 +60,8 @@ const WISH_AREA: Record<WishCategory, GoalCategory> = {
   other: "financial",
 };
 
-type PlanItem =
-  | { id: string; kind: "goal"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; goal: Goal }
-  | { id: string; kind: "jar"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; savings: SavingsGoal }
-  | { id: string; kind: "wish"; status: GoalStatus; area: GoalCategory; targetDate?: string; progress: number; createdAt: string; wish: WishItem };
+type PlanBase = { id: string; status: StatusKey; done: boolean; area: GoalCategory; targetDate?: string; progress: number; createdAt: string };
+type PlanItem = (PlanBase & { kind: "goal"; goal: Goal }) | (PlanBase & { kind: "jar"; savings: SavingsGoal }) | (PlanBase & { kind: "wish"; wish: WishItem });
 
 const inView = (x: PlanItem, only: PlanKind | null) => !only || x.kind === only;
 const matchesStatus = (x: PlanItem, st: StatusFilter) => st === "all" || x.status === st;
@@ -80,12 +92,24 @@ export default function PlansPage() {
     }
   }, [focus]);
 
+  // A status from another kind of plan doesn't apply when one section is shown on its own, so it's cleared.
+  if (status !== "all" && only && statusKind(status) !== only) setStatus("all");
+  const statusOptions = useMemo(
+    () =>
+      withAll(
+        ALL_LABEL.statuses,
+        (only ? [only] : SECTION_ORDER).flatMap((k) => STATUS_BY_KIND[k].map((o) => ({ ...o, group: only ? undefined : PLAN_KIND[k].title }))),
+      ),
+    [only],
+  );
+
   const allItems = useMemo<PlanItem[]>(
     () => [
       ...s.goals.map((g) => ({
         id: g.id,
         kind: "goal" as const,
-        status: g.status,
+        status: `goal:${g.status}` as StatusKey,
+        done: g.status === "done",
         area: g.category,
         targetDate: g.targetDate,
         progress: goalProgress(g),
@@ -95,7 +119,8 @@ export default function PlansPage() {
       ...s.savings.map((g) => ({
         id: g.id,
         kind: "jar" as const,
-        status: (g.achieved ? "done" : savedAmount(g) > 0 ? "active" : "planned") as GoalStatus,
+        status: (g.achieved ? "jar:reached" : "jar:saving") as StatusKey,
+        done: g.achieved,
         area: savingsArea(g),
         targetDate: g.targetDate,
         progress: savingsProgress(g),
@@ -105,7 +130,8 @@ export default function PlansPage() {
       ...s.wishlist.map((w) => ({
         id: w.id,
         kind: "wish" as const,
-        status: (w.purchased ? "done" : w.savingsGoalId ? "active" : "planned") as GoalStatus,
+        status: (w.purchased ? "wish:bought" : "wish:wanted") as StatusKey,
+        done: w.purchased,
         area: WISH_AREA[w.category],
         targetDate: w.plannedDate,
         progress: w.purchased ? 100 : 0,
@@ -120,9 +146,7 @@ export default function PlansPage() {
   const filtered = useMemo(() => {
     const out = allItems.filter((x) => inView(x, only) && matchesStatus(x, status) && matchesArea(x, area));
     return out.sort((a, b) => {
-      if (status === "all" && (a.status === "done") !== (b.status === "done")) {
-        return Number(a.status === "done") - Number(b.status === "done");
-      }
+      if (status === "all" && a.done !== b.done) return Number(a.done) - Number(b.done);
       if (sort === "progress") return b.progress - a.progress || compareDeadlines({ date: a.targetDate }, { date: b.targetDate });
       if (sort === "newest") return b.createdAt.localeCompare(a.createdAt);
       return compareDeadlines({ date: a.targetDate }, { date: b.targetDate }) || b.progress - a.progress;
@@ -167,7 +191,8 @@ export default function PlansPage() {
     return <WishCard key={item.id} w={item.wish} i={i} />;
   };
 
-  const sections = only ? [only] : SECTION_ORDER;
+  // A status belongs to one kind of plan, so picking one shows only that kind's section.
+  const sections = status !== "all" ? [statusKind(status)] : only ? [only] : SECTION_ORDER;
 
   return (
     <div>
@@ -188,7 +213,7 @@ export default function PlansPage() {
 
       <section className="glass-soft mb-6 flex flex-wrap items-center gap-3 !rounded-[var(--r-md)] p-3.5" aria-label="Plan filters">
         <div className="filter-select">
-          <Select<StatusFilter> compact value={status} onChange={setStatus} ariaLabel="Status" options={withCounts(STATUS_OPTIONS, statusCount)} />
+          <Select<StatusFilter> compact value={status} onChange={setStatus} ariaLabel="Status" options={withCounts(statusOptions, statusCount)} />
         </div>
         <div className="filter-select">
           <Select<AreaFilter> compact value={area} onChange={setArea} ariaLabel="Area" options={withCounts(AREA_OPTIONS, areaCount)} />

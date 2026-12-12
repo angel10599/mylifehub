@@ -1,24 +1,29 @@
-import { BadgeCheck, Ellipsis, HandCoins, History, Minus, Pencil, Plus, RotateCcw, Trash, Trophy } from "lucide-react";
+import { BadgeCheck, HandCoins, History, Minus, Pencil, Plus, RotateCcw, Trash, Trophy } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { Sparkle } from "../components/illustrations/Shapes";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
-import { Menu, Modal } from "../components/ui/Overlay";
+import { Modal } from "../components/ui/Overlay";
 import { Pagination, usePagination } from "../components/ui/Pagination";
 import { Jar, MiniColumns } from "../components/ui/Progress";
 import { ACTION_LABEL } from "../data/options";
 import { financeSummary, savingsProgress } from "../data/selectors";
-import { patch, remove, removeContribution, savedAmount, useAppState } from "../data/store";
+import { patch, removeContribution, savedAmount, useAppState } from "../data/store";
 import type { SavingsGoal } from "../data/types";
 import { compareDeadlines, daysUntil, formatDate, formatFull, fromISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
 import { PlanCard } from "./PlanParts";
 
+/**
+ * A jar's history: every contribution and correction, with the jar's own actions underneath —
+ * Edit (where Delete lives), Take out or correct, and Mark as achieved / Reopen.
+ */
 export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open: boolean; onClose: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
+  const edit = useEditor();
   const s = useAppState();
   const live = s.savings.find((g) => g.id === goal?.id) ?? goal;
   const entries = useMemo(() => [...(live?.history ?? [])].sort((a, b) => b.date.localeCompare(a.date)), [live?.history]);
@@ -34,7 +39,50 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
   const { page, setPage, paged: pagedRows } = usePagination(rowsWithBalance, live?.id ?? "none");
 
   return (
-    <Modal open={open} onClose={onClose} title={live ? `${live.name} history` : "History"} description="Every contribution and correction, newest first." icon={History} accent={live?.color}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={live ? `${live.name} history` : "History"}
+      description="Every contribution and correction, newest first."
+      icon={History}
+      accent={live?.color}
+      footer={
+        live && (
+          <>
+            <button
+              type="button"
+              className="btn mr-auto"
+              onClick={() => {
+                onClose();
+                edit("savings", { item: live });
+              }}
+            >
+              <Pencil size={15} aria-hidden="true" /> {ACTION_LABEL.edit}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                onClose();
+                edit("contribution", { defaults: { goalId: live.id, mode: "take" } });
+              }}
+            >
+              <Minus size={15} aria-hidden="true" /> Take out or correct
+            </button>
+            <button
+              type="button"
+              className={cx("btn", !live.achieved && "btn-primary")}
+              onClick={() => {
+                patch("savings", live.id, { achieved: !live.achieved });
+                toast({ title: live.achieved ? "Goal reopened" : `${live.name} achieved!`, tone: live.achieved ? "info" : "celebrate" });
+              }}
+            >
+              {live.achieved ? <RotateCcw size={15} aria-hidden="true" /> : <BadgeCheck size={15} aria-hidden="true" />} {live.achieved ? "Reopen goal" : "Mark as achieved"}
+            </button>
+          </>
+        )
+      }
+    >
       {!entries.length ? (
         <EmptyState art="jar" compact title="Nothing added yet" />
       ) : (
@@ -78,11 +126,9 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
   );
 }
 
-/** A savings jar on the Plans page: the jar (it fills as you save), name + ⋯ (Edit, History, …), saved of target, pace, then Add savings. */
+/** A savings jar on the Plans page: the jar (it fills as you save), name, saved of target, pace, then Add savings. Clicking the card opens its history and actions. */
 export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGoal; focused: boolean; onHistory: () => void; i?: number }) {
   const edit = useEditor();
-  const confirm = useConfirm();
-  const toast = useToast();
   const today = todayISO();
   const saved = savedAmount(g);
   const pct = savingsProgress(g);
@@ -110,6 +156,7 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
     <PlanCard
       id={`goal-${g.id}`}
       done={g.achieved}
+      linked
       className={cx("scroll-mt-28", focused && "halo")}
       style={{ ["--i" as string]: i }}
       tileColor={g.color}
@@ -120,40 +167,10 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
           <Jar value={pct} color={g.color} size={62} label={`${g.name}: ${Math.round(pct)}% saved`} />
         )
       }
-      title={g.name}
-      right={
-        <Menu
-          label={`Actions for ${g.name}`}
-          trigger={(p) => (
-            <button {...p} type="button" className="btn btn-ghost btn-icon btn-sm -mt-1 -mr-1 flex-none">
-              <Ellipsis size={16} />
-            </button>
-          )}
-          items={[
-            { label: ACTION_LABEL.edit, icon: Pencil, onSelect: () => edit("savings", { item: g }) },
-            { label: ACTION_LABEL.history, icon: History, onSelect: onHistory },
-            { label: "Take out or correct", icon: Minus, onSelect: () => edit("contribution", { defaults: { goalId: g.id, mode: "take" } }) },
-            {
-              label: g.achieved ? "Reopen goal" : "Mark as achieved",
-              icon: g.achieved ? RotateCcw : BadgeCheck,
-              onSelect: () => {
-                patch("savings", g.id, { achieved: !g.achieved });
-                toast({ title: g.achieved ? "Goal reopened" : `${g.name} achieved!`, tone: g.achieved ? "info" : "celebrate" });
-              },
-            },
-            {
-              label: ACTION_LABEL.delete,
-              icon: Trash,
-              danger: true,
-              onSelect: async () => {
-                if (await confirm({ title: "Are you sure you want to delete this savings goal?", body: `"${g.name}" and its history of ${g.history.length} entries will be removed.`, confirmLabel: "Delete Savings Goal" })) {
-                  remove("savings", g.id);
-                  toast({ title: "Savings goal deleted", tone: "info" });
-                }
-              },
-            },
-          ]}
-        />
+      title={
+        <button type="button" className="plan-title-link" aria-label={`View ${g.name} history`} onClick={onHistory}>
+          {g.name}
+        </button>
       }
       sub={
         <span>

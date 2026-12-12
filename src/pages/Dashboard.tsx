@@ -39,7 +39,7 @@ import { todayTaskProgress } from "../data/taskLifecycle";
 import type { Mood, WidgetId } from "../data/types";
 import { addDays, compareDeadlines, dayOfYear, daysUntil, formatClock, formatDate, formatTime, fromISO, isDaytimeHour, relativeDay, timeOfDay, toISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
-import { BudgetMeter } from "../sections/MoneyOverview";
+import { BudgetMeter } from "../sections/MoneyCharts";
 import { resolveMode } from "../theme/applyTheme";
 
 const QUOTES = [
