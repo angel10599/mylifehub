@@ -709,7 +709,7 @@ function WeekPreview() {
     <Panel
       title="This week"
       subtitle={day ? formatDate(day, { weekday: "long", month: "short", day: "numeric" }) : `${list.length} upcoming`}
-      action={<SeeAll to={day && day > today ? "/tasks?tab=upcoming" : "/tasks"} label="See all" />}
+      action={<SeeAll to={day && day > today ? "/tasks?type=tasks&tab=upcoming" : "/tasks"} label="See all" />}
     >
       <div ref={ribbonRef} className="home-day-track mb-3" role="group" aria-label="Pick a day">
         {thumb && <span className="home-day-thumb" style={{ left: thumb.left, width: thumb.width }} aria-hidden />}

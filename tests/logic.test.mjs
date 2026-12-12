@@ -600,6 +600,36 @@ console.log("\n[N] The app always opens on Home; old Calendar and Reminders link
 }
 
 // ------------------------------------------------------------------
+console.log("\n[O] Saved event links from before the Events tab open the event (read-time, nothing rewritten)");
+{
+  const OLD = "/tasks?tab=upcoming";
+  check("an old event alarm link opens that event", () => eq(sel.currentLink("event", OLD, "e1"), "/tasks?type=events&event=e1"));
+  check("…without a known id, the Events tab", () => eq(sel.currentLink("event", OLD), "/tasks?type=events"));
+  check("…an even older /calendar event link too", () => eq(sel.currentLink("event", "/calendar", "e1"), "/tasks?type=events&event=e1"));
+  check("an old reminder link opens upcoming tasks (reminders are tasks now)", () => eq(sel.currentLink("reminder", OLD, "r1"), "/tasks?type=tasks&tab=upcoming"));
+  check("current event links are left as they are", () => eq(sel.currentLink("event", "/tasks?type=events&event=e2", "e1"), "/tasks?type=events&event=e2"));
+  check("other links are left as they are", () => eq(sel.currentLink("bill", "/money?tab=bills", "b1"), "/money?tab=bills") && eq(sel.currentLink("task", "/tasks", "t1"), "/tasks"));
+
+  const s0 = base();
+  const entry = (id, kind, refId, link) => ({ id, occKey: `${kind}:${refId}:x`, kind, refId, title: `${kind} ${refId}`, scheduledAt: nowIso(), status: "missed", message: "Missed", at: nowIso(), link });
+  const s1 = {
+    ...s0,
+    notifCleared: {},
+    alarmHistory: [entry("old-ev", "event", "e-old", OLD), entry("new-ev", "event", "e-new", "/tasks?type=events&event=e-new"), entry("old-rem", "reminder", "r-old", OLD)],
+    storedNotifs: [{ id: "event:e-st:2026-01-01", kind: "event", title: "Stored event", body: "", at: nowIso(), link: OLD }],
+  };
+  const before = JSON.stringify({ h: s1.alarmHistory, n: s1.storedNotifs });
+  const notifs = sel.deriveNotifications(s1, today);
+  const linkOf = (id) => notifs.find((n) => n.id === id)?.link;
+  check("bell: an old alarm-history event entry opens its event", () => eq(linkOf("ah:old-ev"), "/tasks?type=events&event=e-old"));
+  check("bell: a newer alarm-history event entry is unchanged", () => eq(linkOf("ah:new-ev"), "/tasks?type=events&event=e-new"));
+  check("bell: an old alarm-history reminder entry opens upcoming tasks", () => eq(linkOf("ah:old-rem"), "/tasks?type=tasks&tab=upcoming"));
+  check("bell: an old stored event notification opens its event (id from the notification)", () => eq(linkOf("event:e-st:2026-01-01"), "/tasks?type=events&event=e-st"));
+  check("nothing is added: one notification per saved entry", () => eq(notifs.filter((n) => ["ah:old-ev", "ah:new-ev", "ah:old-rem", "event:e-st:2026-01-01"].includes(n.id)).length, 4));
+  check("the saved alarm history and notifications are not rewritten", () => eq(JSON.stringify({ h: s1.alarmHistory, n: s1.storedNotifs }), before));
+}
+
+// ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 process.exit(fail ? 1 : 0);

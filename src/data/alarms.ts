@@ -599,7 +599,7 @@ export function evaluateAlarms(state: AppState, nowMs = Date.now()): {
       time: r.time,
       hasClockTime: !!r.time,
       config: resolveReminderConfig(r, settings),
-      link: "/tasks?tab=upcoming",
+      link: "/tasks?type=tasks&tab=upcoming",
       customDates: r.customDates,
     });
   }

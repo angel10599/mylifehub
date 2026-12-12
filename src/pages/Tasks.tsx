@@ -362,8 +362,11 @@ export default function Tasks() {
   const today = todayISO();
 
   const rawType = params.get("type") as ShowType | null;
-  const type: ShowType = rawType && TYPES.includes(rawType) ? rawType : "tasks";
   const rawTab = params.get("tab");
+  // Before the Events tab, event notifications and alarms linked to "/tasks?tab=upcoming". That address, with no
+  // ?type=, opens the upcoming events (the page's own Tasks links always say ?type=tasks when they pick a status).
+  const legacyEventsLink = !rawType && rawTab === "upcoming";
+  const type: ShowType = rawType && TYPES.includes(rawType) ? rawType : legacyEventsLink ? "events" : "tasks";
   const view: View = type === "tasks" && rawTab && VIEWS.includes(rawTab as View) ? (rawTab as View) : "today";
   const evView: EventView = type === "events" && rawTab && EVENT_VIEWS.includes(rawTab as EventView) ? (rawTab as EventView) : "upcoming";
   const focus = params.get("focus");
@@ -374,7 +377,8 @@ export default function Tasks() {
       () => {
         const n = new URLSearchParams();
         const t = next.type ?? type;
-        if (t !== "tasks") n.set("type", t);
+        // Plain /tasks is the Tasks tab; with a status or a highlighted item the type is always written out
+        if (t !== "tasks" || next.tab || next.focus) n.set("type", t);
         if (next.tab) n.set("tab", next.tab);
         if (next.focus) n.set("focus", next.focus);
         return n;
@@ -592,6 +596,12 @@ export default function Tasks() {
     });
     return [...m.entries()];
   }, [eventList, evSort, today]);
+
+  // An old "/tasks?tab=upcoming" link: show its address as the Events tab it opened
+  useEffect(() => {
+    if (legacyEventsLink) setNav({ type: "events" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [legacyEventsLink]);
 
   // A notification (or any link) can open one event: /tasks?type=events&event=<id>
   const openEventId = params.get("event");

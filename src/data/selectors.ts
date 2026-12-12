@@ -212,7 +212,7 @@ export function upcomingItems(s: AppState, today = todayISO(), days = 30): Upcom
   });
   s.reminders.forEach((r) => {
     if (!r.done && inRange(r.date))
-      items.push({ id: "r" + r.id, refId: r.id, kind: "reminder", title: r.title, date: r.date, time: r.time, link: "/tasks?tab=upcoming", category: r.category });
+      items.push({ id: "r" + r.id, refId: r.id, kind: "reminder", title: r.title, date: r.date, time: r.time, link: "/tasks?type=tasks&tab=upcoming", category: r.category });
   });
   s.tasks.forEach((t) => {
     if (!t.completed && t.dueDate && t.dueDate > today && t.priority === "high" && inRange(t.dueDate))
@@ -227,6 +227,19 @@ export function upcomingItems(s: AppState, today = todayISO(), days = 30): Upcom
       items.push({ id: "s" + g.id, refId: g.id, kind: "savings", title: `${g.name} target date`, date: g.targetDate!, detail: `${money(g.target - savedAmount(g))} to go`, link: "/plans?tab=savings", category: "savings" });
   });
   return items.sort((a, b) => (a.date === b.date ? (a.time ?? "99").localeCompare(b.time ?? "99") : a.date < b.date ? -1 : 1));
+}
+
+/**
+ * A saved notification or alarm-history link, as it should open today. Before the Events tab, event notifications and
+ * alarms linked to "/tasks?tab=upcoming" (older ones to "/calendar", which loading turns into that address). A saved
+ * event entry now opens its own event when its id is known, otherwise the Events tab; an old reminder entry (reminders
+ * are tasks now) opens upcoming tasks. Read-time only: nothing saved is changed. Other links are returned as they are.
+ */
+export function currentLink(kind: string, link: string, refId?: string): string {
+  if (link !== "/tasks?tab=upcoming" && !/^\/calendar/.test(link)) return link;
+  if (kind === "event") return refId ? `/tasks?type=events&event=${refId}` : "/tasks?type=events";
+  if (kind === "reminder" || kind === "task") return "/tasks?type=tasks&tab=upcoming";
+  return link;
 }
 
 /** In-app notifications derived from the user's data. Nothing is sent outside the app. */
@@ -246,7 +259,7 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
       title: r.title,
       body: n === 0 ? `Today${r.time ? ` at ${formatTime(r.time)}` : ""}` : n < 0 ? "This was yesterday" : `${relativeDay(r.date, today)} — ${formatDate(r.date, { weekday: "short", month: "short", day: "numeric" })}`,
       at: at(trig),
-      link: "/tasks?tab=upcoming",
+      link: "/tasks?type=tasks&tab=upcoming",
       urgent: n <= 1,
     });
   });
@@ -339,14 +352,15 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
     title: h.title,
     body: h.message,
     at: h.at,
-    link: h.link,
+    link: currentLink(h.kind, h.link, h.refId),
     urgent: h.status === "active" || h.status === "missed",
     statusTag: h.status,
     occKey: h.occKey,
   }));
 
   const prefs = s.settings.notifPrefs;
-  return [...historyNotifs, ...out, ...s.storedNotifs]
+  const stored = s.storedNotifs.map((n) => ({ ...n, link: currentLink(n.kind, n.link, /^event:([^:]+):/.exec(n.id)?.[1]) }));
+  return [...historyNotifs, ...out, ...stored]
     .filter((n) => {
       if (s.notifCleared[n.id]) return false;
       if (n.id.startsWith("budget-limit:")) return s.settings.budgetAlerts !== false;

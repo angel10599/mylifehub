@@ -42,7 +42,7 @@ export const ALL_NAV = [...NAV_MAIN, NAV_SETTINGS];
 /** Every tab and section, so search can jump straight to it. */
 export const DESTINATIONS: (NavItem & { keywords?: string })[] = [
   ...ALL_NAV,
-  { to: "/tasks?tab=upcoming", label: "Tasks › Upcoming", icon: CalendarDays, keywords: "agenda schedule calendar reminders list upcoming deadlines" },
+  { to: "/tasks?type=tasks&tab=upcoming", label: "Tasks › Upcoming", icon: CalendarDays, keywords: "agenda schedule calendar reminders list upcoming deadlines" },
   { to: "/money?tab=bills", label: "Money › Bills", icon: ReceiptText, keywords: "payments due" },
   { to: "/money?tab=spending", label: "Money › Spending & budget", icon: Wallet, keywords: "expenses budget breakdown" },
   { to: "/money?tab=history", label: "Money › History", icon: Wallet, keywords: "payments transactions activity" },
