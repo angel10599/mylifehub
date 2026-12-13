@@ -522,7 +522,6 @@ export function BillDetail({ bill }: { bill: Bill }) {
 /** Spending & budget for the month being viewed: totals, the month's budget, the trend and categories. */
 export function SpendingDetail({ month }: { month: ISODate }) {
   const s = useAppState();
-  const edit = useEditor();
   const toast = useToast();
   const today = todayISO();
   const key = month.slice(0, 7);
@@ -552,15 +551,8 @@ export function SpendingDetail({ month }: { month: ISODate }) {
 
   return (
     <>
-      <DetailHead
-        type="This month"
-        name="Spending & budget"
-        actions={
-          <button type="button" className="btn btn-primary" onClick={() => edit("expense")}>
-            <Plus size={18} /> Log expense
-          </button>
-        }
-      />
+      {/* Log expense is in the page header */}
+      <DetailHead type="This month" name="Spending & budget" />
 
       <KeyNumbers
         items={[

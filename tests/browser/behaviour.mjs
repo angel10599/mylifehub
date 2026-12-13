@@ -363,6 +363,32 @@ try {
   await go("/settings?tab=general");
   ok("Settings labels the field as this month's budget", await waitFor(bodyHas(`Budget for ${monthName(today)}`)));
 
+  // ------------------------------------------------------------ Money navigation
+  console.log("\n[UI-7b] Money: All activity is the first item of the list; one Log expense button");
+  await go("/money?item=budget");
+  await waitFor(`!!document.querySelector('.money-list .money-row')`);
+  const rowNames = await ev(`[...document.querySelectorAll('.money-list .money-row .money-row-name')].map((n) => n.textContent)`);
+  ok("All activity is the first item, above Spending & budget", rowNames?.[0] === "All activity" && rowNames?.[1] === "Spending & budget", JSON.stringify(rowNames?.slice(0, 3)));
+  ok("its summary counts the transactions", /^\d+ transactions?$/.test(await ev(`document.querySelector('.money-list .money-row .money-row-sum')?.innerText.trim()`)));
+  ok("the old 'All activity (n)' link at the bottom of the list is gone", (await ev(`[...document.querySelectorAll('.money-list a')].filter((a) => /^All activity \\(\\d+\\)$/.test(a.textContent.trim())).length`)) === 0);
+  const logButtons = `[...document.querySelectorAll('button')].filter((b) => b.textContent.replace(/\\s+/g, ' ').trim() === 'Log expense')`;
+  ok("Spending & budget has no second Log expense button (only the page header's)", (await ev(`${logButtons}.length`)) === 1 && (await ev(`!!${logButtons}[0].closest('.money-head')`)));
+  const rowSel = (name) => `[...document.querySelectorAll('.money-list .money-row')].find((r) => r.querySelector('.money-row-name')?.textContent === ${J(name)})`;
+  await ev(`${rowSel("All activity")}.click()`);
+  ok("clicking All activity opens it", await waitFor(`location.search === '?item=activity' && document.querySelector('.money-detail')?.getAttribute('aria-label') === 'All activity' && ${bodyHas("History")}`));
+  ok("All activity is marked as the open item, Spending & budget is not", (await ev(`${rowSel("All activity")}.getAttribute('aria-current') === 'true' && !${rowSel("Spending & budget")}.hasAttribute('aria-current')`)) === true);
+  await ev(`${rowSel("Spending & budget")}.click()`);
+  ok("clicking Spending & budget opens it again", await waitFor(`location.search === '?item=budget' && ${bodyHas(`Budget for ${monthName(today)}`)}`));
+  ok("Spending & budget is now the open item", (await ev(`${rowSel("Spending & budget")}.getAttribute('aria-current') === 'true' && !${rowSel("All activity")}.hasAttribute('aria-current')`)) === true);
+  await shot("06b-money-navigation");
+  const expensesBefore = (await appState()).expenses.length;
+  await ev(`${logButtons}[0].click()`);
+  ok("the header's Log expense opens the expense form", await waitFor(dialogHas("Log an expense")));
+  await clickSel(`[role=dialog] button[aria-label='Close']`);
+  ok("the form closes", await waitFor(`!document.querySelector('[role=dialog]')`, 4000));
+  await sleep(300);
+  ok("closing it saved nothing", (await appState()).expenses.length === expensesBefore);
+
   // ------------------------------------------------------------ storage card
   console.log("\n[UI-9] Settings: per-account cloud image storage and backup");
   await go("/settings?section=data");

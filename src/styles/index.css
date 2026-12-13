@@ -2865,13 +2865,6 @@ img {
 .money-link:hover {
   text-decoration: underline;
 }
-.money-foot {
-  margin-top: auto;
-  padding: 14px 12px 4px;
-}
-.money-foot[aria-current="true"] {
-  text-decoration: underline;
-}
 .money-dhead {
   display: flex;
   flex-wrap: wrap;

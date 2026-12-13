@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PiggyBank, Plus, ReceiptText, Search, Wallet, type LucideIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight, History, PiggyBank, Plus, ReceiptText, Search, Wallet, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
@@ -12,7 +12,7 @@ import { JarDetail, jarNetForMonth } from "../sections/MoneyJar";
 import { BILL_ORDER, BillDetail, BillsOverview, showHistory, SpendingDetail, STATUS_COLOR } from "../sections/MoneyViews";
 
 /**
- * Money: a list of everything tracked on the left (spending & budget, bills, savings jars) and the
+ * Money: a list of everything tracked on the left (all activity, spending & budget, bills, savings jars) and the
  * picked item's details on the right. The picked item lives in the address (?item=budget,
  * ?item=bills, ?item=bill-<id>, ?item=jar-<id>, ?item=activity) so back and refresh work, and the
  * last one is remembered for the session. Older ?tab=bills|spending|history links still open the
@@ -182,6 +182,18 @@ export default function MoneyPage() {
             <input type="search" className="input" placeholder="Search money" aria-label="Search money" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
 
+          {/* Every month's transactions; while searching, the count is of the matching ones */}
+          <ul className="money-group-wrap" aria-label="History">
+            <Row
+              to={itemTo("activity")}
+              selected={selected === "activity"}
+              icon={History}
+              tint="var(--c-primary)"
+              name="All activity"
+              summary={qq ? `${matching} matching` : `${matching} ${matching === 1 ? "transaction" : "transactions"}`}
+            />
+          </ul>
+
           {(!qq || budgetRow) && (
             <Group title="This month" id="money-g-month">
               <Row
@@ -244,10 +256,6 @@ export default function MoneyPage() {
               {matching ? `No items match “${q.trim()}”. Matching transactions are in All activity.` : `No matches for “${q.trim()}”`}
             </p>
           )}
-
-          <Link to={itemTo("activity")} state={FROM_LIST} className="money-foot money-link" aria-current={selected === "activity" ? "true" : undefined}>
-            All activity ({matching})
-          </Link>
         </nav>
 
         <section className="money-detail" aria-label={detailName}>
