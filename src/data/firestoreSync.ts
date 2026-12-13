@@ -425,6 +425,41 @@ export async function writeFullWorkspace(
   await commitOpsInChunks(ops);
 }
 
+/** One part of the workspace (see pendingChanges.ts): a record, a setting/flag/state, a list item or a value. */
+export interface PartRef {
+  kind: "record" | "entry" | "item" | "value";
+  field: string;
+  key?: string;
+}
+
+/** A part the cloud refused (its security rules, or Firestore's own limits); `code` is the Firestore error code. */
+export interface RefusedPart extends PartRef {
+  code: string;
+}
+
+/** Refusals caused by the change itself: the same version would be refused again. */
+const REFUSED_CODES = new Set(["permission-denied", "invalid-argument"]);
+/** Failures of a whole upload after which its changes are sent one by one (see isolateRefusals). */
+const ISOLATE_CODES = new Set([...REFUSED_CODES, "not-found", "failed-precondition"]);
+
+/** The Firestore error code of a failure ("" if it has none). */
+export function errorCode(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+}
+
+/** The changes of an upload that weren't saved (see isolateRefusals). */
+export interface NotSaved {
+  /** Refused by the cloud: sending the same version again would be refused again. */
+  refused: RefusedPart[];
+  /** Not saved for another reason (`error`, e.g. the workspace document is gone): tried again with the next upload. */
+  unsaved: PartRef[];
+  error?: unknown;
+}
+
+export interface SyncDiffResult extends NotSaved {
+  createdWorkspace: boolean;
+}
+
 export interface SyncDiffOptions {
   /**
    * Whether the workspace document exists in the cloud (default true). When it doesn't (removed
@@ -434,9 +469,17 @@ export interface SyncDiffOptions {
   workspaceExists?: boolean;
   /**
    * Called once the records, settings, flags and plain values have reached the cloud, before the
-   * changes to the account-wide lists are merged (`listsLeft`: whether there are any).
+   * changes to the account-wide lists are merged (`listsLeft`: whether there are any). `notSaved`:
+   * those of them that weren't saved (only with isolateRefusals; otherwise nothing gets here then).
    */
-  onBatchConfirmed?: (listsLeft: boolean) => void;
+  onBatchConfirmed?: (listsLeft: boolean, notSaved: NotSaved) => void;
+  /**
+   * When the cloud refuses the upload, its changes are sent again one by one, so a change it won't
+   * take (too long, too large) can't hold back the others: they are saved, and the refused ones are
+   * returned in `refused` instead of failing the upload. Without it, any refusal fails the whole
+   * upload and nothing of it is saved (one atomic batch, as before).
+   */
+  isolateRefusals?: boolean;
 }
 
 /** A change to an account-wide list (brain-dump notes, stored notifications, alarm history) couldn't be merged into the cloud. */
@@ -450,6 +493,19 @@ export class ListMergeError extends Error {
   }
 }
 
+/** One write of an upload, with the parts it saves. */
+interface UploadOp {
+  apply: (batch: WriteBatch) => void;
+  parts: PartRef[];
+  /** The changed settings, flags and values written together (sent one each when isolating). */
+  fields?: true;
+  /** The whole workspace document: its parts can only be saved together. */
+  whole?: true;
+}
+
+const partRef = (c: { kind: PartRef["kind"]; field: string; key?: string }): PartRef =>
+  c.key === undefined ? { kind: c.kind, field: c.field } : { kind: c.kind, field: c.field, key: c.key };
+
 /**
  * Uploads what changed between `prev` (what the cloud is known to hold) and `next`:
  * - records: each added, changed or deleted document (as before);
@@ -459,32 +515,36 @@ export class ListMergeError extends Error {
  *   newer changes. (An entry removed here is left in the cloud, as the full write used to do.)
  * - the account-wide lists: merged item by item into what the cloud holds at that moment, in a
  *   transaction, after the rest (see mergeWorkspaceLists).
+ * The records and the workspace changes go in one batch. If the cloud refuses it (see
+ * isolateRefusals), they are sent one by one, so everything it accepts is still saved.
  */
 export async function syncWorkspaceDiff(
   uid: string,
   prev: AppState,
   next: AppState,
   options: SyncDiffOptions = {},
-): Promise<{ createdWorkspace: boolean }> {
-  if (!db) return { createdWorkspace: false };
-  const ops: Array<(batch: WriteBatch) => void> = [];
+): Promise<SyncDiffResult> {
+  const result: SyncDiffResult = { createdWorkspace: false, refused: [], unsaved: [] };
+  if (!db) return result;
+  const ops: UploadOp[] = [];
   const wsRef = doc(db, "users", uid, "appData", "workspace");
   const workspaceChanges = diffWorkspace(prev, next).filter((c) => c.kind !== "record");
+  const fields: Array<{ part: PartRef; path: FieldPath; value: unknown }> = [];
   let lists: ListField[] = [];
-  let createdWorkspace = false;
 
   if (workspaceChanges.length && options.workspaceExists === false) {
     // No document to update: write it whole, as before (lists included).
     const wsPayload = buildWorkspacePayload(uid, next, false);
-    ops.push((b) => b.set(wsRef, wsPayload, { merge: true }));
-    createdWorkspace = true;
+    ops.push({ apply: (b) => b.set(wsRef, wsPayload, { merge: true }), parts: workspaceChanges.map(partRef), whole: true });
   } else if (workspaceChanges.length) {
-    const fields: unknown[] = [];
     for (const c of workspaceChanges) {
-      if (c.kind === "entry" && !c.deleted) fields.push(new FieldPath(c.field, c.key ?? ""), stripUndefined(c.value));
-      else if (c.kind === "value" && c.value !== undefined) fields.push(new FieldPath(c.field), stripUndefined(c.value));
+      if (c.kind === "entry" && !c.deleted) fields.push({ part: partRef(c), path: new FieldPath(c.field, c.key ?? ""), value: stripUndefined(c.value) });
+      else if (c.kind === "value" && c.value !== undefined) fields.push({ part: partRef(c), path: new FieldPath(c.field), value: stripUndefined(c.value) });
     }
-    if (fields.length) ops.push((b) => b.update(wsRef, new FieldPath("updatedAt"), serverTimestamp(), ...fields));
+    if (fields.length) {
+      const all = fields.flatMap((f) => [f.path, f.value]);
+      ops.push({ apply: (b) => b.update(wsRef, new FieldPath("updatedAt"), serverTimestamp(), ...all), parts: fields.map((f) => f.part), fields: true });
+    }
     lists = [...new Set(workspaceChanges.filter((c) => c.kind === "item").map((c) => c.field as ListField))];
   }
 
@@ -500,28 +560,57 @@ export async function syncWorkspaceDiff(
       if (prevMap.get(item.id) !== serialized) {
         const ref = doc(db, "users", uid, col, item.id);
         const payload = stripUndefined({ ...item, uid, syncedAt: serverTimestamp() });
-        ops.push((b) => b.set(ref, payload));
+        ops.push({ apply: (b) => b.set(ref, payload), parts: [{ kind: "record", field: col, key: item.id }] });
       }
     }
 
     for (const item of prevList) {
       if (!nextIds.has(item.id)) {
         const ref = doc(db, "users", uid, col, item.id);
-        ops.push((b) => b.delete(ref));
+        ops.push({ apply: (b) => b.delete(ref), parts: [{ kind: "record", field: col, key: item.id }] });
       }
     }
   }
 
-  await commitOpsInChunks(ops);
-  options.onBatchConfirmed?.(lists.length > 0);
+  try {
+    await commitOpsInChunks(ops.map((op) => op.apply));
+    result.createdWorkspace = ops.some((op) => op.whole);
+  } catch (err) {
+    if (!options.isolateRefusals || !ISOLATE_CODES.has(errorCode(err))) throw err;
+    // Something in it was refused. Each change is sent on its own (each setting too), so a change
+    // the cloud won't take doesn't hold back the rest: everything it accepts is saved.
+    const single: UploadOp[] = ops.flatMap((op) =>
+      op.fields
+        ? fields.map((f) => ({ apply: (b: WriteBatch) => b.update(wsRef, new FieldPath("updatedAt"), serverTimestamp(), f.path, f.value), parts: [f.part] }))
+        : [op],
+    );
+    const outcomes = await Promise.allSettled(single.map((op) => commitOpsInChunks([op.apply])));
+    outcomes.forEach((outcome, i) => {
+      const op = single[i];
+      if (outcome.status === "fulfilled") {
+        if (op.whole) result.createdWorkspace = true;
+        return;
+      }
+      const code = errorCode(outcome.reason);
+      // A whole workspace document can't say which of its changes was refused: it's tried again later.
+      if (REFUSED_CODES.has(code) && !op.whole) {
+        for (const part of op.parts) result.refused.push({ ...part, code });
+      } else {
+        result.unsaved.push(...op.parts);
+        result.error ??= outcome.reason;
+      }
+    });
+  }
+
+  options.onBatchConfirmed?.(lists.length > 0, { refused: [...result.refused], unsaved: [...result.unsaved], error: result.error });
   if (lists.length) {
     try {
-      if (await mergeWorkspaceLists(uid, prev, next, lists)) createdWorkspace = true;
+      if (await mergeWorkspaceLists(uid, prev, next, lists)) result.createdWorkspace = true;
     } catch (err) {
       throw new ListMergeError(err);
     }
   }
-  return { createdWorkspace };
+  return result;
 }
 
 type ListField = (typeof LIST_FIELDS)[number];

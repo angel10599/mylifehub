@@ -24,18 +24,36 @@ import {
   uploadUserFileTx,
   writeFullWorkspace,
   type CloudPart,
+  type NotSaved,
+  type PartRef,
+  type RefusedPart,
 } from "./firestoreSync";
+import {
+  describeRecord,
+  isLimitedCollection,
+  MAX_CAPTURES,
+  MAX_SHORT_TEXT,
+  recordProblems,
+  tooLong,
+  tooLongMessage,
+  tooMuchMoney,
+  tooMuchMoneyMessage,
+  workspaceTooLarge,
+  withPictureAsFile,
+} from "./limits";
 import { DEFAULT_WIDGETS, emptyState, seedState } from "./mock";
 import {
   applyPendingChanges,
   buildPendingUnits,
   canonicalJson,
   diffWorkspace,
+  fingerprint,
   LIST_FIELDS,
   pendingKey,
   readPendingJournals,
   removePendingJournals,
   sentFingerprints,
+  unitId,
   WORKSPACE_FIELDS,
   type PendingJournal,
   type PendingUnit,
@@ -338,6 +356,76 @@ let unconfirmedUploads: Map<string, string>[] = [];
 /** What the last sign-in recovered from pending changes kept on this device. */
 let lastRecovery: RecoveryReport | null = null;
 
+/*
+ * Changes the cloud refused (its security rules, or Firestore's size limits): which version of
+ * which part, and the error code. A refused version isn't sent again (it would only be refused
+ * again), so it can't hold back the other changes, which keep saving. It stays on this device as
+ * a pending change, and is named in the sync error. Editing or deleting it sends the new version.
+ */
+interface RefusedChange {
+  part: PartRef;
+  code: string;
+  /** The refused version (see pendingChanges.fingerprint). */
+  version: string;
+}
+let refusedChanges = new Map<string, RefusedChange>();
+
+/** Remembers the parts of `sent` (the state an upload sent) that the cloud refused. */
+function rememberRefused(sent: AppState, refused: RefusedPart[]) {
+  for (const r of refused) {
+    const part = { kind: r.kind, field: r.field, key: r.key } as PartRef;
+    refusedChanges.set(unitId(part), { part, code: r.code, version: fingerprint(partValue(sent, part)) });
+  }
+}
+
+/** Forgets refused versions that are no longer the current ones (edited or deleted since). */
+function forgetChangedRefusals(s: AppState) {
+  for (const [id, r] of refusedChanges) {
+    if (fingerprint(partValue(s, r.part)) !== r.version) refusedChanges.delete(id);
+  }
+}
+
+/** `target` as it's uploaded: refused versions that haven't changed are left as the cloud has them. */
+function withoutRefused(target: AppState, cloud: AppState): AppState {
+  if (!refusedChanges.size) return target;
+  return withPartsFrom(target, cloud, [...refusedChanges.values()].map((r) => r.part as CloudChange));
+}
+
+const LIST_ITEM_NAMES: Record<string, string> = { captures: "a quick capture item", storedNotifs: "a notification", alarmHistory: "an alarm history entry" };
+
+/** What a refused change is called in messages, e.g. `the task "Buy milk"`. */
+function describeRefused(r: RefusedChange): string {
+  const { part } = r;
+  if (part.kind === "record" && isLimitedCollection(part.field)) return describeRecord(part.field, partValue(state, part));
+  if (part.kind === "item") return LIST_ITEM_NAMES[part.field] ?? "a list item";
+  if (part.field === "settings") return "a setting";
+  if (part.field === "themes") return "your themes";
+  return "app data";
+}
+
+/** Why the cloud refused it, as a sentence ("" if not known). */
+function refusalReason(r: RefusedChange): string {
+  if (r.part.kind === "record" && isLimitedCollection(r.part.field)) {
+    const problem = recordProblems(r.part.field, partValue(state, r.part))[0];
+    if (problem) return problem;
+  }
+  return r.code === "invalid-argument" ? "It's too large for the cloud." : "";
+}
+
+/** The sync error naming what the cloud refused, or null when nothing is refused. */
+function refusalMessage(): string | null {
+  const refused = [...refusedChanges.values()];
+  if (!refused.length) return null;
+  if (refused.length === 1) {
+    const reason = refusalReason(refused[0]);
+    return `Couldn't save ${describeRefused(refused[0])} to your account.${reason ? ` ${reason}` : ""} It's kept in this browser only: edit or delete it to save it. Your other changes are still saved.`;
+  }
+  const named = refused.slice(0, 3).map(describeRefused);
+  const more = refused.length - named.length;
+  const list = more > 0 ? `${named.join(", ")} and ${more} more` : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
+  return `Couldn't save ${refused.length} changes to your account: ${list}. They're kept in this browser only: edit or delete them to save them. Your other changes are still saved.`;
+}
+
 /**
  * Forgets the pending-change bookkeeping of the session that is ending (what's on the device stays,
  * and from now on any page signing in to that account may recover it).
@@ -346,6 +434,7 @@ function resetPendingMemory() {
   pendingUnits = [];
   pendingUnitsJson = "";
   unconfirmedUploads = [];
+  refusedChanges = new Map();
   holdPageLock(null);
 }
 
@@ -499,7 +588,9 @@ function persistLocalCache() {
 async function runCloudSyncNow(uidSnapshot: string, epoch: number): Promise<boolean> {
   if (!uidSnapshot || activeUid !== uidSnapshot || epoch !== sessionEpoch || !cloudReady) return false;
   const prev = lastSyncedSnapshot;
-  const next = state;
+  // A version the cloud refused isn't sent again; it stays pending here (see refusedChanges).
+  forgetChangedRefusals(state);
+  const next = prev ? withoutRefused(state, prev) : state;
   // Remember the versions this upload sends before sending it: if the page ends before the cloud
   // confirms, the next sign-in still recognises them as this device's own (not another device's).
   const sent = prev ? sentFingerprints(prev, next) : null;
@@ -508,23 +599,34 @@ async function runCloudSyncNow(uidSnapshot: string, epoch: number): Promise<bool
     recordPendingChanges();
   }
   const current = () => activeUid === uidSnapshot && epoch === sessionEpoch;
+  /** This upload's changes that weren't saved (refused, or failed for another reason), and that other reason. */
+  let notSaved = new Set<string>();
+  let failure: unknown = null;
+  const noteNotSaved = (held: NotSaved) => {
+    rememberRefused(next, held.refused);
+    notSaved = new Set([...held.refused, ...held.unsaved].map(unitId));
+    failure = held.error ?? null;
+  };
   try {
     if (prev) {
       // Records, settings and flags reach the cloud first, the lists after them (merged item by
       // item). Each part counts as confirmed as soon as it is, so a newer change another browser
-      // makes to it meanwhile is shown here instead of being taken for this page's own.
+      // makes to it meanwhile is shown here instead of being taken for this page's own. A change
+      // the cloud refuses doesn't stop the others: they're saved, and it stays pending here.
       const step = { confirmed: null as ((c: CloudChange) => boolean) | null };
       const res = await syncWorkspaceDiff(uidSnapshot, prev, next, {
         workspaceExists: cloudWorkspaceExists,
-        onBatchConfirmed: (listsLeft) => {
+        isolateRefusals: true,
+        onBatchConfirmed: (listsLeft, held) => {
           if (!current()) return;
-          step.confirmed = listsLeft ? (c) => c.kind !== "item" : () => true;
+          noteNotSaved(held);
+          step.confirmed = (c) => (listsLeft ? c.kind !== "item" : true) && !notSaved.has(unitId(c));
           confirmUpload(prev, next, step.confirmed);
         },
       });
       if (current()) {
         const early = step.confirmed;
-        confirmUpload(prev, next, early ? (c) => !early(c) : () => true);
+        confirmUpload(prev, next, (c) => !notSaved.has(unitId(c)) && !(early && early(c)));
         if (res.createdWorkspace) cloudWorkspaceExists = true;
       }
     } else {
@@ -535,14 +637,15 @@ async function runCloudSyncNow(uidSnapshot: string, epoch: number): Promise<bool
       }
     }
     if (current()) {
-      cloudSyncError = null;
+      // Saved, except what the cloud refused (named in the message) or what failed otherwise.
+      cloudSyncError = failure ? describeCloudError(failure) : refusalMessage();
       window.clearTimeout(listRetryTimer);
       listRetryTimer = undefined;
       // The cloud confirms uploads in order: this one and every earlier one are done.
       if (sent?.size) unconfirmedUploads = unconfirmedUploads.slice(unconfirmedUploads.indexOf(sent) + 1);
       recordPendingChanges();
     }
-    return true;
+    return !failure && refusedChanges.size === 0;
   } catch (err) {
     if (current()) {
       if (err instanceof ListMergeError && TRANSIENT_CODES.has(err.code)) {
@@ -550,6 +653,8 @@ async function runCloudSyncNow(uidSnapshot: string, epoch: number): Promise<bool
         // merged into the cloud's list. It stays pending ("Saving…", as offline edits always are)
         // and is tried again as soon as the cloud answers again (see retryListsNow).
         retryListsLater();
+        // The rest of this upload was saved before: what it refused, or what failed, is shown.
+        if (failure || refusedChanges.size) cloudSyncError = failure ? describeCloudError(failure) : refusalMessage();
       } else {
         cloudSyncError = describeCloudError(err instanceof ListMergeError ? { code: err.code, message: err.message } : err);
       }
@@ -2134,21 +2239,56 @@ function workspaceFullySynced(): boolean {
   return cloudReady && lastSyncedSnapshot === state && cloudSyncTimer === undefined && !syncInFlight && !cloudSyncError;
 }
 
+/** Whether the cloud has every change of the open account (see uploadBeforeSignOut). */
+export interface SaveReport {
+  /** An account's workspace was open, so there was something that could need saving. */
+  live: boolean;
+  /** The cloud confirmed every change: nothing is waiting, uploading, refused or failed. */
+  saved: boolean;
+  /** Why not, for the user (null when saved, or when no workspace was open). */
+  problem: string | null;
+}
+
+const NOTHING_OPEN: SaveReport = { live: false, saved: false, problem: null };
+const NOT_UPLOADED_YET = "Some changes haven't reached the cloud yet.";
+
+function saveReport(): SaveReport {
+  if (!activeUid || !cloudReady) return NOTHING_OPEN;
+  const saved = workspaceFullySynced();
+  return { live: true, saved, problem: saved ? null : (cloudSyncError ?? NOT_UPLOADED_YET) };
+}
+
 /**
- * Signs the store out. Pending edits are uploaded first. When the cloud confirms it has everything,
+ * Uploads every waiting change now and says whether the cloud confirmed all of them. Run before
+ * logging out, while still signed in, so the user can decide what to do if something isn't saved.
+ * (While offline it waits for the connection, as signing out does.)
+ */
+export async function uploadBeforeSignOut(): Promise<SaveReport> {
+  const userId = activeUid;
+  if (!userId || !cloudReady) return NOTHING_OPEN;
+  await flushCloudSync();
+  return activeUid === userId ? saveReport() : NOTHING_OPEN;
+}
+
+/**
+ * Signs the store out, and resolves with what the cloud confirmed (see SaveReport). Pending edits
+ * are uploaded first. When the cloud confirms it has everything,
  * this device's copy of the account's workspace is removed (it loads from the cloud at the next
  * sign-in). When it doesn't (an error, or another tab's sign-out cut the upload short), the copy is
  * kept under the account's own key, as before, so signing out never deletes edits the cloud
  * doesn't have. While offline, signing out waits for the upload.
  */
-export async function clearAuthenticatedSession(): Promise<void> {
+export async function clearAuthenticatedSession(): Promise<SaveReport> {
   const epoch = sessionEpoch;
   const uid = activeUid;
+  const opened = Boolean(uid) && cloudReady;
   // Keep unconfirmed edits on this device before uploading, in case the upload fails or never ends.
   if (uid && workspaceIsLive() && !workspaceFullySynced()) writeUserCache(uid, state);
-  if (uid && cloudReady) await flushCloudSync();
+  const flushed = uid && cloudReady ? await flushCloudSync() : true;
   // A new sign-in started while the last edits were uploading: it already reset the store.
-  if (epoch !== sessionEpoch) return;
+  if (epoch !== sessionEpoch) return opened ? { live: true, saved: flushed, problem: flushed ? null : NOT_UPLOADED_YET } : NOTHING_OPEN;
+  // What the cloud confirmed, for the "Signed out" message: never "saved" unless it is.
+  const report = saveReport();
   const live = workspaceIsLive();
   const synced = workspaceFullySynced();
   sessionEpoch += 1;
@@ -2176,6 +2316,7 @@ export async function clearAuthenticatedSession(): Promise<void> {
   state = loadInitialUnauthenticatedState();
   setCurrency(state.settings.currency);
   emit();
+  return report;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3042,6 +3183,31 @@ export async function exportBackup(): Promise<{ json: string; missingImages: num
   return { json, missingImages: unresolved };
 }
 
+/**
+ * What in a backup is larger than an account can store (see limits.ts), as a message naming the
+ * first few items; null when everything fits. Such a backup is refused as a whole, as restoring it
+ * would replace the account's data with data the cloud won't take.
+ */
+function backupLimitProblems(candidate: AppState): string | null {
+  const found: string[] = [];
+  for (const col of DOMAIN_COLLECTIONS) {
+    if (!isLimitedCollection(col)) continue;
+    // Restoring uploads each picture in the backup as a file of its own (see replaceWorkspaceInCloud).
+    for (const item of candidate[col] as unknown[]) {
+      const problem = recordProblems(col, withPictureAsFile(item))[0];
+      if (problem) found.push(`In ${describeRecord(col, item)}: ${problem}`);
+    }
+  }
+  const settings = candidate.settings;
+  if (tooLong(settings.name, MAX_SHORT_TEXT)) found.push(`In your settings: ${tooLongMessage("Your name", settings.name, MAX_SHORT_TEXT)}`);
+  if (tooMuchMoney(settings.monthlyBudget)) found.push(`In your settings: ${tooMuchMoneyMessage("The monthly budget")}`);
+  if (candidate.captures.length > MAX_CAPTURES) found.push(`Quick capture holds up to ${MAX_CAPTURES.toLocaleString("en-US")} items; this backup has ${candidate.captures.length.toLocaleString("en-US")}.`);
+  else if (workspaceTooLarge(candidate, WORKSPACE_FIELDS)) found.push("Your settings, quick capture items and notification history together are larger than an account can store (about 1 MB).");
+  if (!found.length) return null;
+  const more = found.length > 3 ? ` And ${found.length - 3} more.` : "";
+  return `${NOTHING_CHANGED} Some of it is larger than your account can store. ${found.slice(0, 3).join(" ")}${more}`;
+}
+
 export async function importData(json: string): Promise<string | null> {
   try {
     const parsed = JSON.parse(json) as Partial<AppState>;
@@ -3069,6 +3235,10 @@ export async function importData(json: string): Promise<string | null> {
     if (!validation.ok) {
       return validation.error ?? "Backup images exceed your 5 MiB cloud image storage allowance.";
     }
+
+    // Anything the cloud would refuse (too long, too large) is named, and nothing is restored.
+    const tooLarge = backupLimitProblems(candidate);
+    if (tooLarge) return tooLarge;
 
     if (activeUid && cloudReady) {
       const problem = await replaceWorkspaceInCloud(candidate);

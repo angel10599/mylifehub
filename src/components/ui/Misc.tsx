@@ -9,6 +9,7 @@ import {
   imageBytes,
   isBase64Image,
 } from "../../data/storageQuota";
+import { linkTooLong, linkTooLongMessage, normalizeLinkScheme } from "../../data/limits";
 import { resolveImageSrc, useStorageState } from "../../data/store";
 import { cx } from "../../lib/format";
 import { BagArt, CalendarArt, Cloud, EnvelopeArt, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
@@ -264,7 +265,13 @@ export function ImagePicker({
                 className="btn btn-tint"
                 disabled={!/^https?:\/\/.+/i.test(url.trim())}
                 onClick={() => {
-                  onChange(url.trim());
+                  const link = normalizeLinkScheme(url.trim());
+                  // The cloud refuses longer links; say so instead of saving one it won't keep.
+                  if (linkTooLong(link)) {
+                    setError(linkTooLongMessage(link));
+                    return;
+                  }
+                  onChange(link);
                   setUrl("");
                   setError(null);
                 }}

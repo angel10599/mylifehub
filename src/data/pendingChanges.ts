@@ -122,7 +122,8 @@ interface Difference {
   pos?: number;
 }
 
-const unitId = (u: { kind: UnitKind; field: string; key?: string }) => `${u.kind}\u0000${u.field}\u0000${u.key ?? ""}`;
+/** The id of a unit: which record, setting, flag, list item or value it is. */
+export const unitId = (u: { kind: UnitKind; field: string; key?: string }) => `${u.kind}\u0000${u.field}\u0000${u.key ?? ""}`;
 
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;

@@ -30,6 +30,7 @@ import { ACTION_LABEL, ALL_LABEL, metaOptions, withAll, withCounts } from "../da
 import { BILL_STATUS_LABEL, billStatus, financeSummary, offsetLabel, spendingSeriesForMonth, type BillStatus } from "../data/selectors";
 import { nextDate, payBill, remove, reopenBill, setMonthBudget, useAppState } from "../data/store";
 import type { Bill, BillCategory } from "../data/types";
+import { tooMuchMoney, tooMuchMoneyMessage } from "../data/limits";
 import { addDays, addMonths, compareDeadlines, formatDate, formatFull, formatTime, fromISO, monthLabel, todayISO, weekdayShort } from "../lib/date";
 import { cx, money } from "../lib/format";
 import { monthColumns, SpendingTrendChart } from "./MoneyCharts";
@@ -461,6 +462,7 @@ export function SpendingView() {
               e.preventDefault();
               const v = parseMoney(budget);
               if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
+              if (tooMuchMoney(v)) return toast({ title: tooMuchMoneyMessage("The budget"), tone: "error" });
               setMonthBudget(key, v);
               toast({ title: `Budget for ${monthName} saved`, body: money(v) });
             }}

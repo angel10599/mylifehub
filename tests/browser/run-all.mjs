@@ -13,6 +13,7 @@ const suites = [
   ["Browser: account flow (sign-up, onboarding, switching, refresh, errors, loading)", "tests/browser/account-flow.mjs"],
   ["Browser: tasks, wishlist purchases and budgets", "tests/browser/behaviour.mjs"],
   ["Browser: confirmation dialogs and account deletion", "tests/browser/confirmations.mjs"],
+  ["Browser: several tabs stay signed in, Log out ends the session everywhere, too-long fields refused, honest sign-out message", "tests/browser/sign-in-safety.mjs"],
   ["Browser: update notice, outdated pages and error screens", "tests/browser/updates.mjs"],
   ["Browser: installable app (PWA), service worker, offline, install steps", "tests/browser/pwa.mjs"],
   ["Browser: data safety, ticks kept when the tab closes right away (offline and online)", "tests/browser/data-safety.mjs"],

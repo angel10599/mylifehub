@@ -630,6 +630,128 @@ console.log("\n[O] Saved event links from before the Events tab open the event (
 }
 
 // ------------------------------------------------------------------
+console.log("\n[U] Field limits: the same as the cloud's security rules; what's too long is named, never saved");
+{
+  const limits = await src("data/limits.ts");
+  const must = (cond, what) => { if (!cond) throw new Error(what); return true; };
+  const { readFileSync } = await import("node:fs");
+  const rules = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  const one = (re) => {
+    const m = rules.match(re);
+    if (!m) throw new Error(`not found in firestore.rules: ${re}`);
+    return Number(m[1]);
+  };
+  const every = (re) => [...rules.matchAll(re)].map((m) => Number(m[1]));
+  check("titles and names: same limit as the rules' isShortText", () => eq(limits.MAX_SHORT_TEXT, one(/function isShortText\(v\) \{ return isText\(v, (\d+)\)/)));
+  check("details and notes: same limit as isLongText", () => eq(limits.MAX_LONG_TEXT, one(/function isLongText\(v\) \{ return isText\(v, (\d+)\)/)));
+  check("amounts: same limit as isMoney", () => eq(limits.MAX_MONEY, one(/function isMoney\(v\) \{ return v is number && v >= 0 && v <= (\d+);/)));
+  check("links: same limit as isUrl", () => eq(limits.MAX_URL, one(/function isUrl\(v\) \{ return v is string && v\.size\(\) <= (\d+)/)));
+  check("note text, tags, milestones, custom dates, quick capture: same as the rules", () =>
+    eq(
+      [limits.MAX_NOTE_BODY, limits.MAX_NOTE_TAGS, limits.MAX_MILESTONES, limits.MAX_CUSTOM_DATES, limits.MAX_CAPTURES],
+      [one(/isText\(d\.body, (\d+)\)/), one(/isList\(d\.tags, (\d+)\)/), one(/isList\(d\.milestones, (\d+)\)/), one(/isList\(d\.customDates, (\d+)\)/), one(/isList\(d\.captures, (\d+)\)/)],
+    ));
+  check("contributions/payments and reminder times: same as both rules that use them", () =>
+    eq([every(/isList\(d\.history, (\d+)\)/g), every(/isList\(d\.offsets, (\d+)\)/g)], [[limits.MAX_HISTORY, limits.MAX_HISTORY], [limits.MAX_REMINDER_OFFSETS, limits.MAX_REMINDER_OFFSETS]]));
+  check("onboarding income and budget: same as the profile rule", () =>
+    eq(every(/o\.monthly(?:Income|Budget) == null \|\| isNum\(o\.monthly(?:Income|Budget), 0, (\d+)\)/g), [limits.MAX_ONBOARDING_MONEY, limits.MAX_ONBOARDING_MONEY]));
+  check("a record's size limit stays below Firestore's 1 MiB per document", () => limits.MAX_RECORD_BYTES < 1_048_576);
+
+  // Every field a person types into that the rules limit is checked by the app, with the same limit
+  const RULE_FUNCTION = { tasks: "isTask", events: "isEvent", reminders: "isReminder", savings: "isSavingsGoal", bills: "isBill", expenses: "isExpense", wishlist: "isWishItem", goals: "isGoal", notes: "isNote" };
+  const APP_SET = new Set(["spawnedId", "savingsGoalId", "expenseId", "color", "icon"]); // ids and choices the app sets, never typed
+  const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+  const ruleLimits = (col, fn) => {
+    const startAt = rules.indexOf(`function ${fn}(d, userId, docId) {`);
+    if (startAt < 0) throw new Error(`no ${fn} in firestore.rules`);
+    const body = rules.slice(startAt, rules.indexOf("\n    function ", startAt + 1));
+    const found = {};
+    const add = (field, limit) => { if (!APP_SET.has(field)) found[field] = limit; };
+    for (const m of body.matchAll(/(?:isTitle|isShortText)\(d\.(\w+)\)|isOptShort\(d, '(\w+)'\)/g)) add(m[1] ?? m[2], `text ${limits.MAX_SHORT_TEXT}`);
+    for (const m of body.matchAll(/isLongText\(d\.(\w+)\)|isOptLong\(d, '(\w+)'\)/g)) add(m[1] ?? m[2], `text ${limits.MAX_LONG_TEXT}`);
+    for (const m of body.matchAll(/isText\(d\.(\w+), (\d+)\)/g)) add(m[1], `text ${m[2]}`);
+    for (const m of body.matchAll(/is(?:Positive)?Money\(d\.(\w+)\)/g)) add(m[1], "money");
+    for (const m of body.matchAll(/isList\(d\.(\w+), (\d+)\)/g)) add(m[1], `list ${m[2]}`);
+    for (const m of body.matchAll(/isOptUrl\(d, '(\w+)'\)/g)) add(m[1], "link");
+    // Pictures are checked where the collection's writes are allowed (isOptImageCreate)
+    const block = rules.slice(rules.indexOf(`match /${col}/{docId}`));
+    if (block.slice(0, block.indexOf("match /", 1)).includes("isOptImageCreate(request.resource.data, 'image')")) found.image = "link";
+    return sorted(found);
+  };
+  const appLimits = (col) => sorted(Object.fromEntries(limits.RECORD_CHECKS[col].map((c) => [c.field, c.kind === "text" || c.kind === "list" ? `${c.kind} ${c.max}` : c.kind])));
+  for (const [col, fn] of Object.entries(RULE_FUNCTION)) {
+    check(`${col}: the app checks the same fields, with the same limits, as ${fn} in the rules`, () => eq(appLimits(col), ruleLimits(col, fn), col));
+  }
+
+  // Counting the way the rules count (UTF-16 code units, checked against the emulator)
+  const P = limits.recordProblems;
+  const tooLongTitle = (n) => `The title is too long (${n.toLocaleString("en-US")} characters). The most allowed is 2,000.`;
+  check("a title of 2,000 letters is fine; 2,001 is named as too long", () =>
+    eq(P("tasks", { title: "x".repeat(2000) }), []) && eq(P("tasks", { title: "x".repeat(2001) }), [tooLongTitle(2001)]));
+  check("Chinese characters count one each: 2,000 fine, 2,001 too long", () =>
+    eq(P("tasks", { title: "中".repeat(2000) }), []) && eq(P("tasks", { title: "中".repeat(2001) }), [tooLongTitle(2001)]));
+  check("an emoji counts two (as the rules count it): 1,000 fine, 1,001 too long", () =>
+    eq(P("events", { title: "😀".repeat(1000) }), []) && eq(P("events", { title: "😀".repeat(1001) }), [tooLongTitle(2002)]));
+  check("details: 100,000 fine, 100,001 too long", () =>
+    eq(P("tasks", { title: "T", description: "d".repeat(100_000) }), []) &&
+    eq(P("tasks", { title: "T", description: "d".repeat(100_001) }), ["The details are too long (100,001 characters). The most allowed is 100,000."]) &&
+    eq(P("events", { title: "E", notes: "n".repeat(100_001) }), ["The notes are too long (100,001 characters). The most allowed is 100,000."]) &&
+    eq(P("expenses", { title: "E", amount: 1, note: "n".repeat(100_001) }), ["The note is too long (100,001 characters). The most allowed is 100,000."]));
+  check("amounts: 1,000,000,000,000,000 fine, anything more too large", () =>
+    eq(P("bills", { name: "Rent", amount: 1e15 }), []) && eq(P("bills", { name: "Rent", amount: 1e15 + 1 }), ["The amount is too large. The most allowed is 1,000,000,000,000,000."]));
+  check("links: 8,192 characters fine, 8,193 too long", () => {
+    const at = "https://example.com/" + "a".repeat(8192 - 20);
+    return eq(P("wishlist", { name: "Lamp", price: 1, link: at }), []) &&
+      eq(P("wishlist", { name: "Lamp", price: 1, link: at + "a" }), ["The product link is too long (8,193 characters). The most allowed is 8,192."]);
+  });
+  check("a link with HTTPS:// in capitals is refused by the rules; the forms write it in lowercase first", () =>
+    eq(P("wishlist", { name: "Lamp", price: 1, link: "HTTPS://example.com" }), ["The product link must start with http:// or https://."]) &&
+    eq(limits.normalizeLinkScheme("HTTPS://Example.com/Path"), "https://Example.com/Path") &&
+    eq(P("wishlist", { name: "Lamp", price: 1, link: limits.normalizeLinkScheme("HTTPS://example.com") }), []));
+  check("uploaded pictures (file: references, inline data:) aren't treated as web links", () =>
+    eq(P("goals", { title: "G", milestones: [], image: "file:img_abc" }), []) && eq(P("goals", { title: "G", milestones: [], image: "data:image/png;base64,iVBORw0KGgo=" }), []));
+  check("lists: 1,000 milestones fine, 1,001 named; 501 tags named", () =>
+    eq(P("goals", { title: "G", milestones: Array(1000).fill({ id: "m", title: "", done: false }) }), []) &&
+    eq(P("goals", { title: "G", milestones: Array(1001).fill({ id: "m", title: "", done: false }) }), ["Milestones: 1,001. The most allowed is 1,000."]) &&
+    eq(P("notes", { title: "N", body: "", tags: Array(501).fill("t") }), ["Tags: 501. The most allowed is 500."]));
+  check("a note under the text limit but over 1 MB (3 bytes per Chinese character) is named as too large", () => {
+    const note = { id: "n1", kind: "note", title: "Big", body: "中".repeat(400_000), tags: [] };
+    const [problem, ...rest] = P("notes", note);
+    return eq(rest, []) && must(/^This note is too large to save to your account \(1\.2 MB\)\. The most one note can hold is about 1 MB\.$/.test(problem), problem);
+  });
+  check("in a journal entry it's called a journal entry; records are named by their title", () =>
+    eq(P("notes", { kind: "journal", title: "", body: "日".repeat(400_000), tags: [] })[0].startsWith("This journal entry is too large"), true) &&
+    eq(limits.describeRecord("tasks", { title: "Buy milk" }), "the task “Buy milk”") &&
+    eq(limits.describeRecord("expenses", { title: "" }), "the expense") &&
+    eq(limits.describeRecord("savings", { name: "x".repeat(50) }), `the savings goal “${"x".repeat(40)}…”`));
+  check("a newly chosen picture counts as its short file reference (it's uploaded on its own); one kept inline counts in full", () => {
+    const goal = { id: "g1", title: "Trip", milestones: [], description: "d".repeat(100_000), image: "data:image/jpeg;base64,/9j/" + "A".repeat(933_328) };
+    return must(limits.recordTooLarge(goal), "an inline picture wasn't counted") && must(!limits.recordTooLarge(limits.withPictureAsFile(goal)), "the new picture was counted in full")
+      && eq(limits.withPictureAsFile({ id: "g2", image: "file:img_1" }).image, "file:img_1");
+  });
+
+  // Restoring a backup: anything the cloud would refuse is named and nothing is changed
+  reset({ tasks: [mkTask({ id: "t-keep", title: "Keep me" })] });
+  const before = JSON.stringify(base());
+  const backup = (over) => JSON.stringify({ ...base(), tasks: [], ...over });
+  const msg = await store.importData(backup({ tasks: [mkTask({ id: "t-long", title: "L".repeat(2001) })], expenses: [{ id: "x1", title: "Lunch", amount: 1e16, category: "food", date: today }] }));
+  check("a backup with a too-long title and a too-large amount is refused, naming both", () =>
+    must(typeof msg === "string" && msg.startsWith("The backup couldn't be restored, so nothing was changed. Some of it is larger than your account can store."), msg)
+    && must(msg.includes(`In the task “${"L".repeat(40)}…”: The title is too long (2,001 characters).`), msg) && must(msg.includes("In the expense “Lunch”: The amount is too large."), msg));
+  check("…and nothing was changed", () => eq(JSON.stringify(base()) === before, true));
+  const tooManyCaptures = await store.importData(backup({ captures: Array.from({ length: 10_001 }, (_, i) => ({ id: `c${i}`, text: "x", createdAt: nowIso() })) }));
+  check("a backup with more than 10,000 quick capture items is refused", () =>
+    must((tooManyCaptures ?? "").includes("Quick capture holds up to 10,000 items; this backup has 10,001."), tooManyCaptures ?? "restored") && eq(JSON.stringify(base()) === before, true));
+  const bigPicture = await store.importData(backup({
+    tasks: [mkTask({ id: "t-restored", title: "Restored" })],
+    goals: [{ id: "g-pic", title: "Trip", description: "d".repeat(100_000), category: "personal", startDate: today, milestones: [], manualProgress: 0, status: "active", createdAt: nowIso(), image: "data:image/jpeg;base64,/9j/" + "A".repeat(933_328) }],
+  }));
+  check("a backup whose goal has a large picture is restored (the picture is stored as a file, not in the goal)", () =>
+    must(bigPicture === null, bigPicture ?? "") && must(base().goals.find((g) => g.id === "g-pic")?.image?.startsWith("file:"), "the picture wasn't stored as a file") && must(!!T("t-restored"), "not restored"));
+  reset();
+}
+
+// ------------------------------------------------------------------
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (failures.length) console.log("Failed:\n - " + failures.join("\n - "));
 process.exit(fail ? 1 : 0);

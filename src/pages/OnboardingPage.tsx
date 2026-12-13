@@ -33,6 +33,7 @@ import {
   createInitialOnboardingProfile,
 } from "../data/onboarding";
 import { describeLoadError, useAppState } from "../data/store";
+import { MAX_ONBOARDING_MONEY, tooMuchMoney, tooMuchMoneyMessage } from "../data/limits";
 import type {
   OnboardingActivity,
   OnboardingProfile,
@@ -239,7 +240,7 @@ export default function OnboardingPage() {
       return;
     }
     const val = parseMoney(trimmed);
-    if (val !== null && val >= 0) {
+    if (val !== null && val >= 0 && !tooMuchMoney(val, MAX_ONBOARDING_MONEY)) {
       commitDraft((prev) => ({
         ...prev,
         monthlyIncome: val,
@@ -271,7 +272,7 @@ export default function OnboardingPage() {
       return;
     }
     const val = parseMoney(trimmed);
-    if (val !== null && val > 0) {
+    if (val !== null && val > 0 && !tooMuchMoney(val, MAX_ONBOARDING_MONEY)) {
       commitDraft((prev) => ({
         ...prev,
         monthlyBudget: val,
@@ -380,6 +381,10 @@ export default function OnboardingPage() {
           setError("Please enter a valid non-negative amount.");
           return;
         }
+        if (tooMuchMoney(val, MAX_ONBOARDING_MONEY)) {
+          setError(tooMuchMoneyMessage("That amount", MAX_ONBOARDING_MONEY));
+          return;
+        }
       }
     }
 
@@ -393,6 +398,10 @@ export default function OnboardingPage() {
         const val = parseMoney(trimmed);
         if (val === null || val <= 0) {
           setError("Please enter a budget amount above zero, or choose to decide later.");
+          return;
+        }
+        if (tooMuchMoney(val, MAX_ONBOARDING_MONEY)) {
+          setError(tooMuchMoneyMessage("That amount", MAX_ONBOARDING_MONEY));
           return;
         }
       }

@@ -453,9 +453,9 @@ function AccountMenu() {
     if (signingOut) return;
     setSigningOut(true);
     try {
+      // The "Signed out" message (what was actually saved) comes from confirmedLogout.
       if (!(await confirmedLogout())) return;
       nav("/login", { replace: true });
-      toast({ title: "Signed out", body: "Your data is safely saved in your account.", tone: "info" });
     } catch {
       toast({ title: "Couldn't sign out", body: "Please try again.", tone: "error" });
     } finally {

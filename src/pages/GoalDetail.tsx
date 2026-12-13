@@ -15,6 +15,7 @@ import { patch, remove, useAppState } from "../data/store";
 import type { GoalStatus } from "../data/types";
 import { daysUntil, diffDays, formatDate, formatFull, todayISO } from "../lib/date";
 import { cx, uid } from "../lib/format";
+import { MAX_MILESTONES, MAX_SHORT_TEXT, recordTooLarge, recordTooLargeMessage, tooLong, tooLongMessage } from "../data/limits";
 import { GoalCover } from "../sections/GoalsView";
 
 export default function GoalDetail() {
@@ -26,6 +27,7 @@ export default function GoalDetail() {
   const toast = useToast();
   const [draft, setDraft] = useState("");
   const [draftDue, setDraftDue] = useState("");
+  const [draftError, setDraftError] = useState("");
   const g = s.goals.find((x) => x.id === id);
   const today = todayISO();
 
@@ -56,7 +58,18 @@ export default function GoalDetail() {
   const setMilestones = (milestones: typeof g.milestones) => patch("goals", g.id, { milestones });
   const addMs = () => {
     if (!draft.trim()) return;
-    setMilestones([...g.milestones, { id: uid("m_"), title: draft.trim(), done: false, due: draftDue || undefined }]);
+    const next = [...g.milestones, { id: uid("m_"), title: draft.trim(), done: false, due: draftDue || undefined }];
+    // The cloud refuses a goal with more (or larger) milestones than this; say so instead of saving it.
+    const problem = tooLong(draft.trim(), MAX_SHORT_TEXT)
+      ? tooLongMessage("The milestone", draft.trim(), MAX_SHORT_TEXT)
+      : next.length > MAX_MILESTONES
+        ? `A goal can have up to ${MAX_MILESTONES.toLocaleString("en-US")} milestones.`
+        : recordTooLarge({ ...g, milestones: next })
+          ? recordTooLargeMessage("goal", { ...g, milestones: next })
+          : "";
+    setDraftError(problem);
+    if (problem) return;
+    setMilestones(next);
     setDraft("");
     setDraftDue("");
   };
@@ -182,11 +195,22 @@ export default function GoalDetail() {
               addMs();
             }}
           >
-            <input className="input min-w-[180px] flex-1" placeholder="Add a milestone" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="New milestone" />
+            <input
+              className="input min-w-[180px] flex-1"
+              placeholder="Add a milestone"
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setDraftError("");
+              }}
+              aria-label="New milestone"
+              aria-invalid={!!draftError || undefined}
+            />
             <input type="date" className="input w-[160px]" value={draftDue} onChange={(e) => setDraftDue(e.target.value)} aria-label="Milestone due date (optional)" />
             <button className="btn btn-tint" disabled={!draft.trim()}>
               <Plus size={16} /> Add
             </button>
+            {draftError && <p className="field-error w-full">{draftError}</p>}
           </form>
         </section>
 

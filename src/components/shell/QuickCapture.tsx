@@ -1,6 +1,8 @@
 import { ArrowRightLeft, CalendarDays, Heart, Inbox, Lightbulb, ListTodo, NotebookPen, ReceiptText, Target, Trash, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import { remove, setState, upsert, useAppState } from "../../data/store";
+import { MAX_CAPTURES, MAX_SHORT_TEXT, tooLong, tooLongMessage, workspaceTooLarge } from "../../data/limits";
+import { WORKSPACE_FIELDS } from "../../data/pendingChanges";
+import { getState, remove, setState, upsert, useAppState } from "../../data/store";
 import type { Capture } from "../../data/types";
 import { uid } from "../../lib/format";
 import { useEditor, type EditorKind } from "../forms/EditorContext";
@@ -31,9 +33,32 @@ function suggest(text: string) {
   return TASK;
 }
 
-export function addCaptures(lines: string[]) {
+function newCaptures(lines: string[]): Capture[] {
   const now = new Date().toISOString();
-  setState((st) => ({ ...st, captures: [...lines.map((l) => ({ id: uid("c_"), text: l, createdAt: now })), ...st.captures] }));
+  return lines.map((l) => ({ id: uid("c_"), text: l, createdAt: now }));
+}
+
+export function addCaptures(lines: string[]) {
+  const added = newCaptures(lines);
+  setState((st) => ({ ...st, captures: [...added, ...st.captures] }));
+}
+
+/**
+ * Why these lines can't be added (the cloud would refuse them), or "" when they can. Each line
+ * becomes a title later, so it's limited like one; the brain dump is kept in the account's
+ * workspace document, whose size the cloud limits too.
+ */
+export function captureProblem(lines: string[]): string {
+  const long = lines.find((l) => tooLong(l, MAX_SHORT_TEXT));
+  if (long) return tooLongMessage(lines.length > 1 ? "One line" : "This", long, MAX_SHORT_TEXT);
+  const st = getState();
+  if (st.captures.length + lines.length > MAX_CAPTURES) {
+    return `Quick capture holds up to ${MAX_CAPTURES.toLocaleString("en-US")} items. Sort or delete some first.`;
+  }
+  if (workspaceTooLarge({ ...st, captures: [...newCaptures(lines), ...st.captures] }, WORKSPACE_FIELDS)) {
+    return "That's more than quick capture can hold. Sort or delete some items first.";
+  }
+  return "";
 }
 
 function CaptureRow({ c }: { c: Capture }) {
@@ -92,10 +117,14 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [error, setError] = useState("");
   const close = useCallback(() => setOpen(false), []);
   const save = () => {
     const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return;
+    const problem = captureProblem(lines);
+    setError(problem);
+    if (problem) return;
     addCaptures(lines);
     setText("");
     toast({ title: lines.length === 1 ? "Caught it" : `Caught ${lines.length} things` });
@@ -139,14 +168,24 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
             className="input !min-h-[96px]"
             placeholder={"One thing per line, for example:\nbuy batteries\npay the water bill on Friday"}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError("");
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 save();
               }
             }}
+            aria-invalid={!!error || undefined}
+            aria-describedby={error ? "capture-error" : undefined}
           />
+          {error && (
+            <p id="capture-error" className="field-error">
+              {error}
+            </p>
+          )}
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-soft text-xs">Ctrl + Enter saves. Each line becomes its own item.</span>
             <button className="btn btn-primary btn-sm" onClick={save} disabled={!text.trim()}>

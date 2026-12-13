@@ -60,6 +60,7 @@ import {
   useStorageState,
 } from "../data/store";
 import type { AlarmPreset, AlarmTone, FileParentKind, NotifKind, WidgetId } from "../data/types";
+import { tooMuchMoney, tooMuchMoneyMessage } from "../data/limits";
 import { ALARM_TONES, playToneOnce } from "../lib/alarmAudio";
 import { monthLabel, todayISO } from "../lib/date";
 import { CURRENCIES, cx, money } from "../lib/format";
@@ -165,6 +166,7 @@ function General() {
                 e.preventDefault();
                 const v = parseMoney(budget);
                 if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
+                if (tooMuchMoney(v)) return toast({ title: tooMuchMoneyMessage("The budget"), tone: "error" });
                 updateSettings({ monthlyBudget: v });
                 toast({ title: `Budget for ${monthLabel(todayISO())} saved`, body: money(v) });
               }}

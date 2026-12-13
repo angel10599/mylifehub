@@ -35,6 +35,7 @@ import { ACTION_LABEL, ALL_LABEL, LIST_STATUS_LABEL, SORT_ICON, SORT_LABEL, comp
 import { getState, patch, payBill, remove, reopenBill, savedAmount, setState, setTaskCompleted, toggleTask, upsert, useAppState } from "../data/store";
 import { COMPLETED_TASK_RETENTION_DAYS, completedOnDay, describeRepeat, retentionDaysLeft, todayTaskProgress } from "../data/taskLifecycle";
 import type { BillCategory, CalendarEvent, EventCategory, Task, TaskCategory, WishCategory } from "../data/types";
+import { MAX_SHORT_TEXT, tooLong } from "../data/limits";
 import { addDays, compareDeadlines, formatDate, formatLong, formatTime, fromISO, relativeDay, todayISO } from "../lib/date";
 import { cx, money, uid } from "../lib/format";
 
@@ -248,7 +249,10 @@ function UnifiedTaskRow({ e, today, focused }: { e: UnifiedEntry; today: string;
             hidden: e.kind !== "task" || !e.task,
             onSelect: () => {
               if (!e.task) return;
-              upsert("tasks", { ...e.task, id: uid("t_"), completed: false, completedAt: undefined, retainFrom: undefined, spawnedId: undefined, title: `${e.task.title} (copy)`, createdAt: new Date().toISOString() });
+              // A name at the length limit keeps its name (the cloud would refuse a longer one).
+              const copyTitle = `${e.task.title} (copy)`;
+              const title = tooLong(copyTitle, MAX_SHORT_TEXT) ? e.task.title : copyTitle;
+              upsert("tasks", { ...e.task, id: uid("t_"), completed: false, completedAt: undefined, retainFrom: undefined, spawnedId: undefined, title, createdAt: new Date().toISOString() });
               toast({ title: "Task duplicated" });
             },
           },
