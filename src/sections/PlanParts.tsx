@@ -91,11 +91,11 @@ export function PlanCard({
           <h3 className="h-card min-w-0 flex-1 break-words leading-snug">{title}</h3>
           {right && <div className="plan-over flex flex-none items-start gap-2">{right}</div>}
         </div>
-        {sub && <p className="plan-sub text-soft text-[0.84rem]">{sub}</p>}
+        {sub && <p className="plan-sub text-soft text-body-sm">{sub}</p>}
         {row3}
         {(meta || actions) && (
           <div className="mt-auto flex flex-wrap items-center gap-x-2.5 gap-y-2 pt-1.5">
-            {meta && <span className="text-soft min-w-0 text-[0.78rem]">{meta}</span>}
+            {meta && <span className="text-soft min-w-0 text-small">{meta}</span>}
             {actions && <div className="plan-over ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</div>}
           </div>
         )}

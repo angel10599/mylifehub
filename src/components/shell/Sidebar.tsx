@@ -40,7 +40,7 @@ export function Sidebar() {
         <div className={cx("sidebar-brand flex items-center gap-2.5 px-4 pt-5 pb-4", compact && "justify-center px-0")}>
           <NavLink to="/" className="flex min-w-0 items-center gap-2.5" aria-label="MyLifeHub home">
             <Logo size={46} className="-translate-y-[2px]" />
-            <span className="nav-label font-display text-[1.32rem] leading-none font-semibold" style={{ fontVariationSettings: '"SOFT" 100, "WONK" 1' }}>
+            <span className="nav-label font-display text-title leading-none font-semibold" style={{ fontVariationSettings: '"SOFT" 100, "WONK" 1' }}>
               MyLifeHub
             </span>
           </NavLink>

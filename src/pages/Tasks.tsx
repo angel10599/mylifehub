@@ -186,20 +186,20 @@ function UnifiedTaskRow({ e, today, focused }: { e: UnifiedEntry; today: string;
       </div>
       <div className="min-w-0 flex-1">
         <button className="block w-full text-left" onClick={openEditor}>
-          <span className={cx("block break-words text-[0.95rem] leading-snug font-medium", e.completed && "done-text font-normal")}>{e.title}</span>
+          <span className={cx("block break-words text-body leading-snug font-medium", e.completed && "done-text font-normal")}>{e.title}</span>
         </button>
         {e.description && (
-          <ExpandableText text={e.description} lines={2} className="text-soft mt-0.5 text-[0.82rem] leading-relaxed" />
+          <ExpandableText text={e.description} lines={2} className="text-soft mt-0.5 text-small leading-relaxed" />
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {e.date && (
-            <Tag color={overdue ? "#d9574f" : e.date === today ? "var(--c-primary)" : "#9a93b0"}>
+            <Tag color={overdue ? "var(--c-danger)" : e.date === today ? "var(--c-primary)" : "#9a93b0"}>
               {overdue ? `Overdue · ${formatDate(e.date)}` : relativeDay(e.date, today)}
               {e.time ? ` · ${formatTime(e.time)}` : ""}
             </Tag>
           )}
           {e.kind === "task" && e.completed && e.task && (
-            <Tag color="#22a876" icon={Check}>
+            <Tag color="var(--c-success)" icon={Check}>
               {completedOnDay(e.task) ? `Done ${formatDate(completedOnDay(e.task)!)} · ` : ""}
               {retentionDaysLeft(e.task) <= 1 ? "clears within a day" : `clears in ${retentionDaysLeft(e.task)} days`}
             </Tag>
@@ -297,9 +297,9 @@ function EventRow({ e, today, focused }: { e: EventEntry; today: string; focused
       </div>
       <div className="min-w-0 flex-1">
         <button className="block w-full text-left" onClick={open}>
-          <span className="block break-words text-[0.95rem] leading-snug font-medium">{ev.title}</span>
+          <span className="block break-words text-body leading-snug font-medium">{ev.title}</span>
         </button>
-        <p className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[0.82rem]">
+        <p className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-small">
           <span className={cx(ev.date === today && "font-semibold text-[color-mix(in_srgb,var(--c-primary)_60%,var(--c-text))]")}>{relativeDay(ev.date, today)}</span>
           {time && <span aria-hidden="true">·</span>}
           {time && <span>{time}</span>}
@@ -311,7 +311,7 @@ function EventRow({ e, today, focused }: { e: EventEntry; today: string; focused
             </span>
           )}
         </p>
-        {ev.notes && <ExpandableText text={ev.notes} lines={2} className="text-soft mt-0.5 text-[0.82rem] leading-relaxed" />}
+        {ev.notes && <ExpandableText text={ev.notes} lines={2} className="text-soft mt-0.5 text-small leading-relaxed" />}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {e.past && <Tag color="#9a93b0">Past</Tag>}
           {e.alarmBadge && !e.past && (
@@ -676,13 +676,13 @@ export default function Tasks() {
     ) : (
       <div className="grid gap-5">
         {view === "completed" && (
-          <p className="text-soft -mb-2 px-3 text-[0.8rem]">
+          <p className="text-soft -mb-2 px-3 text-small">
             Completed tasks stay here for {COMPLETED_TASK_RETENTION_DAYS} days after you finish them, then clear automatically. Reopen one to bring it back.
           </p>
         )}
         {groups.map(([label, list]) => (
           <div key={label || "list"}>
-            {label && <p className={cx("mb-2 px-3 text-[0.82rem] font-semibold", label === "Overdue" ? "text-[#d0475a]" : "text-soft")}>{label}</p>}
+            {label && <p className={cx("mb-2 px-3 text-small font-semibold", label === "Overdue" ? "text-danger-ink" : "text-soft")}>{label}</p>}
             <ul className="-mx-1 grid gap-1">
               {list.map((e) => (
                 <UnifiedTaskRow key={e.id} e={e} today={today} focused={focus === e.refId} />
@@ -716,7 +716,7 @@ export default function Tasks() {
       <div className="grid gap-5">
         {eventGroups.map(([label, list]) => (
           <div key={label || "list"}>
-            {label && <p className="text-soft mb-2 px-3 text-[0.82rem] font-semibold">{label}</p>}
+            {label && <p className="text-soft mb-2 px-3 text-small font-semibold">{label}</p>}
             <ul className="-mx-1 grid gap-1">
               {list.map((e) => (
                 <EventRow key={e.ev.id} e={e} today={today} focused={focus === e.ev.id} />
@@ -887,7 +887,7 @@ export default function Tasks() {
                   {byCat.map(({ c, open, total }) => (
                     <li key={c}>
                       <button className="w-full text-left" onClick={() => (setCat(c), setNav({ type: "tasks", tab: "all" }, false))}>
-                        <span className="mb-1 flex items-center justify-between text-[0.85rem]">
+                        <span className="mb-1 flex items-center justify-between text-body-sm">
                           <span className="flex items-center gap-1.5">
                             <span className="dot" style={{ ["--tag" as string]: TASK_CATS[c].color }} />
                             {TASK_CATS[c].label}

@@ -58,10 +58,10 @@ export function Pagination({
       <p className="text-soft num text-xs font-medium">
         Showing {start}–{end} of {total} records
       </p>
-      <nav aria-label="Pagination" className="flex flex-wrap items-center gap-1">
+      <nav aria-label="Pagination" className="flex flex-wrap items-center gap-x-1 gap-y-3.5">
         <button
           type="button"
-          className="btn btn-ghost btn-sm !min-h-[30px] !px-2 text-xs disabled:pointer-events-none disabled:opacity-40"
+          className="hit-44 btn btn-ghost btn-sm !min-h-[30px] !px-2 text-xs [--hit-x:4px] disabled:pointer-events-none disabled:opacity-40"
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
@@ -79,7 +79,7 @@ export function Pagination({
               aria-current={p === page ? "page" : undefined}
               onClick={() => onPageChange(p)}
               className={cx(
-                "num grid min-w-[30px] h-[30px] place-items-center rounded-[var(--r-xs)] px-2 text-xs font-semibold transition-colors",
+                "hit-44 num grid min-w-[30px] h-[30px] place-items-center [--hit-x:4px] rounded-[var(--r-xs)] px-2 text-xs font-semibold transition-colors",
                 p === page
                   ? "bg-[var(--c-primary)] text-[var(--c-primary-ink)] shadow-sm"
                   : "text-soft hover:bg-[var(--tint)] hover:text-ink",
@@ -91,7 +91,7 @@ export function Pagination({
         )}
         <button
           type="button"
-          className="btn btn-ghost btn-sm !min-h-[30px] !px-2 text-xs disabled:pointer-events-none disabled:opacity-40"
+          className="hit-44 btn btn-ghost btn-sm !min-h-[30px] !px-2 text-xs [--hit-x:4px] disabled:pointer-events-none disabled:opacity-40"
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
         >

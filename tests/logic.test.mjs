@@ -630,6 +630,378 @@ console.log("\n[O] Saved event links from before the Events tab open the event (
 }
 
 // ------------------------------------------------------------------
+console.log("\n[P] Signed money (Home's \"saved this month\", Money's jars and history)");
+{
+  const fmt = await src("lib/format.ts");
+  fmt.setCurrency("PHP");
+  const plain = (v) => fmt.money(v, { decimals: false });
+  check("money in: +₱1,700", () => eq(fmt.signedMoney(1700, { decimals: false }), "+" + plain(1700)));
+  check("money out: a minus sign, never \"+-\"", () => eq(fmt.signedMoney(-200, { decimals: false }), "\u2212" + plain(200)) && !fmt.signedMoney(-200).includes("+") && !fmt.signedMoney(-200).includes("-"));
+  check("nothing: no sign", () => eq(fmt.signedMoney(0, { decimals: false }), plain(0)));
+  check("cents shown when there are cents", () => eq(fmt.signedMoney(-12.5), "\u2212" + fmt.money(12.5)));
+  // The month total Home shows: withdrawals larger than deposits give a negative month
+  const s = store.getState();
+  const T = date.todayISO();
+  const st = { ...s, savings: [{ id: "sm1", name: "Jar", target: 1000, color: "#000", icon: "gift", achieved: false, createdAt: "", history: [{ id: "a", date: T, amount: 100 }, { id: "b", date: T, amount: -300 }] }] };
+  const f = sel.financeSummary(st, T);
+  check("a month with more taken out than saved: −₱200 saved this month", () => eq(f.savedThisMonth, -200) && eq(fmt.signedMoney(f.savedThisMonth, { decimals: false }), "\u2212" + plain(200)));
+}
+
+// ------------------------------------------------------------------
+console.log("\n[Q] Repeating bills keep their day of the month (found again from payment history)");
+{
+  const bs = await src("data/billSchedule.ts");
+  // Noon local time on a date, for rollover's "now"
+  const at = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d, 12).getTime(); };
+  let n = 0;
+  const pays = (...dates) => dates.map((d) => ({ id: `bp-${++n}`, paidOn: d, amount: 100, forDue: d }));
+  // A bill whose cycle due on `dueDate` has been paid (its payment is recorded too), after earlier payments `earlier`
+  const paid = (frequency, dueDate, earlier = []) => ({ id: `b-${++n}`, name: "Bill", amount: 100, dueDate, category: "utilities", frequency, offsets: [], paidAt: dueDate, history: pays(...earlier, dueDate) });
+  // What the app does to the bill when opened on `today`
+  const roll = (bill, today) => store.rollover({ ...base(), bills: [bill] }, at(today)).bills[0];
+  const rolled = (bill, today) => roll(bill, today).dueDate;
+  const dayAfter = (iso) => date.addDays(iso, 1);
+
+  // 29th, 30th and 31st after February
+  check("monthly on the 31st: Jan 31 → Feb 28 → back to Mar 31", () => eq(rolled(paid("monthly", "2026-01-31"), "2026-02-01"), "2026-02-28") && eq(rolled(paid("monthly", "2026-02-28", ["2026-01-31"]), "2026-03-01"), "2026-03-31"));
+  check("monthly on the 30th: Feb 28 → Mar 30", () => eq(rolled(paid("monthly", "2026-02-28", ["2026-01-30"]), "2026-03-01"), "2026-03-30"));
+  check("monthly on the 29th: Feb 28 → Mar 29", () => eq(rolled(paid("monthly", "2026-02-28", ["2026-01-29"]), "2026-03-01"), "2026-03-29"));
+  check("monthly on the 31st, leap year: Feb 29 → Mar 31", () => eq(rolled(paid("monthly", "2028-01-31"), "2028-02-01"), "2028-02-29") && eq(rolled(paid("monthly", "2028-02-29", ["2028-01-31"]), "2028-03-01"), "2028-03-31"));
+  check("monthly on the 29th, leap year: Feb 29, then Mar 29", () => eq(rolled(paid("monthly", "2028-01-29"), "2028-02-01"), "2028-02-29") && eq(rolled(paid("monthly", "2028-02-29", ["2028-01-29"]), "2028-03-01"), "2028-03-29"));
+  check("monthly on the 31st: 30-day months end on the 30th, then back to the 31st", () => eq(rolled(paid("monthly", "2026-03-31", ["2026-01-31", "2026-02-28"]), "2026-04-01"), "2026-04-30") && eq(rolled(paid("monthly", "2026-04-30", ["2026-01-31", "2026-02-28", "2026-03-31"]), "2026-05-01"), "2026-05-31"));
+  check("a bill already shortened by the old rollover (Jan 31, Feb 28, Mar 28, Apr 28) → May 31", () => eq(rolled(paid("monthly", "2026-04-28", ["2026-01-31", "2026-02-28", "2026-03-28"]), "2026-04-29"), "2026-05-31"));
+  check("shortened for most of a year (31st → 28th every month) → back to the 31st", () => {
+    const earlier = ["2026-01-31", "2026-02-28", "2026-03-28", "2026-04-28", "2026-05-28", "2026-06-28", "2026-07-28", "2026-08-28", "2026-09-28", "2026-10-28"];
+    return eq(rolled(paid("monthly", "2026-11-28", earlier), "2026-11-29"), "2026-12-31");
+  });
+  check("shortened by a 30-day month (31st kept on the 30th after April) → back to the 31st", () => eq(rolled(paid("monthly", "2026-05-30", ["2026-03-31", "2026-04-30"]), "2026-05-31"), "2026-06-30") && eq(rolled(paid("monthly", "2026-06-30", ["2026-03-31", "2026-04-30", "2026-05-30"]), "2026-07-01"), "2026-07-31"));
+  check("quarterly on the 31st: Nov 30 → Feb 28 → May 31", () => eq(rolled(paid("quarterly", "2026-11-30", ["2026-08-31"]), "2026-12-01"), "2027-02-28") && eq(rolled(paid("quarterly", "2027-02-28", ["2026-08-31", "2026-11-30"]), "2027-03-01"), "2027-05-31"));
+
+  // February 29 yearly bills
+  check("yearly on Feb 29: Feb 28 in the years between", () => eq(rolled(paid("yearly", "2028-02-29"), "2028-03-01"), "2029-02-28") && eq(rolled(paid("yearly", "2029-02-28", ["2028-02-29"]), "2029-03-01"), "2030-02-28"));
+  check("yearly on Feb 29: back on Feb 29 in the next leap year", () => eq(rolled(paid("yearly", "2031-02-28", ["2028-02-29", "2029-02-28", "2030-02-28"]), "2031-03-01"), "2032-02-29"));
+  check("yearly on Feb 29, app first opened years later: the leap year's Feb 29 / a plain year's Feb 28", () => eq(rolled(paid("yearly", "2028-02-29"), "2032-01-10"), "2032-02-29") && eq(rolled(paid("yearly", "2028-02-29"), "2030-01-01"), "2030-02-28"));
+  check("yearly on Feb 29 already shortened by the old rollover (Feb 28 in 2032) → Feb 29, 2036", () => {
+    const b = paid("yearly", "2035-02-28", ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-28", "2033-02-28", "2034-02-28"]);
+    return eq(bs.billDay(b), 29) && eq(rolled(b, "2035-03-01"), "2036-02-29");
+  });
+  check("yearly on Feb 28 stays on Feb 28 in leap years", () => eq(rolled(paid("yearly", "2027-02-28"), "2027-03-01"), "2028-02-28") && eq(rolled(paid("yearly", "2028-02-28", ["2027-02-28"]), "2028-03-01"), "2029-02-28"));
+
+  // Missed cycles and opening the app late
+  check("paid Jan 31, app next opened Apr 5 → Apr 30 (the old way gave Apr 28)", () => eq(rolled(paid("monthly", "2026-01-31"), "2026-04-05"), "2026-04-30"));
+  check("paid Feb 28 (a 31st bill), app next opened Jun 15 → Jun 30; Jul 2 → Jul 31", () => eq(rolled(paid("monthly", "2026-02-28", ["2026-01-31"]), "2026-06-15"), "2026-06-30") && eq(rolled(paid("monthly", "2026-02-28", ["2026-01-31"]), "2026-07-02"), "2026-07-31"));
+  check("opened on the new due date itself: that date (not a cycle later)", () => eq(rolled(paid("monthly", "2026-01-31"), "2026-02-28"), "2026-02-28"));
+  check("missed quarterly cycles: Nov 30 (a 31st bill) opened 9 months later → Nov 30, 2027", () => eq(rolled(paid("quarterly", "2026-11-30", ["2026-08-31"]), "2027-09-01"), "2027-11-30"));
+  check("a paid bill moves on only once its due date has passed", () => { const b = paid("monthly", "2026-02-28", ["2026-01-31"]); return eq(roll(b, "2026-02-28"), b) && eq(roll(b, "2026-02-10"), b); });
+  check("an unpaid overdue bill is never moved on", () => { const b = { ...paid("monthly", "2026-02-28", ["2026-01-31"]), paidAt: undefined }; return eq(roll(b, "2026-04-05"), b); });
+  check("moving on clears the paid mark and keeps every other field", () => { const b = paid("monthly", "2026-02-28", ["2026-01-31"]); const r = roll(b, "2026-03-01"); return eq({ ...r, dueDate: b.dueDate, paidAt: b.paidAt }, b) && eq(r.paidAt, undefined); });
+
+  // Payment records are only read
+  check("payment records are never rewritten (same array, same entries)", () => {
+    const b = paid("monthly", "2026-04-28", ["2026-01-31", "2026-02-28", "2026-03-28"]);
+    const copy = JSON.parse(JSON.stringify(b.history));
+    const r = roll(b, "2026-04-29");
+    return r.history === b.history && eq(r.history, copy);
+  });
+
+  // Undoing a payment
+  const undoBill = { ...paid("monthly", "2026-02-28", ["2026-01-31"]), paidAt: undefined };
+  undoBill.history = undoBill.history.slice(0, 1);
+  check("paying, then undoing the payment: back to unpaid, history as before, not moved on", () => {
+    reset({ bills: [undoBill] });
+    store.payBill(undoBill.id, undefined, "2026-02-27");
+    if (base().bills[0].history.length !== 2 || base().bills[0].paidAt !== "2026-02-27") return false;
+    store.reopenBill(undoBill.id);
+    const undone = base().bills[0];
+    return eq(undone.paidAt, undefined) && eq(undone.history, undoBill.history) && eq(store.rollover(base(), at("2026-03-05")).bills[0].dueDate, "2026-02-28");
+  });
+  check("paid again after undoing: moves on to the bill's day (Mar 31)", () => {
+    store.payBill(undoBill.id, undefined, "2026-02-28");
+    return eq(store.rollover(base(), at("2026-03-01")).bills[0].dueDate, "2026-03-31");
+  });
+  check("duplicate payment records for one cycle: still Mar 31", () => {
+    const b = paid("monthly", "2026-02-28", ["2026-01-31", "2026-01-31"]);
+    b.history.push({ ...b.history.at(-1), id: "dup" });
+    return eq(rolled(b, "2026-03-01"), "2026-03-31");
+  });
+
+  // Due dates changed on purpose
+  check("changed on purpose from the 31st to Feb 15: stays on the 15th", () => eq(rolled(paid("monthly", "2026-02-15", ["2026-01-31"]), "2026-02-16"), "2026-03-15"));
+  check("changed on purpose from the 15th to Feb 28: stays on the 28th", () => eq(rolled(paid("monthly", "2026-02-28", ["2026-01-15"]), "2026-03-01"), "2026-03-28"));
+  check("changed on purpose from Mar 31 to Apr 28: stays on the 28th", () => eq(rolled(paid("monthly", "2026-04-28", ["2026-03-31"]), "2026-04-29"), "2026-05-28"));
+  check("changed on purpose after a shortened run (31st, 28th) to Mar 20: stays on the 20th", () => eq(rolled(paid("monthly", "2026-03-20", ["2026-01-31", "2026-02-28"]), "2026-03-21"), "2026-04-20"));
+  check("changed on purpose to a later day (10th → Feb 25): stays on the 25th", () => eq(rolled(paid("monthly", "2026-02-25", ["2026-01-10"]), "2026-02-26"), "2026-03-25"));
+  check("changed on purpose from the 28th to Mar 31: stays on the 31st", () => eq(rolled(paid("monthly", "2026-03-31", ["2026-02-28"]), "2026-04-01"), "2026-04-30") && eq(rolled(paid("monthly", "2026-04-30", ["2026-02-28", "2026-03-31"]), "2026-05-01"), "2026-05-31"));
+  check("changed back and forth: the latest change wins (31st → 10th → 31st → 12th)", () => eq(rolled(paid("monthly", "2026-04-12", ["2026-01-31", "2026-02-10", "2026-03-31"]), "2026-04-13"), "2026-05-12"));
+  check("the current due date is never changed before it is paid and has passed", () => { const b = { ...paid("monthly", "2026-03-28", ["2026-01-31", "2026-02-28"]), paidAt: undefined }; return eq(roll(b, "2026-03-10"), b); });
+
+  // Too little to go on: the current day is kept
+  check("no earlier payments: the current day is kept (Feb 28 → Mar 28)", () => { const b = paid("monthly", "2026-02-28"); return eq(bs.billDay(b), 28) && eq(rolled(b, "2026-03-01"), "2026-03-28"); });
+  check("no payment records at all (history empty or missing): current day kept", () => {
+    const b = { ...paid("monthly", "2026-04-30"), history: [] };
+    const { history, ...noHistory } = b;
+    return eq(rolled(b, "2026-05-01"), "2026-05-30") && eq(bs.billDay(noHistory), 30) && eq(bs.nextBillDue(noHistory), "2026-05-30") && eq(bs.rolledBillDue(noHistory, "2026-05-01"), "2026-05-30");
+  });
+  check("unreadable recorded dates are ignored (missing, invalid, null entries): current day kept", () => {
+    const b = paid("monthly", "2026-02-28");
+    b.history = [null, { id: "x1", paidOn: "2026-01-31", amount: 1 }, { id: "x2", paidOn: "", amount: 1, forDue: "2026-02-30" }, { id: "x3", paidOn: "", amount: 1, forDue: "31/01/2026" }, { id: "x4", paidOn: "", amount: 1, forDue: 20260131 }, ...b.history];
+    return eq(bs.billDay(b), 28) && eq(rolled(b, "2026-03-01"), "2026-03-28");
+  });
+  check("records for dates after the current due date are ignored", () => {
+    const b = paid("monthly", "2026-02-28");
+    b.history = [...b.history, ...pays("2026-05-31", "2026-07-31")];
+    return eq(bs.billDay(b), 28) && eq(rolled(b, "2026-03-01"), "2026-03-28");
+  });
+  check("records out of order are read oldest first", () => eq(rolled(paid("monthly", "2026-04-28", ["2026-03-28", "2026-01-31", "2026-02-28"]), "2026-04-29"), "2026-05-31"));
+  check("a stray record off the bill's cycle first, then the 31st: still Mar 31", () => eq(rolled(paid("monthly", "2026-02-28", ["2025-12-05", "2026-01-31"]), "2026-03-01"), "2026-03-31"));
+  check("history from when the bill was weekly (same month): current day kept", () => eq(rolled(paid("monthly", "2026-01-28", ["2026-01-07", "2026-01-14", "2026-01-21"]), "2026-01-29"), "2026-02-28"));
+  check("history from when the bill was monthly, now quarterly (one month apart): current day kept", () => eq(rolled(paid("quarterly", "2026-02-28", ["2026-01-31"]), "2026-03-01"), "2026-05-28"));
+  check("a recorded date centuries earlier is not followed (current day kept), and nothing hangs", () => { const t0 = Date.now(); const b = paid("monthly", "2026-02-28", ["1700-01-31"]); return eq(bs.billDay(b), 28) && eq(rolled(b, "2026-03-01"), "2026-03-28") && Date.now() - t0 < 2000; });
+  check("a bill with an unreadable due date is left as it is", () => { const b = { ...paid("monthly", "2026-02-28", ["2026-01-31"]), dueDate: "soon" }; return eq(roll(b, "2026-03-01"), b) && eq(bs.billDay(b), undefined); });
+
+  // Weekly and one-off bills
+  check("weekly bills move 7 days at a time, as before", () => eq(rolled(paid("weekly", "2026-02-26"), "2026-03-10"), "2026-03-12") && eq(bs.nextBillDue(paid("weekly", "2026-02-26")), "2026-03-05") && eq(bs.billDay(paid("weekly", "2026-02-26")), undefined));
+  check("one-off bills are never moved on", () => { const b = paid("once", "2026-01-31"); return eq(roll(b, "2026-06-01"), b) && eq(bs.nextBillDue(b), "2026-01-31"); });
+
+  // Bills on the 1st–28th are unaffected
+  check("bills due on the 1st–28th move exactly as before (every day; monthly, quarterly, yearly; up to 3 years late)", () => {
+    const old = (b, today) => { let d = b.dueDate; while (d < today) d = store.nextDate(d, b.frequency); return d; };
+    const back = { monthly: -1, quarterly: -3, yearly: -12 };
+    let checked = 0;
+    for (const freq of ["monthly", "quarterly", "yearly"]) {
+      for (let day = 1; day <= 28; day++) {
+        for (const month of ["2025-01", "2026-02", "2027-11", "2028-02"]) {
+          const due = `${month}-${String(day).padStart(2, "0")}`;
+          const b = paid(freq, due, [date.addMonths(due, back[freq])]);
+          for (const late of [1, 40, 400, 1100]) {
+            const today = date.addDays(due, late);
+            if (rolled(b, today) !== old(b, today)) throw new Error(`${freq} ${due} opened ${today}: ${rolled(b, today)} vs ${old(b, today)}`);
+            checked++;
+          }
+        }
+      }
+    }
+    return `${checked} cases`;
+  });
+
+  // The "Next" date shown on Money matches where the bill will move
+  check("the \"Next\" date shown matches where the bill moves once its due date passes", () => {
+    const bills = [
+      paid("monthly", "2026-02-28", ["2026-01-31"]),
+      paid("monthly", "2026-04-28", ["2026-01-31", "2026-02-28", "2026-03-28"]),
+      paid("monthly", "2026-02-15", ["2026-01-31"]),
+      paid("quarterly", "2026-11-30", ["2026-08-31"]),
+      paid("yearly", "2031-02-28", ["2028-02-29", "2029-02-28", "2030-02-28"]),
+      paid("yearly", "2027-02-28"),
+      paid("weekly", "2026-02-26"),
+    ];
+    for (const b of bills) if (bs.nextBillDue(b) !== rolled(b, dayAfter(b.dueDate))) throw new Error(`${b.frequency} ${b.dueDate}: Next ${bs.nextBillDue(b)} vs ${rolled(b, dayAfter(b.dueDate))}`);
+    return eq(bs.nextBillDue(bills[0]), "2026-03-31") && eq(bs.nextBillDue(bills[4]), "2032-02-29");
+  });
+  reset();
+}
+
+// ------------------------------------------------------------------
+console.log("\n[R] Savings jars: Achieved / Reopen stay as the user set them");
+{
+  let n = 0;
+  const entry = (amount) => ({ id: `se-t${++n}`, date: today, amount });
+  const jar = (target, amounts = [], achieved = false) => ({ id: `sg-t${++n}`, name: "Trip", target, color: "#000", icon: "gift", achieved, createdAt: nowIso(), history: amounts.map(entry) });
+  const J = (id) => base().savings.find((g) => g.id === id);
+  const start = (g) => { reset({ savings: [g] }); return g.id; };
+  const setAchieved = (id, v) => store.patch("savings", id, { achieved: v });
+
+  // A deposit that reaches the target
+  check("a deposit that reaches the target from below marks the jar achieved", () => { const id = start(jar(1000, [600])); store.addContribution(id, 400); return eq(J(id).achieved, true); });
+  check("a deposit that passes the target marks it too", () => { const id = start(jar(1000, [600])); store.addContribution(id, 900); return eq(J(id).achieved, true); });
+  check("a deposit that stays below the target doesn't", () => { const id = start(jar(1000, [600])); store.addContribution(id, 300); return eq(J(id).achieved, false); });
+  // Reopened after reaching the target
+  let reopened;
+  check("reopened after reaching the target: a further deposit keeps it open", () => { reopened = start(jar(1000, [600])); store.addContribution(reopened, 400); setAchieved(reopened, false); store.addContribution(reopened, 100); return eq(J(reopened).achieved, false); });
+  check("reopened, then taken below the target and back up past it: still open", () => {
+    store.addContribution(reopened, -400);
+    store.addContribution(reopened, 500);
+    return eq(J(reopened).achieved, false) && eq(store.savedAmount(J(reopened)), 1200);
+  });
+  check("reopened, deleting entries and adding again: still open", () => {
+    store.removeContribution(reopened, J(reopened).history.at(-1).id);
+    store.addContribution(reopened, 300);
+    return eq(J(reopened).achieved, false);
+  });
+  check("reopened: stays open until marked achieved again, then stays achieved", () => { setAchieved(reopened, true); store.addContribution(reopened, -900); return eq(J(reopened).achieved, true); });
+  // Marked achieved by hand
+  check("marked achieved by hand below the target: stays achieved through deposits and withdrawals", () => {
+    const id = start(jar(1000, [300]));
+    setAchieved(id, true);
+    store.addContribution(id, 100);
+    store.addContribution(id, -350);
+    return eq(J(id).achieved, true);
+  });
+  // Withdrawals
+  check("an achieved jar stays achieved when money is taken out below the target", () => { const id = start(jar(1000, [600])); store.addContribution(id, 400); store.addContribution(id, -500); return eq(J(id).achieved, true); });
+  check("a withdrawal never marks an open jar achieved", () => { const id = start(jar(1000, [1200])); store.addContribution(id, -100); return eq(J(id).achieved, false); });
+  // Deleting entries
+  check("deleting an entry keeps the flag (achieved stays achieved)", () => { const id = start(jar(1000, [600])); store.addContribution(id, 400); store.removeContribution(id, J(id).history.at(-1).id); return eq(J(id).achieved, true) && eq(store.savedAmount(J(id)), 600); });
+  check("deleting an entry keeps the flag (open stays open)", () => { const id = start(jar(1000, [600, 200])); store.removeContribution(id, J(id).history[1].id); return eq(J(id).achieved, false); });
+  check("deleting a withdrawal so the balance is back above the target: still open", () => { const id = start(jar(1000, [1000, -500])); store.removeContribution(id, J(id).history[1].id); return eq(J(id).achieved, false) && eq(store.savedAmount(J(id)), 1000); });
+  check("money added to an achieved jar is recorded and the flag is unchanged", () => { const id = start(jar(1000, [1000], true)); store.addContribution(id, 50); return eq(J(id).history.length, 2) && eq(J(id).achieved, true); });
+
+  // Editing the jar
+  const edit = (before, changes) => store.achievedAfterEdit(before, { ...before, ...changes });
+  check("an ordinary edit (name, colour) keeps the flag either way", () => eq(edit(jar(1000, [1200], false), { name: "New" }), false) && eq(edit(jar(1000, [200], true), { color: "#fff" }), true));
+  check("raising the target above the balance reopens an achieved jar", () => eq(edit(jar(1000, [1000], true), { target: 1500 }), false));
+  check("raising the target to the balance or below it keeps it achieved", () => eq(edit(jar(1000, [1500], true), { target: 1500 }), true) && eq(edit(jar(1000, [1500], true), { target: 1200 }), true));
+  check("lowering the target keeps the flag (open stays open, achieved stays achieved)", () => eq(edit(jar(1000, [800], false), { target: 500 }), false) && eq(edit(jar(1000, [800], true), { target: 500 }), true));
+  check("a new jar that starts at or above its target is achieved; below it is not", () => eq(store.achievedAfterEdit(undefined, jar(500, [500])), true) && eq(store.achievedAfterEdit(undefined, jar(500, [100])), false) && eq(store.achievedAfterEdit(undefined, jar(500)), false));
+  check("after raising the target, reaching the new target marks it achieved again", () => {
+    const g = jar(1000, [1000], true);
+    const raised = { ...g, target: 1500, achieved: edit(g, { target: 1500 }) };
+    const id = start(raised);
+    store.addContribution(id, 500);
+    return eq(raised.achieved, false) && eq(J(id).achieved, true);
+  });
+
+  // The helper the deposit form uses for its message
+  check("achievedAfterEntry: true only for a deposit that reaches the target for the first time", () =>
+    eq(store.achievedAfterEntry(jar(1000, [900]), 100), true) &&
+    eq(store.achievedAfterEntry(jar(1000, [1100, -200]), 100), false) &&
+    eq(store.achievedAfterEntry(jar(1000, [900]), -100), false) &&
+    eq(store.achievedAfterEntry(jar(1000, [900]), 0), false) &&
+    eq(store.achievedAfterEntry(jar(1000, [100], true), -50), true));
+  check("saved jars keep the same fields: nothing new is stored", () => { const g = jar(1000, [600]); const id = start(g); store.addContribution(id, 400); return eq(Object.keys(J(id)).sort(), Object.keys(g).sort()); });
+  reset();
+}
+
+// ------------------------------------------------------------------
+console.log("\n[S] Filled buttons: readable text on every theme, light and dark, in every state");
+{
+  const theme = await src("theme/applyTheme.ts");
+  const { PRESETS } = await src("theme/presets.ts");
+  const color = await src("lib/color.ts");
+  const STOPS = { "rest gradient start": "--btn-grad-a", "rest gradient end": "--btn-grad-b", "hover gradient start": "--btn-hover-a", "hover gradient end": "--btn-hover-b", face: "--c-button-face", "solid hover (New button)": "--c-button-face-hover" };
+  const worst = (v) => Math.min(...Object.values(STOPS).map((k) => color.contrast(v["--c-button-ink"], v[k])));
+  const oldInk = (v) => color.readableOn(v["--c-button"], color.mix(v["--c-text"], "#000000", 0.2), "#ffffff");
+  const darkText = (t) => color.mix(t.palette.text, "#000000", 0.2);
+  // How far the face moved from the theme's button colour, as a share of the way to black or white
+  const moved = (v) => {
+    const a = color.hexToRgb(v["--c-button"]), f = color.hexToRgb(v["--c-button-face"]);
+    const toward = color.luminance(v["--c-button-face"]) <= color.luminance(v["--c-button"]) ? { r: 0, g: 0, b: 0 } : { r: 255, g: 255, b: 255 };
+    return Math.max(...["r", "g", "b"].map((c) => (a[c] === toward[c] ? 0 : Math.abs(f[c] - a[c]) / Math.abs(toward[c] - a[c]))));
+  };
+  const rows = [];
+  for (const t of PRESETS) for (const mode of ["light", "dark"]) rows.push({ t, mode, v: theme.themeVars(t, mode) });
+  check(`all 6 themes × light and dark: button text reaches 4.5:1 on every gradient stop, at rest and on hover`, () => {
+    const bad = rows.filter((r) => worst(r.v) < 4.5).map((r) => `${r.t.id}/${r.mode} ${worst(r.v).toFixed(2)}`);
+    if (rows.length !== 12) throw new Error(`${rows.length} theme/mode pairs`);
+    if (bad.length) throw new Error(bad.join(", "));
+    return rows.map((r) => `${r.t.id}/${r.mode} ${worst(r.v).toFixed(2)}`).join(", ");
+  });
+  check("each state's stops read at least as well as the face (the gradient moves away from the text colour)", () => {
+    const bad = [];
+    for (const r of rows) for (const [name, k] of Object.entries(STOPS)) if (color.contrast(r.v["--c-button-ink"], r.v[k]) < color.contrast(r.v["--c-button-ink"], r.v["--c-button-face"]) - 0.001) bad.push(`${r.t.id}/${r.mode} ${name}`);
+    return bad.length ? (() => { throw new Error(bad.join(", ")); })() : true;
+  });
+  check("Cozy Latte light: hover reads at 4.5:1 or more (it measured 2.94 before)", () => {
+    const v = rows.find((r) => r.t.id === "cozy-latte" && r.mode === "light").v;
+    const h = Math.min(color.contrast(v["--c-button-ink"], v["--btn-hover-a"]), color.contrast(v["--c-button-ink"], v["--btn-hover-b"]));
+    return h >= 4.5 ? `${h.toFixed(2)}` : (() => { throw new Error(h.toFixed(2)); })();
+  });
+  check("light mode: every theme keeps the text colour it had, and its button moves 20% or less", () => {
+    const light = rows.filter((r) => r.mode === "light");
+    const bad = light.filter((r) => r.v["--c-button-ink"] !== oldInk(r.v) || moved(r.v) > 0.2 + 1e-9);
+    if (bad.length) throw new Error(bad.map((r) => `${r.t.id} ink ${r.v["--c-button-ink"]} (was ${oldInk(r.v)}) moved ${(moved(r.v) * 100).toFixed(1)}%`).join(", "));
+    return light.map((r) => `${r.t.id} ${(moved(r.v) * 100).toFixed(1)}%`).join(", ");
+  });
+  check("dark mode: Dreamy Blossom, Lavender Haze and Cozy Latte keep white text (button deepened 20% or less)", () => {
+    const keep = rows.filter((r) => r.mode === "dark" && ["dreamy-blossom", "lavender-haze", "cozy-latte"].includes(r.t.id));
+    const bad = keep.filter((r) => r.v["--c-button-ink"] !== "#ffffff" || moved(r.v) > 0.2 + 1e-9);
+    return bad.length ? (() => { throw new Error(bad.map((r) => `${r.t.id} ${r.v["--c-button-ink"]} ${(moved(r.v) * 100).toFixed(1)}%`).join(", ")); })() : keep.map((r) => `${r.t.id} ${(moved(r.v) * 100).toFixed(1)}%`).join(", ");
+  });
+  check("dark mode: Mint Garden, Cloudy Sky and Peach Sorbet use the theme's own dark text (as in light mode), button colour unchanged", () => {
+    const sw = rows.filter((r) => r.mode === "dark" && ["mint-garden", "cloudy-sky", "peach-sorbet"].includes(r.t.id));
+    const bad = sw.filter((r) => r.v["--c-button-ink"] !== darkText(r.t) || r.v["--c-button-face"] !== r.v["--c-button"] || r.v["--c-button-ink"] !== rows.find((x) => x.t.id === r.t.id && x.mode === "light").v["--c-button-ink"]);
+    return bad.length ? (() => { throw new Error(bad.map((r) => `${r.t.id} ${r.v["--c-button-ink"]} face ${r.v["--c-button-face"]}`).join(", ")); })() : true;
+  });
+  check("dark text is not forced on every dark-mode button: white stays wherever a 20% or smaller change makes it readable", () => {
+    const dark = rows.filter((r) => r.mode === "dark");
+    const white = dark.filter((r) => r.v["--c-button-ink"] === "#ffffff").length;
+    // white would have needed more than 20% on each theme that switched
+    const switched = dark.filter((r) => r.v["--c-button-ink"] !== "#ffffff");
+    const needs = switched.map((r) => { let t = 0; while (t <= 1 && color.contrast("#ffffff", color.mix(r.v["--c-button"], "#000000", t)) < theme.BUTTON_CONTRAST) t += 0.005; return [r.t.id, t]; });
+    if (white !== 3 || needs.some(([, t]) => t <= 0.2)) throw new Error(`${white} white; ${JSON.stringify(needs)}`);
+    return needs.map(([id, t]) => `${id}: white needed ${(t * 100).toFixed(1)}%`).join(", ");
+  });
+  check("the button colour itself (badges, focus ring, glow) is unchanged", () => rows.every((r) => r.v["--c-button"] === (r.mode === "dark" ? theme.deriveDark(r.t.palette).button : r.t.palette.button)));
+
+  // Custom themes: random pastel palettes and deliberately awkward ones
+  const custom = (palette, i) => ({ ...PRESETS[0], id: `custom-${i}`, name: `Custom ${i}`, palette });
+  const awkward = ["#ffffff", "#000000", "#ffff00", "#00ff00", "#808080", "#767676", "#ff0000", "#0000ff", "#f0e0a0", "#1a1a2e", "#c0c0c0", "#5a5a5a"].flatMap((button, i) => [
+    custom({ ...PRESETS[0].palette, button }, `b${i}`),
+    custom({ ...PRESETS[0].palette, button, text: "#d0d0d0" }, `bt${i}`), // light text in a light palette
+    custom({ ...PRESETS[0].palette, button, text: "#000000", bg1: "#000000" }, `bk${i}`),
+  ]);
+  const randoms = Array.from({ length: 300 }, (_, i) => custom(color.randomPastelPalette(), `r${i}`));
+  check(`custom themes (${randoms.length} random palettes, ${awkward.length} awkward ones), light and dark: 4.5:1 on every stop`, () => {
+    const bad = [];
+    for (const t of [...randoms, ...awkward]) for (const mode of ["light", "dark"]) { const v = theme.themeVars(t, mode); const w = worst(v); if (!(w >= 4.5)) bad.push(`${t.palette.button}/${t.palette.text}/${mode} ${w.toFixed(2)}`); }
+    return bad.length ? (() => { throw new Error(bad.slice(0, 6).join(", ")); })() : true;
+  });
+  check("custom themes: every colour handed to the page is a valid hex colour", () => {
+    const keys = ["--c-button-ink", ...Object.values(STOPS)];
+    return [...randoms.slice(0, 50), ...awkward].every((t) => ["light", "dark"].every((mode) => { const v = theme.themeVars(t, mode); return keys.every((k) => /^#[0-9a-f]{6}$/i.test(v[k])); }));
+  });
+}
+
+// ------------------------------------------------------------------
+console.log("\n[T] Known limitations, kept on purpose (nothing new is stored, so these can't be told apart)");
+{
+  const bs = await src("data/billSchedule.ts");
+  let n = 0;
+  const pays = (...dates) => dates.map((d) => ({ id: `bt-${++n}`, paidOn: d, amount: 100, forDue: d }));
+  const bill = (dueDate, history) => ({ id: `b-t${++n}`, name: "Bill", amount: 100, dueDate, category: "utilities", frequency: "monthly", offsets: [], history });
+  // Bills: a date changed by hand to where the old, shortening rollover would also have put it reads as drift
+  check("bill due on the 31st, paid Jan 31 and Feb 28, changed by hand to Mar 28: read as drift, next due Apr 30", () =>
+    eq(bs.nextBillDue(bill("2027-03-28", pays("2027-01-31", "2027-02-28"))), "2027-04-30"));
+  check("…and changed to the 28th again each month after that, it still reads as drift (next May 31)", () =>
+    eq(bs.nextBillDue(bill("2027-04-28", pays("2027-01-31", "2027-02-28", "2027-03-28"))), "2027-05-31"));
+  check("bill due on the 31st, changed to the 30th right after paying Apr 30: read as drift, back on the 31st in July", () =>
+    eq(bs.nextBillDue(bill("2027-05-30", pays("2027-03-31", "2027-04-30"))), "2027-06-30") &&
+    eq(bs.nextBillDue(bill("2027-06-30", pays("2027-03-31", "2027-04-30", "2027-05-30"))), "2027-07-31"));
+  check("the same change made after a cycle paid on the 31st is kept (May 28 → Jun 28)", () =>
+    eq(bs.nextBillDue(bill("2027-05-28", pays("2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"))), "2027-06-28"));
+
+  // Savings jars: a manual Achieved/Reopen leaves no trace besides the flag
+  let m = 0;
+  const entry = (amount) => ({ id: `se-k${++m}`, date: today, amount });
+  const jar = (target, amounts, achieved = false) => ({ id: `sg-k${++m}`, name: "Trip", target, color: "#000", icon: "gift", achieved, createdAt: nowIso(), history: amounts.map(entry) });
+  const J = (id) => base().savings.find((g) => g.id === id);
+  const start = (g) => { reset({ savings: [g] }); return g.id; };
+  const setAchieved = (id, v) => store.patch("savings", id, { achieved: v });
+  check("jar marked achieved by hand below its target, then reopened: the first deposit that reaches the target marks it achieved", () => {
+    const id = start(jar(1000, [500]));
+    setAchieved(id, true); setAchieved(id, false);
+    store.addContribution(id, 500);
+    return eq(J(id).achieved, true);
+  });
+  check("jar reopened after reaching its target, then the entries that reached it deleted: a later deposit reaching it marks it achieved", () => {
+    const id = start(jar(1000, [600, 400], true));
+    setAchieved(id, false);
+    store.removeContribution(id, J(id).history[1].id);
+    store.addContribution(id, 400);
+    return eq(J(id).achieved, true);
+  });
+  check("jar that once held more than a raised target: reaching the new target from below doesn't mark it", () => {
+    const id = start(jar(1000, [1500, -700], true));
+    const raised = { ...J(id), target: 1200 };
+    const achieved = store.achievedAfterEdit(J(id), raised);
+    store.patch("savings", id, { target: 1200, achieved });
+    store.addContribution(id, 400);
+    return eq(achieved, false) && eq(J(id).achieved, false);
+  });
+  reset();
+}
+
+// ------------------------------------------------------------------
 console.log("\n[U] Field limits: the same as the cloud's security rules; what's too long is named, never saved");
 {
   const limits = await src("data/limits.ts");

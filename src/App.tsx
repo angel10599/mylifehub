@@ -73,7 +73,7 @@ function AccountLoading({ label }: { label: string }) {
     <LoadingScreen fullScreen underDialogs label={label}>
       {slow && (
         <div className="grid justify-items-center gap-2.5">
-          <p className="text-soft max-w-xs text-[0.82rem]">This is taking longer than usual. Check your connection, or try again.</p>
+          <p className="text-soft max-w-xs text-small">This is taking longer than usual. Check your connection, or try again.</p>
           <div className="flex gap-2">
             <button type="button" className="btn btn-sm btn-tint" onClick={retryWorkspace}>
               Try again
@@ -108,7 +108,7 @@ function LaunchSkeleton() {
       notice={
         slow && (
           <div role="status" className="glass mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p className="text-soft text-[0.85rem]">This is taking longer than usual. Check your connection, or try again.</p>
+            <p className="text-soft text-body-sm">This is taking longer than usual. Check your connection, or try again.</p>
             <div className="flex gap-2">
               <button type="button" className="btn btn-sm btn-tint" onClick={retryWorkspace}>
                 Try again

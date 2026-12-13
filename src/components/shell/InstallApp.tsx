@@ -132,12 +132,14 @@ export function useInstallMyLifeHub() {
 }
 
 /**
- * While the notice is on screen, the page keeps room for it, so it never covers content: this marks
- * <html data-install-notice> and keeps --install-notice-h at the notice's height (it changes when the
- * text wraps). index.css turns that into space at the bottom of the page on wider screens and above
- * the top bar on phones. Removed again as soon as the notice goes.
+ * While a floating notice is on screen (this install notice, or "MyLifeHub has been updated!"), the
+ * page keeps room for it, so it never covers content: this marks <html data-install-notice> and keeps
+ * --install-notice-h at the notice's height (it changes when the text wraps). index.css turns that
+ * into space at the bottom of the page on wider screens and above the top bar on phones. Removed
+ * again as soon as the notice goes. The two notices never show together (this one waits while an
+ * update is waiting), so they can share it.
  */
-function useRoomForNotice(box: HTMLElement | null) {
+export function useRoomForNotice(box: HTMLElement | null) {
   useLayoutEffect(() => {
     if (!box) return;
     const root = document.documentElement;
@@ -203,7 +205,7 @@ export function InstallNotice() {
               <h2 id="install-notice-title" className="text-sm leading-snug font-semibold">
                 {INSTALL_LABEL}
               </h2>
-              <p className="text-soft mt-0.5 text-[0.8rem] leading-snug">Open it from your {state.platform === "desktop" ? "desktop or Start menu" : "home screen"} like an app. No app store needed.</p>
+              <p className="text-soft mt-0.5 text-small leading-snug">Open it from your {state.platform === "desktop" ? "desktop or Start menu" : "home screen"} like an app. No app store needed.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -238,13 +240,13 @@ export function InstallSection() {
   if (state.standalone) {
     status = (
       <p className="flex items-center gap-2 text-sm">
-        <CircleCheck size={16} className="flex-none text-[#5fbf94]" aria-hidden /> You're using the installed MyLifeHub app.
+        <CircleCheck size={16} className="flex-none text-success" aria-hidden /> You're using the installed MyLifeHub app.
       </p>
     );
   } else if (state.installedHere) {
     status = (
       <p className="flex items-center gap-2 text-sm">
-        <CircleCheck size={16} className="flex-none text-[#5fbf94]" aria-hidden /> MyLifeHub is installed on this device. Open it from your home screen or app list.
+        <CircleCheck size={16} className="flex-none text-success" aria-hidden /> MyLifeHub is installed on this device. Open it from your home screen or app list.
       </p>
     );
   } else {

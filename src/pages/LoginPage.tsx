@@ -195,7 +195,7 @@ export default function LoginPage() {
               </p>
               <p className="text-soft mt-1">
                 Copy <code className="font-mono">.env.example</code> to <code className="font-mono">.env.local</code> and add your Firebase Web App credentials:{" "}
-                <span className="font-mono text-[0.7rem]">{missingEnvKeys.join(", ")}</span>.
+                <span className="font-mono text-micro">{missingEnvKeys.join(", ")}</span>.
               </p>
             </div>
           )}
@@ -212,7 +212,7 @@ export default function LoginPage() {
           {error && (
             <div
               role="alert"
-              className="mb-4 flex items-start gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,#e5687e_45%,transparent)] bg-[color-mix(in_srgb,#f08a8a_14%,var(--c-glass))] px-3.5 py-2.5 text-xs leading-relaxed text-[#b9374c] dark:text-[#ffb4bf]"
+              className="mb-4 flex items-start gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--c-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--c-danger)_9%,var(--c-glass))] px-3.5 py-2.5 text-xs leading-relaxed text-danger-ink"
             >
               <AlertTriangle size={15} className="mt-0.5 flex-none" />
               <span>{error}</span>
@@ -222,7 +222,7 @@ export default function LoginPage() {
           {notice && (
             <div
               role="status"
-              className="mb-4 flex items-start gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,#22a876_40%,transparent)] bg-[color-mix(in_srgb,#22a876_12%,var(--c-glass))] px-3.5 py-2.5 text-xs leading-relaxed text-[#187b56] dark:text-[#86ecc2]"
+              className="mb-4 flex items-start gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--c-success)_40%,transparent)] bg-[color-mix(in_srgb,var(--c-success)_12%,var(--c-glass))] px-3.5 py-2.5 text-xs leading-relaxed text-success-ink"
             >
               <CheckCircle2 size={15} className="mt-0.5 flex-none" />
               <span>{notice}</span>
@@ -342,7 +342,7 @@ export default function LoginPage() {
                     label="Remember me on this browser"
                     size={20}
                   />
-                  <span className="text-soft text-[0.84rem]">Remember me</span>
+                  <span className="text-soft text-body-sm">Remember me</span>
                 </label>
               </div>
             )}
@@ -350,7 +350,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={busy !== null || !isConfigured}
-              className="btn btn-primary mt-1 w-full !min-h-[46px] text-[0.95rem] font-semibold"
+              className="btn btn-primary mt-1 w-full !min-h-[46px] text-body font-semibold"
             >
               {busy === "email" ? (
                 <>
@@ -380,7 +380,7 @@ export default function LoginPage() {
             <>
               <div className="my-5 flex items-center gap-3" aria-hidden>
                 <span className="h-px flex-1 bg-[var(--line)]" />
-                <span className="text-soft text-[0.72rem] font-semibold tracking-widest uppercase">OR</span>
+                <span className="text-soft text-caption font-semibold tracking-widest uppercase">OR</span>
                 <span className="h-px flex-1 bg-[var(--line)]" />
               </div>
 
@@ -389,7 +389,7 @@ export default function LoginPage() {
                 onClick={handleGoogle}
                 disabled={busy !== null || !isConfigured}
                 className={cx(
-                  "btn w-full !min-h-[46px] justify-center gap-2.5 bg-[color-mix(in_srgb,var(--c-glass)_82%,transparent)] text-[0.94rem] font-medium hover:bg-[color-mix(in_srgb,var(--c-glass)_96%,transparent)]",
+                  "btn w-full !min-h-[46px] justify-center gap-2.5 bg-[color-mix(in_srgb,var(--c-glass)_82%,transparent)] text-body font-medium hover:bg-[color-mix(in_srgb,var(--c-glass)_96%,transparent)]",
                 )}
               >
                 {busy === "google" ? (

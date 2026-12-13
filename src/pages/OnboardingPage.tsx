@@ -530,7 +530,7 @@ export default function OnboardingPage() {
                       aria-label={`Go to question ${idx + 1}`}
                       aria-current={active ? "step" : undefined}
                       className={cx(
-                        "h-2 rounded-full transition-all duration-300",
+                        "h-2 rounded-full transition-all duration-[var(--t-med)]",
                         active
                           ? "w-7 bg-[var(--c-primary)]"
                           : idx < step
@@ -544,7 +544,7 @@ export default function OnboardingPage() {
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--c-text)_9%,transparent)]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[var(--c-primary)] to-[var(--c-secondary)] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-[var(--c-primary)] to-[var(--c-secondary)] transition-all duration-[var(--t-med)]"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -570,7 +570,7 @@ export default function OnboardingPage() {
                       aria-pressed={picked}
                       onClick={() => handleSelectReason(opt.id)}
                       className={cx(
-                        "glass-soft flex w-full items-center gap-3.5 !rounded-[var(--r-md)] px-4 py-3.5 text-left transition-all duration-200",
+                        "glass-soft flex w-full items-center gap-3.5 !rounded-[var(--r-md)] px-4 py-3.5 text-left transition-all duration-[var(--t-fast)]",
                         picked
                           ? "border-[color-mix(in_srgb,var(--c-primary)_55%,transparent)] bg-[var(--tint)] shadow-sm"
                           : "hover:bg-[color-mix(in_srgb,var(--c-glass)_80%,transparent)]",
@@ -585,7 +585,7 @@ export default function OnboardingPage() {
                         <Icon size={18} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[0.94rem] font-semibold">{opt.label}</span>
+                        <span className="block text-body font-semibold">{opt.label}</span>
                         <span className="text-soft block text-xs leading-snug">{opt.hint}</span>
                       </span>
                       <span
@@ -772,7 +772,7 @@ export default function OnboardingPage() {
                       aria-pressed={picked}
                       onClick={() => toggleActivity(opt.id)}
                       className={cx(
-                        "glass-soft flex items-start gap-3 !rounded-[var(--r-md)] p-3.5 text-left transition-all duration-200",
+                        "glass-soft flex items-start gap-3 !rounded-[var(--r-md)] p-3.5 text-left transition-all duration-[var(--t-fast)]",
                         picked
                           ? "border-[color-mix(in_srgb,var(--c-primary)_55%,transparent)] bg-[var(--tint)] shadow-sm"
                           : "hover:bg-[color-mix(in_srgb,var(--c-glass)_80%,transparent)]",
@@ -787,12 +787,12 @@ export default function OnboardingPage() {
                         <Icon size={16} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[0.9rem] leading-snug font-semibold">{opt.label}</span>
-                        <span className="text-soft mt-0.5 block text-[0.74rem] leading-snug">{opt.hint}</span>
+                        <span className="block text-body-sm leading-snug font-semibold">{opt.label}</span>
+                        <span className="text-soft mt-0.5 block text-caption leading-snug">{opt.hint}</span>
                       </span>
                       <span
                         className={cx(
-                          "mt-0.5 grid size-5 flex-none place-items-center rounded-md border",
+                          "mt-0.5 grid size-5 flex-none place-items-center rounded-[var(--r-xs)] border",
                           picked
                             ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-white"
                             : "border-[var(--line-strong)]",
@@ -819,7 +819,7 @@ export default function OnboardingPage() {
                       aria-pressed={picked}
                       onClick={() => toggleReminderPref(opt.id)}
                       className={cx(
-                        "glass-soft flex items-start gap-3 !rounded-[var(--r-md)] p-3.5 text-left transition-all duration-200",
+                        "glass-soft flex items-start gap-3 !rounded-[var(--r-md)] p-3.5 text-left transition-all duration-[var(--t-fast)]",
                         picked
                           ? "border-[color-mix(in_srgb,var(--c-primary)_55%,transparent)] bg-[var(--tint)] shadow-sm"
                           : "hover:bg-[color-mix(in_srgb,var(--c-glass)_80%,transparent)]",
@@ -834,12 +834,12 @@ export default function OnboardingPage() {
                         <Icon size={16} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[0.9rem] leading-snug font-semibold">{opt.label}</span>
-                        <span className="text-soft mt-0.5 block text-[0.74rem] leading-snug">{opt.hint}</span>
+                        <span className="block text-body-sm leading-snug font-semibold">{opt.label}</span>
+                        <span className="text-soft mt-0.5 block text-caption leading-snug">{opt.hint}</span>
                       </span>
                       <span
                         className={cx(
-                          "mt-0.5 grid size-5 flex-none place-items-center rounded-md border",
+                          "mt-0.5 grid size-5 flex-none place-items-center rounded-[var(--r-xs)] border",
                           picked
                             ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-white"
                             : "border-[var(--line-strong)]",
@@ -855,7 +855,7 @@ export default function OnboardingPage() {
           </div>
 
           {error && (
-            <p role="alert" className="mt-4 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,#e5687e_14%,transparent)] px-3.5 py-2.5 text-xs font-medium text-[#b9344c]">
+            <p role="alert" className="mt-4 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,var(--c-danger)_12%,transparent)] px-3.5 py-2.5 text-xs font-medium text-danger-ink">
               {error}
             </p>
           )}

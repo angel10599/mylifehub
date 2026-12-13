@@ -20,13 +20,13 @@ function NoteCard({ n, i }: { n: Note; i: number }) {
   const rot = [-1.2, 0.8, -0.4, 1.1, -0.9, 0.5][i % 6];
   return (
     <article
-      className="note-paper group relative mb-4 break-inside-avoid rounded-[var(--r-md)] p-4 pt-5 transition-transform duration-500 hover:rotate-0 hover:-translate-y-1"
+      className="note-paper group relative mb-4 break-inside-avoid rounded-[var(--r-md)] p-4 pt-5 transition-transform duration-[var(--t-med)] hover:rotate-0 hover:-translate-y-1"
       style={{ rotate: `${rot}deg`, ["--paper" as string]: NOTE_COLORS[n.color] }}
     >
       <span className="washi" style={{ ["--rot" as string]: `${-rot * 3}deg`, ["--tape" as string]: i % 2 ? "var(--c-secondary)" : "var(--c-primary)" }} aria-hidden />
       <div className="flex items-start gap-2">
         <button className="min-w-0 flex-1 text-left" onClick={() => edit("note", { item: n })}>
-          <h3 className="font-display break-words text-[1.08rem] leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
+          <h3 className="font-display break-words text-lead leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
             {n.title || "Untitled"}
           </h3>
         </button>
@@ -62,14 +62,14 @@ function NoteCard({ n, i }: { n: Note; i: number }) {
           ]}
         />
       </div>
-      {n.body && <ExpandableText text={n.body} lines={6} className="mt-1.5 text-[0.88rem] leading-relaxed opacity-85" />}
+      {n.body && <ExpandableText text={n.body} lines={6} className="mt-1.5 text-body-sm leading-relaxed opacity-85" />}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {n.tags.map((t) => (
-          <span key={t} className="rounded-[6px] bg-[rgb(255_255_255/.45)] px-1.5 text-[0.72rem] font-medium">
+          <span key={t} className="rounded-[var(--r-xs)] bg-[rgb(255_255_255/.45)] px-1.5 text-caption font-medium">
             #{t}
           </span>
         ))}
-        <span className="ml-auto text-[0.72rem] opacity-60">{formatDate(n.date)}</span>
+        <span className="ml-auto text-caption opacity-60">{formatDate(n.date)}</span>
       </div>
     </article>
   );
@@ -170,7 +170,7 @@ function JournalView() {
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="grid gap-4">
         {!todayEntry && (
-          <button className="glass sheen halo flex items-center gap-4 p-5 text-left transition-transform duration-300 hover:-translate-y-0.5" onClick={() => edit("note", { defaults: { kind: "journal", date: today, color: "lilac" } })}>
+          <button className="glass sheen halo flex items-center gap-4 p-5 text-left transition-transform duration-[var(--t-med)] hover:-translate-y-0.5" onClick={() => edit("note", { defaults: { kind: "journal", date: today, color: "lilac" } })}>
             <MoodFace mood="happy" size={46} />
             <span className="min-w-0 flex-1">
               <span className="h-card block">How was today?</span>
@@ -196,7 +196,7 @@ function JournalView() {
               <div className="flex gap-4">
                 <div className="flex w-14 flex-none flex-col items-center text-center">
                   <span className="num text-[2rem] leading-none font-semibold">{fromISO(e.date).getDate()}</span>
-                  <span className="text-soft text-[0.72rem] font-semibold">{formatDate(e.date, { month: "short" })}</span>
+                  <span className="text-soft text-caption font-semibold">{formatDate(e.date, { month: "short" })}</span>
                   {e.mood && (
                     <span className="mt-2" title={MOODS[e.mood].label}>
                       <MoodFace mood={e.mood} size={34} />
@@ -204,12 +204,12 @@ function JournalView() {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-soft text-[0.78rem]">
+                  <p className="text-soft text-small">
                     {relativeDay(e.date, today)} · {formatDate(e.date, { weekday: "long" })}
                     {e.mood ? ` · feeling ${MOODS[e.mood].label.toLowerCase()}` : ""}
                   </p>
                   <button className="text-left" onClick={() => edit("note", { item: e })}>
-                    <h3 className="font-display mt-0.5 text-[1.3rem] leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100, "WONK" 1' }}>
+                    <h3 className="font-display mt-0.5 text-title leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100, "WONK" 1' }}>
                       {e.title}
                     </h3>
                   </button>
@@ -222,7 +222,7 @@ function JournalView() {
                         firstParagraph
                         moreLabel="See more"
                         lessLabel="See less"
-                        className="measure text-[0.95rem] leading-relaxed"
+                        className="measure text-body leading-relaxed"
                         toggleClassName="journal-toggle"
                       />
                     </div>
@@ -249,19 +249,27 @@ function JournalView() {
       <aside className="grid gap-4 lg:sticky lg:top-24">
         <section className="glass panel-pad">
           <h2 className="h-card mb-3">Last two weeks</h2>
+          {/* Square day cells: the face scales with the cell (cqi) so face + letters always fit inside it.
+              The size class sits on the letters, not the button: buttons take the page's font size. */}
           <div className="grid grid-cols-7 gap-1.5">
             {days.map((d) => {
               const e = entries.find((x) => x.date === d);
               return (
                 <button
                   key={d}
-                  className={cx("flex aspect-square flex-col items-center justify-center rounded-[10px] text-[0.62rem] transition-transform hover:scale-110", d === today ? "bg-[var(--tint)]" : "")}
+                  className={cx("@container flex aspect-square flex-col items-center justify-center rounded-[var(--r-sm)] transition-transform hover:scale-110", d === today ? "bg-[var(--tint)]" : "")}
                   title={`${formatDate(d, { weekday: "short", month: "short", day: "numeric" })}${e?.mood ? ` · ${MOODS[e.mood].label}` : e ? " · entry" : ""}`}
                   aria-label={`${formatDate(d, { weekday: "long", month: "long", day: "numeric" })}${e ? (e.mood ? `, ${MOODS[e.mood].label}` : ", has entry") : ", no entry"}`}
                   onClick={() => (e ? edit("note", { item: e }) : edit("note", { defaults: { kind: "journal", date: d } }))}
                 >
-                  {e?.mood ? <MoodFace mood={e.mood} size={24} /> : <span className={cx("size-2.5 rounded-full", e ? "bg-[var(--c-primary)]" : "bg-[color-mix(in_srgb,var(--c-text)_12%,transparent)]")} />}
-                  <span className="text-soft mt-0.5">{weekdayShort(d).slice(0, 2)}</span>
+                  {e?.mood ? (
+                    <span className="grid size-[min(24px,54cqi)] place-items-center [&>svg]:size-full">
+                      <MoodFace mood={e.mood} size={24} />
+                    </span>
+                  ) : (
+                    <span className={cx("size-2.5 rounded-full", e ? "bg-[var(--c-primary)]" : "bg-[color-mix(in_srgb,var(--c-text)_12%,transparent)]")} />
+                  )}
+                  <span className="text-soft text-micro mt-px leading-none">{weekdayShort(d).slice(0, 2)}</span>
                 </button>
               );
             })}
@@ -272,7 +280,7 @@ function JournalView() {
           <p className="text-soft mb-3 text-xs">Tap one to see those entries.</p>
           <div className="grid grid-cols-3 gap-2">
             {(Object.keys(MOODS) as Mood[]).map((m) => (
-              <button key={m} className={cx("flex flex-col items-center gap-1 rounded-[var(--r-sm)] py-2 text-[0.72rem] transition-all", mood === m ? "bg-[var(--tint)] font-semibold" : "hover:bg-[var(--tint)]")} aria-pressed={mood === m} onClick={() => setMood(mood === m ? "all" : m)}>
+              <button key={m} className={cx("flex flex-col items-center gap-1 rounded-[var(--r-sm)] py-2 text-caption transition-all", mood === m ? "bg-[var(--tint)] font-semibold" : "hover:bg-[var(--tint)]")} aria-pressed={mood === m} onClick={() => setMood(mood === m ? "all" : m)}>
                 <MoodFace mood={m} size={30} />
                 {MOODS[m].label}
                 <span className="num text-soft">{moodCounts[m] ?? 0}</span>
@@ -315,6 +323,7 @@ export default function Journal() {
       <PageTabs
         label="Journal sections"
         className="mb-5"
+        equalGrid
         value={tab}
         onChange={setTab}
         tabs={[

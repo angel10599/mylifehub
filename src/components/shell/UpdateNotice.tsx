@@ -10,6 +10,7 @@ import {
   useUpdateState,
 } from "../../lib/appUpdate";
 import { hasUnsavedChanges } from "../../lib/unsavedChanges";
+import { useRoomForNotice } from "./InstallApp";
 import { useConfirm, type ConfirmInput } from "../ui/Feedback";
 
 export const UPDATED_TITLE = "MyLifeHub has been updated!";
@@ -69,6 +70,9 @@ export function UpdateNotice() {
   const confirm = useConfirm();
   const { reload, saving } = useReloadMyLifeHub(confirm);
   const { pathname } = useLocation();
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  // The page keeps room for the notice while it shows, so it never covers content or buttons.
+  useRoomForNotice(showNotice ? box : null);
 
   useEffect(() => startUpdateChecks(), []);
   // Moving around the app is a good moment to look (at most every 30 s).
@@ -85,6 +89,7 @@ export function UpdateNotice() {
       aria-live="polite"
     >
       <section
+        ref={setBox}
         className="glass-strong pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-[var(--r-md)] p-4 shadow-lg"
         // Solid like the app's popovers, so whatever is underneath never shows through the text.
         style={{ background: "color-mix(in srgb, var(--c-glass) 94%, var(--c-bg2))" }}
@@ -101,7 +106,7 @@ export function UpdateNotice() {
           <h2 id="update-notice-title" className="text-sm leading-snug font-semibold">
             {UPDATED_TITLE}
           </h2>
-          <p className="text-soft mt-0.5 text-[0.8rem] leading-snug">A new version is ready. Reload to start using it. Your saved data stays safe.</p>
+          <p className="text-soft mt-0.5 text-small leading-snug">A new version is ready. Reload to start using it. Your saved data stays safe.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="btn btn-primary btn-sm" onClick={() => void reload()} disabled={saving}>
               <RotateCw size={14} /> {saving ? "Saving your changes..." : RELOAD_LABEL}

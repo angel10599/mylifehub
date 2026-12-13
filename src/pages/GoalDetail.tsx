@@ -147,7 +147,7 @@ export default function GoalDetail() {
                 const overdue = !ms.done && ms.due && ms.due < today;
                 return (
                   <li key={ms.id} className="list-row group relative flex items-center gap-3 rounded-[var(--r-sm)] py-2 pr-2 pl-1">
-                    <div className="relative z-[1] rounded-[10px] bg-[var(--c-glass)] p-[3px]">
+                    <div className="relative z-[1] rounded-[var(--r-sm)] bg-[var(--c-glass)] p-[3px]">
                       <Checkbox
                         checked={ms.done}
                         color={m.color}
@@ -159,21 +159,23 @@ export default function GoalDetail() {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className={cx("text-[0.95rem] font-medium", ms.done && "done-text font-normal")}>
-                        <span className="text-soft num mr-1.5 text-[0.8rem]">{i + 1}.</span>
+                      <p className={cx("text-body font-medium", ms.done && "done-text font-normal")}>
+                        <span className="text-soft num mr-1.5 text-small">{i + 1}.</span>
                         {ms.title}
                       </p>
-                      <p className={cx("text-[0.76rem]", overdue ? "font-medium text-[#c0444b]" : "text-soft")}>
+                      <p className={cx("text-caption", overdue ? "font-medium text-danger-ink" : "text-soft")}>
                         {ms.done ? `Done ${ms.doneOn ? formatFull(ms.doneOn) : ""}` : ms.due ? `${overdue ? "Was due" : "Due"} ${formatFull(ms.due)}` : "No date"}
                       </p>
                     </div>
-                    <input
-                      type="date"
-                      className="input !min-h-[30px] w-[148px] !py-0.5 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 max-md:hidden"
-                      value={ms.due ?? ""}
-                      onChange={(e) => setMilestones(g.milestones.map((x) => (x.id === ms.id ? { ...x, due: e.target.value || undefined } : x)))}
-                      aria-label={`Due date for ${ms.title}`}
-                    />
+                    <label className="hit-44 flex flex-none max-md:hidden">
+                      <input
+                        type="date"
+                        className="input !min-h-[30px] w-[148px] !py-0.5 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+                        value={ms.due ?? ""}
+                        onChange={(e) => setMilestones(g.milestones.map((x) => (x.id === ms.id ? { ...x, due: e.target.value || undefined } : x)))}
+                        aria-label={`Due date for ${ms.title}`}
+                      />
+                    </label>
                     <button
                       className="btn btn-ghost btn-icon btn-sm opacity-40 group-hover:opacity-100"
                       aria-label={`Remove milestone ${ms.title}`}
@@ -231,20 +233,20 @@ export default function GoalDetail() {
             {timePct !== null && (
               <div className="mt-4 grid gap-3">
                 <div>
-                  <div className="mb-1 flex justify-between text-[0.8rem]">
+                  <div className="mb-1 flex justify-between text-small">
                     <span>Time used</span>
                     <span className="num text-soft">{Math.round(timePct)}%</span>
                   </div>
                   <ProgressBar value={timePct} color="#9a93b0" thin label="Time used" />
                 </div>
                 <div>
-                  <div className="mb-1 flex justify-between text-[0.8rem]">
+                  <div className="mb-1 flex justify-between text-small">
                     <span>Progress</span>
                     <span className="num text-soft">{p}%</span>
                   </div>
                   <ProgressBar value={p} color={m.color} thin label="Progress" />
                 </div>
-                <p className="text-soft flex items-center gap-1.5 text-[0.8rem]">
+                <p className="text-soft flex items-center gap-1.5 text-small">
                   <CalendarDays size={13} />
                   {g.status === "done" ? "Achieved — well done." : left !== null && left < 0 ? `Target passed ${formatDate(g.targetDate!)}. Adjust the date if you need more time.` : `${left} days left · ${pace}`}
                 </p>
@@ -262,7 +264,7 @@ export default function GoalDetail() {
                 <Pencil size={13} /> Edit
               </button>
             </div>
-            <p className={cx("text-[0.9rem] whitespace-pre-wrap", !g.notes && "text-soft")}>{g.notes || "Nothing noted yet."}</p>
+            <p className={cx("text-body-sm whitespace-pre-wrap", !g.notes && "text-soft")}>{g.notes || "Nothing noted yet."}</p>
           </section>
         </aside>
       </div>

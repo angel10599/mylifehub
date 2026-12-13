@@ -146,7 +146,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search tasks, bills, notes, goals…"
-            className="min-w-0 flex-1 bg-transparent py-1.5 text-[1.05rem] outline-none"
+            className="min-w-0 flex-1 bg-transparent py-1.5 text-lead outline-none"
             aria-label="Search everything"
             aria-controls="search-results"
             aria-activedescendant={flat[active] ? `sr-${flat[active].id}` : undefined}

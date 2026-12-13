@@ -223,7 +223,7 @@ export function Popover({
   className?: string;
   label?: string;
 }) {
-  const { mounted, closing } = usePresence(open, 140);
+  const { mounted, closing } = usePresence(open, 160);
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePosition(anchor, open, align, width, minWidth);
 
@@ -485,7 +485,7 @@ export function Select<T extends string>({
           {shown}
         </span>
         {current?.count !== undefined && <span className="num text-soft text-xs font-medium">{current.count}</span>}
-        <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-300", open && "rotate-180")} />
+        <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-[var(--t-med)]", open && "rotate-180")} />
       </button>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width="anchor" minWidth={236}>
         <div

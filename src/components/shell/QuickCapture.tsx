@@ -74,7 +74,7 @@ function CaptureRow({ c }: { c: Capture }) {
     });
   return (
     <li className="glass-soft row-enter !rounded-[var(--r-md)] p-3">
-      <p className="flex items-start gap-2 text-[0.93rem]">
+      <p className="flex items-start gap-2 text-body">
         <Sparkle size={12} color="var(--c-secondary)" className="mt-1.5 flex-none" />
         <span className="min-w-0 flex-1">{c.text}</span>
       </p>

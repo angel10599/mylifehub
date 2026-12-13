@@ -143,7 +143,7 @@ export function TaskRepeatField({
       )}
 
       {summary && (
-        <p className="text-soft -mt-1 flex items-center gap-1.5 text-[0.8rem]">
+        <p className="text-soft -mt-1 flex items-center gap-1.5 text-small">
           <CalendarClock size={14} className="flex-none" aria-hidden />
           <span>{summary}</span>
         </p>

@@ -4,6 +4,7 @@ import { addDays, addMonths, addYears, toISO, todayISO, type ISODate } from "../
 import { setCurrency, uid } from "../lib/format";
 import { defaultAnnouncements } from "./announcements";
 import { migrateReminderConfig, occBaseKey, type LegacyReminderInput, type SchedulableKind } from "./alarms";
+import { rolledBillDue } from "./billSchedule";
 import { ensureMonthlyBudgets, monthKeyOf, withMonthBudget } from "./budgets";
 import {
   createWorkspaceIfMissing,
@@ -2614,6 +2615,54 @@ export function savedAmount(g: SavingsGoal) {
   return g.history.reduce((sum, e) => sum + e.amount, 0);
 }
 
+/*
+ * "Achieved" is the user's decision: Mark as achieved and Reopen goal stay as they are through
+ * deposits, withdrawals, deleted entries and ordinary edits. The one automatic change is marking a
+ * jar achieved when a deposit first takes its balance from below the target to the target (its
+ * entries, in the order they were added, never reached it before). So a jar reopened after reaching
+ * its target stays open until it is marked again. Raising the target above the balance reopens it.
+ * Nothing is stored for this besides the flag itself.
+ *
+ * Known edge cases, kept on purpose (a manual Achieved or Reopen leaves no trace besides the flag,
+ * and saved jars are never rewritten, so the entries are all there is to go on):
+ *  1. Marked achieved by hand below its target, then reopened: the first deposit that reaches the
+ *     target marks it achieved (its entries never reached the target before).
+ *  2. Reopened after reaching its target, then the entries that reached it deleted: a later deposit
+ *     that reaches the target marks it achieved again (the remaining entries never reached it).
+ *  3. Target raised after the balance once went above the new target (e.g. 1,500 saved, 700 taken
+ *     out, target raised from 1,000 to 1,200): reaching the new target from below does not mark it,
+ *     because the entries already reached 1,200 once. The user marks it achieved by hand.
+ * Covered by [T] in tests/logic.test.mjs.
+ */
+
+/** The highest balance the jar's entries ever reached, in the order they were added. */
+function peakBalance(g: SavingsGoal) {
+  let balance = 0;
+  let peak = 0;
+  for (const e of g.history) {
+    balance += e.amount;
+    if (balance > peak) peak = balance;
+  }
+  return peak;
+}
+
+/** Whether the jar is achieved after an entry of `amount` is added (negative: taken out). */
+export function achievedAfterEntry(g: SavingsGoal, amount: number): boolean {
+  if (g.achieved) return true;
+  if (!(amount > 0)) return false;
+  const before = savedAmount(g);
+  return before < g.target && before + amount >= g.target && peakBalance(g) < g.target;
+}
+
+/** Whether the jar is achieved once saved in the editor (`before`: as it was; none for a new jar). */
+export function achievedAfterEdit(before: Pick<SavingsGoal, "achieved" | "target"> | undefined, after: SavingsGoal): boolean {
+  const balance = savedAmount(after);
+  // A new jar that starts at or above its target has just reached it.
+  if (!before) return balance >= after.target;
+  if (after.target > before.target && balance < after.target) return false;
+  return before.achieved;
+}
+
 /** Adds a contribution (or a negative correction) and records milestone notifications. */
 export function addContribution(goalId: string, amount: number, note?: string, date: ISODate = todayISO()) {
   let crossed: number | null = null;
@@ -2630,7 +2679,7 @@ export function addContribution(goalId: string, amount: number, note?: string, d
     const updated: SavingsGoal = {
       ...goal,
       history: [...goal.history, { id: uid("se_"), date, amount, note }],
-      achieved: after >= goal.target ? true : goal.achieved && after >= goal.target,
+      achieved: achievedAfterEntry(goal, amount),
     };
     let storedNotifs = s.storedNotifs;
     if (crossed) {
@@ -2655,8 +2704,7 @@ export function removeContribution(goalId: string, entryId: string) {
     savings: s.savings.map((g) => {
       if (g.id !== goalId) return g;
       const history = g.history.filter((e) => e.id !== entryId);
-      const total = history.reduce((a, e) => a + e.amount, 0);
-      return { ...g, history, achieved: g.achieved && total >= g.target };
+      return { ...g, history };
     }),
   }));
 }
@@ -2716,7 +2764,8 @@ export function reopenBill(id: string) {
 
 /**
  * Daily upkeep, run when the app loads and when the day changes:
- * - moves paid recurring bills to their next cycle once the paid cycle's due date has passed;
+ * - moves paid recurring bills to their next cycle once the paid cycle's due date has passed (on
+ *   the bill's own day of the month, see billSchedule.ts);
  * - turns reminders into tasks (reminders are tasks now; see reminderMigration.ts), after moving
  *   a repeating reminder whose date has passed to its next date, as it always was on opening;
  * - removes completed tasks whose 30 days in Completed History are over (and starts the 30 days
@@ -2726,11 +2775,10 @@ export function reopenBill(id: string) {
 export function rollover(s: AppState, nowMs = Date.now()): AppState {
   const today = toISO(new Date(nowMs));
   const bills = s.bills.map((b) => {
-    if (!b.paidAt || b.frequency === "once") return b;
-    let due = b.dueDate;
-    if (due >= today) return b;
-    while (due < today) due = nextDate(due, b.frequency);
-    return { ...b, dueDate: due, paidAt: undefined };
+    if (!b.paidAt || b.frequency === "once" || b.dueDate >= today) return b;
+    const due = rolledBillDue(b, today);
+    // An unreadable due date can't be moved on: the bill is left as it is.
+    return due === b.dueDate ? b : { ...b, dueDate: due, paidAt: undefined };
   });
   const reminders = s.reminders.map((r) => {
     if (r.repeat === "none" || r.date >= today) return r;

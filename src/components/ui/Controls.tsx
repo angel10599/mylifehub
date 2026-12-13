@@ -134,8 +134,8 @@ export function SwitchRow({ checked, onChange, label, hint }: { checked: boolean
   return (
     <div className="flex items-center justify-between gap-4 py-2">
       <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
-        <span className="block text-[0.92rem] font-medium">{label}</span>
-        {hint && <span className="text-soft block text-[0.8rem]">{hint}</span>}
+        <span className="block text-body font-medium">{label}</span>
+        {hint && <span className="text-soft block text-small">{hint}</span>}
       </label>
       <Switch id={id} checked={checked} onChange={onChange} label={label} />
     </div>
@@ -205,7 +205,7 @@ export function MoneyInput({
       <span className="text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm">{currencySymbol()}</span>
       <input
         id={id}
-        className="input num !pl-8 text-[1.02rem]"
+        className="input num !pl-8 text-lead"
         inputMode="decimal"
         value={value}
         placeholder={placeholder}
@@ -340,7 +340,7 @@ export function SwatchPicker({ value, onChange, colors, label }: { value: string
           aria-checked={value === c}
           aria-label={c}
           onClick={() => onChange(c)}
-          className="size-8 rounded-[10px] transition-transform duration-200 hover:scale-110"
+          className="size-8 rounded-[var(--r-sm)] transition-transform duration-[var(--t-fast)] hover:scale-110"
           style={{ background: c, boxShadow: value === c ? `0 0 0 2px var(--c-glass), 0 0 0 4px ${c}` : "inset 0 0 0 1px rgb(0 0 0 / .06)" }}
         />
       ))}
@@ -551,7 +551,7 @@ export function TimeInput({
       >
         <Clock size={16} className="flex-none opacity-70" />
         <span className={cx("flex-1 truncate tabular-nums", !has && "text-soft")}>{shown}</span>
-        <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-300", open && "rotate-180")} />
+        <ChevronDown size={16} className={cx("flex-none opacity-60 transition-transform duration-[var(--t-med)]", open && "rotate-180")} />
       </button>
       {clearable && has && (
         <button type="button" className="btn btn-ghost btn-icon btn-sm flex-none" aria-label={`Clear ${label.toLowerCase()}`} onClick={clear}>

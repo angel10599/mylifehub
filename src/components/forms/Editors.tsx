@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import {
+  achievedAfterEdit,
+  achievedAfterEntry,
   addContribution,
   getFileSizeForImage,
   patch,
@@ -552,7 +554,7 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
         }
         let saved: SavingsGoal = { ...f, name: f.name.trim(), image, target: t!, targetDate: f.targetDate || undefined };
         if (!item && s0) saved = { ...saved, history: [{ id: uid("se_"), date: todayISO(), amount: s0, note: "Starting amount" }] };
-        saved.achieved = savedAmount(saved) >= saved.target ? saved.achieved || !item : saved.achieved && savedAmount(saved) >= saved.target;
+        saved.achieved = achievedAfterEdit(item, saved);
         upsert("savings", saved);
         toast({ title: item ? "Goal updated" : "Savings goal created", body: saved.name });
         onSaved?.(saved);
@@ -650,8 +652,20 @@ export function ContributionEditor({ open, onClose, defaults }: EditorProps<{ go
           ])
         )
           return;
-        const crossed = addContribution(goalId, mode === "add" ? a! : -a!, note.trim() || undefined, date);
-        if (crossed === 100) toast({ title: `${goal!.name} is fully funded!`, body: "Mark it achieved whenever you're ready.", tone: "celebrate" });
+        const signed = mode === "add" ? a! : -a!;
+        // Reaching the target marks the jar achieved only the first time (see achievedAfterEntry).
+        const marks = !goal!.achieved && achievedAfterEntry(goal!, signed);
+        const crossed = addContribution(goalId, signed, note.trim() || undefined, date);
+        if (crossed === 100)
+          toast({
+            title: marks ? `${goal!.name} reached its target!` : `${goal!.name} is fully funded!`,
+            body: marks
+              ? "It's marked as achieved. You can reopen it from the jar anytime."
+              : goal!.achieved
+                ? "It's already marked as achieved."
+                : "It stays open until you mark it as achieved.",
+            tone: "celebrate",
+          });
         else if (crossed) toast({ title: `${goal!.name} reached ${crossed}%`, body: `${money(a!)} added.`, tone: "celebrate" });
         else toast({ title: mode === "add" ? "Savings added" : "Savings updated", body: `${mode === "add" ? "+" : "−"}${money(a!)} · ${goal!.name}` });
         onClose();
@@ -939,7 +953,9 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
                   {m.done && <CircleCheck size={14} />}
                 </button>
                 <input className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none" value={m.title} onChange={(e) => setMs(m.id, { title: e.target.value })} aria-label="Milestone name" />
-                <input type="date" className="input !min-h-[30px] w-[150px] !py-0.5 text-xs max-sm:hidden" value={m.due ?? ""} onChange={(e) => setMs(m.id, { due: e.target.value || undefined })} aria-label="Milestone due date" />
+                <label className="hit-44 flex flex-none max-sm:hidden">
+                  <input type="date" className="input !min-h-[30px] w-[150px] !py-0.5 text-xs" value={m.due ?? ""} onChange={(e) => setMs(m.id, { due: e.target.value || undefined })} aria-label="Milestone due date" />
+                </label>
                 <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Move up" onClick={() => moveMs(i, -1)} disabled={i === 0}>
                   <ArrowUp size={14} />
                 </button>
@@ -1064,7 +1080,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
                 role="radio"
                 aria-checked={f.mood === m}
                 onClick={() => set("mood", f.mood === m ? undefined : m)}
-                className={cx("mood-choice flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-300", f.mood === m ? "is-picked scale-105" : "opacity-70 hover:opacity-100")}
+                className={cx("mood-choice flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-[var(--t-med)]", f.mood === m ? "is-picked scale-105" : "opacity-70 hover:opacity-100")}
                 style={{ ["--mood" as string]: MOOD_PAPER[m] }}
               >
                 <MoodFace mood={m} size={34} />
@@ -1076,7 +1092,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       )}
       <div className="grid gap-4 sm:grid-cols-[1fr_170px]">
         <Field label="Title" hint="Optional" htmlFor="n-title" error={errors.title}>
-          <input id="n-title" className="input font-display text-[1.05rem]" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={journal ? "Today in a few words" : "Untitled"} aria-invalid={!!errors.title || undefined} />
+          <input id="n-title" className="input font-display text-lead" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={journal ? "Today in a few words" : "Untitled"} aria-invalid={!!errors.title || undefined} />
         </Field>
         <Field label="Date" error={errors.date} htmlFor="n-date">
           <input id="n-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} />

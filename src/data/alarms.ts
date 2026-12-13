@@ -279,9 +279,9 @@ export const ALARM_STATUS_META: Record<AlarmEventStatus, { label: string; color:
   upcoming: { label: "Upcoming reminder", color: "#3d85dc" },
   active: { label: "Active alarm", color: "#e0699c" },
   snoozed: { label: "Snoozed", color: "#e9a312" },
-  missed: { label: "Missed", color: "#d9574f" },
+  missed: { label: "Missed", color: "var(--c-danger)" },
   dismissed: { label: "Dismissed", color: "#9a93b0" },
-  completed: { label: "Completed", color: "#22a876" },
+  completed: { label: "Completed", color: "var(--c-success)" },
   rescheduled: { label: "Rescheduled", color: "#7a68e0" },
 };
 

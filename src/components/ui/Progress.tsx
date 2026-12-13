@@ -153,7 +153,7 @@ export function MiniColumns({ data, height = 84, highlightLast = true }: { data:
               aria-label={`${d.title}: ${money(d.value)}`}
             >
               <span
-                className="block w-full max-w-[26px] rounded-t-[4px] transition-all duration-500"
+                className="block w-full max-w-[26px] rounded-t-[4px] transition-all duration-[var(--t-med)]"
                 style={{
                   height: h,
                   background: active ? "var(--c-primary)" : "color-mix(in srgb, var(--c-primary) 38%, transparent)",

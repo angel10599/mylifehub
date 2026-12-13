@@ -99,7 +99,7 @@ export function LoadingScreen({
       className={cx(
         "flex flex-col items-center justify-center px-6 text-center select-none",
         fullScreen
-          ? cx("fixed inset-0 transition-opacity duration-300 ease-out", underDialogs ? "z-[59]" : "z-[120]")
+          ? cx("fixed inset-0 transition-opacity duration-[var(--t-med)] ease-out", underDialogs ? "z-[59]" : "z-[120]")
           : "min-h-[52vh] w-full py-10",
         fullScreen && closing && "pointer-events-none opacity-0",
       )}
@@ -151,7 +151,7 @@ export function LoadingScreen({
         <PawWalk size={23} />
 
         {/* Short dreamy loading label */}
-        <p className="font-display text-soft text-[0.98rem] font-medium tracking-wide">
+        <p className="font-display text-soft text-body font-medium tracking-wide">
           {label}
         </p>
         {children}
@@ -187,7 +187,7 @@ export function WorkspaceErrorScreen({
       <section role="alert" aria-live="assertive" className="glass panel-pad w-full max-w-md text-center">
         <span
           className="mx-auto mb-3 grid size-12 place-items-center rounded-full"
-          style={{ background: "color-mix(in srgb, #e5687e 14%, transparent)", color: "#c0444b" }}
+          style={{ background: "color-mix(in srgb, var(--c-danger) 12%, transparent)", color: "var(--c-danger-ink)" }}
           aria-hidden
         >
           <CloudOff size={22} />
