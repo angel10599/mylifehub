@@ -9,7 +9,7 @@
  * These rules are deliberately not in a cascade layer. This file loads before index.css
  * (Topbar is imported ahead of it), so an `@layer components` here would register that
  * layer first and rank it below Tailwind's base reset. Unlayered, the class selectors
- * also beat index.css's bare `button { font: inherit; color: inherit }`. No Tailwind
+ * also beat index.css's bare `button { font: inherit }`. No Tailwind
  * utility classes sit on these elements, so nothing else is overridden.
  */
   :root {
@@ -86,11 +86,11 @@
     font-weight: 600;
     white-space: nowrap;
     opacity: 0.75;
-    animation: fade-in 200ms ease-out;
+    animation: fade-in var(--t-fast) ease-out;
   }
   .nav-sync.is-error {
-    background: color-mix(in srgb, #e5687e 13%, transparent);
-    color: #b9344c;
+    background: color-mix(in srgb, var(--c-danger) 12%, transparent);
+    color: var(--c-danger-ink);
     opacity: 1;
   }
   .nav-title {
@@ -167,15 +167,16 @@
     padding: 0 16px 0 12px;
     border: 0;
     border-radius: 999px;
-    background: var(--nav-accent);
-    color: #fff;
+    /* The same readable face and ink as the app's other filled buttons */
+    background: var(--c-button-face, var(--nav-accent));
+    color: var(--c-button-ink, #fff);
     font-size: 0.875rem;
     font-weight: 600;
     transition: background-color var(--t-fast);
   }
   .nav-new:hover,
   .nav-new[aria-expanded="true"] {
-    background: var(--nav-accent-hover);
+    background: var(--c-button-face-hover, var(--nav-accent-hover));
   }
 
   /* Avatar: photo, or an initial on lavender */

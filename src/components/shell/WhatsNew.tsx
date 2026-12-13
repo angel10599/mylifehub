@@ -69,7 +69,7 @@ export function WhatsNewPopover({
               <p className="h-card">What&apos;s new</p>
               {recentCount > 0 && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.65rem] font-bold tracking-wide uppercase"
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-bold tracking-wide uppercase"
                   style={{
                     background: "linear-gradient(135deg, color-mix(in srgb, var(--c-secondary) 24%, transparent), color-mix(in srgb, var(--c-primary) 24%, transparent))",
                     color: "color-mix(in srgb, var(--c-primary) 85%, var(--c-text))",
@@ -94,10 +94,10 @@ export function WhatsNewPopover({
         </div>
 
         {published.length > 0 && (
-          <div className="scroll-x flex gap-1.5 px-4 pb-2.5">
+          <div className="scroll-x -mt-[7px] flex gap-1.5 px-4 pt-[7px] pb-2.5">
             <button
               type="button"
-              className="chip !min-h-[30px] flex-none text-xs"
+              className="hit-44 chip !min-h-[30px] flex-none text-xs"
               aria-pressed={tab === "all"}
               onClick={() => setTab("all")}
             >
@@ -110,7 +110,7 @@ export function WhatsNewPopover({
                 <button
                   key={c}
                   type="button"
-                  className="chip !min-h-[30px] flex-none text-xs"
+                  className="hit-44 chip !min-h-[30px] flex-none text-xs"
                   aria-pressed={tab === c}
                   onClick={() => setTab(c)}
                 >
@@ -156,13 +156,13 @@ export function WhatsNewPopover({
                           {meta.label}
                         </Tag>
                         {a.important && (
-                          <Tag color="#d9576e" icon={AlertTriangle}>
+                          <Tag color="var(--c-danger)" icon={AlertTriangle}>
                             Important
                           </Tag>
                         )}
                         {isNew && (
                           <span
-                            className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[0.62rem] font-bold tracking-wider uppercase"
+                            className="inline-flex items-center rounded-full px-1.5 py-0.5 text-micro font-bold tracking-wider uppercase"
                             style={{
                               background: "linear-gradient(135deg, var(--c-primary), var(--c-secondary))",
                               color: "#fff",
@@ -172,7 +172,7 @@ export function WhatsNewPopover({
                           </span>
                         )}
                       </div>
-                      <span className="text-soft flex items-center gap-1.5 text-[0.72rem]">
+                      <span className="text-soft flex items-center gap-1.5 text-caption">
                         {unread && (
                           <span
                             className="inline-block size-1.5 rounded-full"
@@ -183,10 +183,10 @@ export function WhatsNewPopover({
                         {formatFull(a.publishedAt)}
                       </span>
                     </div>
-                    <p className={cx("mt-1.5 text-[0.9rem] leading-snug", unread ? "font-semibold" : "font-medium")}>
+                    <p className={cx("mt-1.5 text-body-sm leading-snug", unread ? "font-semibold" : "font-medium")}>
                       {a.title}
                     </p>
-                    <p className="text-soft mt-1 text-[0.8rem] leading-relaxed">{a.description}</p>
+                    <p className="text-soft mt-1 text-small leading-relaxed">{a.description}</p>
                   </button>
                 </li>
               );
@@ -195,8 +195,8 @@ export function WhatsNewPopover({
         </ul>
 
         <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-2.5">
-          <span className="text-soft text-[0.72rem]">MyLifeHub Bulletin</span>
-          <span className="text-soft text-[0.72rem]">{published.length} update{published.length === 1 ? "" : "s"}</span>
+          <span className="text-soft text-caption">MyLifeHub Bulletin</span>
+          <span className="text-soft text-caption">{published.length} update{published.length === 1 ? "" : "s"}</span>
         </div>
       </div>
     </Popover>

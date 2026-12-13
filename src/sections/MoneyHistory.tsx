@@ -1,6 +1,5 @@
 import { HandCoins, Minus, PiggyBank, Search, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { EmptyState, IconBadge, Tag } from "../components/ui/Misc";
 import { Select, type Option } from "../components/ui/Overlay";
@@ -10,6 +9,7 @@ import { ALL_LABEL, DATE_RANGE_OPTIONS, monthOptions, withAll, withCounts } from
 import { useAppState } from "../data/store";
 import { addDays, addMonths, formatDate, todayISO, type ISODate } from "../lib/date";
 import { cx, money } from "../lib/format";
+import { DetailHead, KeyNumbers } from "./MoneyViews";
 
 type Kind = "expense" | "payment" | "saved" | "withdrawn";
 const KIND_LABEL: Record<Kind, string> = {
@@ -25,7 +25,7 @@ const KIND_COLOR: Record<Kind, string> = {
   withdrawn: HUE.orange,
 };
 
-interface Entry {
+export interface Entry {
   id: string;
   kind: Kind;
   title: string;
@@ -39,18 +39,17 @@ interface Entry {
   open: () => void;
 }
 
-/** Formatted paginated transaction history with search, date range, type, and category filters. */
-export function MoneyHistory() {
+/** Does a transaction match a search? Its title, details and category are searched. */
+export function entryMatches(e: Entry, q: string) {
+  const qq = q.trim().toLowerCase();
+  return !qq || `${e.title} ${e.sub} ${e.catLabel}`.toLowerCase().includes(qq);
+}
+
+/** Every money movement (expenses, bill payments, savings in and out), newest first. */
+export function useActivityEntries(onOpenJar: (id: string) => void) {
   const s = useAppState();
   const edit = useEditor();
-  const nav = useNavigate();
-  const today = todayISO();
-  const [kind, setKind] = useState<Kind | "all">("all");
-  const [dateRange, setDateRange] = useState<string>("all");
-  const [cat, setCat] = useState<string>("all");
-  const [q, setQ] = useState("");
-
-  const entries = useMemo<Entry[]>(() => {
+  return useMemo<Entry[]>(() => {
     const out: Entry[] = [];
     s.expenses.forEach((e) => {
       const m = EXPENSE_CATS[e.category];
@@ -99,12 +98,23 @@ export function MoneyHistory() {
           date: h.date,
           icon: h.amount >= 0 ? HandCoins : Minus,
           color: g.color,
-          open: () => nav(`/plans?tab=savings&focus=${g.id}`),
+          open: () => onOpenJar(g.id),
         }),
       ),
     );
     return out.sort((a, b) => b.date.localeCompare(a.date));
-  }, [s.expenses, s.bills, s.savings, edit, nav]);
+  }, [s.expenses, s.bills, s.savings, edit, onOpenJar]);
+}
+
+/**
+ * All activity: totals, then the paginated transaction table with search, type, date range and
+ * category filters. The search is shared with the Money list's search box.
+ */
+export function AllActivity({ entries, query: q, onQuery: setQ }: { entries: Entry[]; query: string; onQuery: (q: string) => void }) {
+  const today = todayISO();
+  const [kind, setKind] = useState<Kind | "all">("all");
+  const [dateRange, setDateRange] = useState<string>("all");
+  const [cat, setCat] = useState<string>("all");
 
   const thisMonthKey = today.slice(0, 7);
   const lastMonthKey = addMonths(today.slice(0, 8) + "01", -1).slice(0, 7);
@@ -137,7 +147,7 @@ export function MoneyHistory() {
     return true;
   };
   const qq = q.trim().toLowerCase();
-  const inSearch = (e: Entry) => !qq || `${e.title} ${e.sub} ${e.catLabel}`.toLowerCase().includes(qq);
+  const inSearch = (e: Entry) => entryMatches(e, qq);
 
   const shown = useMemo(
     () => entries.filter((e) => inKind(e, kind) && inCat(e, cat) && inRange(e, dateRange) && inSearch(e)),
@@ -155,28 +165,23 @@ export function MoneyHistory() {
   const withdrawn = shown.filter((e) => e.kind === "withdrawn").reduce((a, e) => a - e.amount, 0);
 
   return (
-    <section className="glass panel-pad">
-      <div className="mb-4 grid grid-cols-3 gap-3 max-sm:grid-cols-1">
-        {[
-          { label: "Spent & paid", value: out, color: KIND_COLOR.expense },
-          { label: "Saved", value: saved, color: KIND_COLOR.saved },
-          { label: "Withdrawals", value: withdrawn, color: KIND_COLOR.withdrawn },
-        ].map((x) => (
-          <div key={x.label} className="glass-soft !rounded-[var(--r-sm)] p-3">
-            <p className="text-soft flex items-center gap-1.5 text-[0.78rem]">
-              <span className="dot" style={{ ["--tag" as string]: x.color }} /> {x.label}
-            </p>
-            <p className="num text-[1.25rem] font-semibold">{money(x.value, { decimals: false })}</p>
-          </div>
-        ))}
-      </div>
+    <>
+      <DetailHead type="History" name="All activity" />
+      <KeyNumbers
+        items={[
+          { label: "Spent & paid", value: money(out, { decimals: false }) },
+          { label: "Saved", value: money(saved, { decimals: false }) },
+          { label: "Withdrawals", value: money(withdrawn, { decimals: false }) },
+        ]}
+      />
 
       {/* Single unified filter row: Search, Type dropdown, Date range, Category */}
-      <div className="mb-4 flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative min-w-[190px] flex-1">
-          <Search size={16} className="text-soft absolute top-1/2 left-3 -translate-y-1/2" />
+          <Search size={18} className="text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2" aria-hidden="true" />
           <input
-            className="input !min-h-[38px] !py-1 !pl-9 text-sm"
+            type="search"
+            className="input !py-1 !pl-10 text-sm"
             placeholder="Search transactions"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -210,13 +215,13 @@ export function MoneyHistory() {
         <EmptyState
           art="bag"
           compact
-          title="No transactions match"
+          title={qq && !entries.some(inSearch) ? `No matches for “${q.trim()}”` : "No transactions match"}
           body="Try adjusting your search term, date range, category, or transaction type."
           action={
             (q || kind !== "all" || dateRange !== "all" || cat !== "all") && (
               <button
                 type="button"
-                className="btn btn-tint btn-sm"
+                className="btn btn-tint"
                 onClick={() => {
                   setQ("");
                   setKind("all");
@@ -232,12 +237,12 @@ export function MoneyHistory() {
       ) : (
         <>
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
+            <table className="money-table w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-[var(--line)] text-[0.75rem] font-semibold text-soft">
+                <tr className="border-b border-[var(--line)] text-caption font-semibold text-soft">
                   <th className="px-3 py-2.5">Transaction</th>
-                  <th className="px-3 py-2.5 max-sm:hidden">Category / Type</th>
-                  <th className="px-3 py-2.5 max-md:hidden">Date</th>
+                  <th className="px-3 py-2.5">Category / Type</th>
+                  <th className="px-3 py-2.5">Date</th>
                   <th className="px-3 py-2.5 text-right">Amount</th>
                 </tr>
               </thead>
@@ -252,27 +257,28 @@ export function MoneyHistory() {
                       <div className="flex items-center gap-3">
                         <IconBadge icon={e.icon ?? PiggyBank} color={e.color} size={34} />
                         <div className="min-w-0">
-                          <p className="truncate text-[0.92rem] font-medium group-hover:text-primary">{e.title}</p>
-                          <p className="text-soft truncate text-[0.76rem]">
-                            <span className="md:hidden">
-                              {formatDate(e.date, { month: "short", day: "numeric" })} ·{" "}
-                            </span>
-                            {e.sub}
-                          </p>
+                          <button
+                            type="button"
+                            className="block max-w-full truncate text-left text-body font-medium group-hover:text-primary"
+                            onClick={(ev) => (ev.stopPropagation(), e.open())}
+                          >
+                            {e.title}
+                          </button>
+                          <p className="text-soft truncate text-caption">{e.sub}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-3 align-middle max-sm:hidden">
+                    <td className="px-3 py-3 align-middle">
                       <div className="flex flex-wrap gap-1.5">
                         <Tag color={KIND_COLOR[e.kind]}>{KIND_LABEL[e.kind]}</Tag>
                         <Tag color={e.color}>{e.catLabel}</Tag>
                       </div>
                     </td>
-                    <td className="text-soft px-3 py-3 align-middle text-[0.82rem] whitespace-nowrap max-md:hidden">
+                    <td className="text-soft px-3 py-3 align-middle text-small whitespace-nowrap">
                       {formatDate(e.date, { weekday: "short", month: "short", day: "numeric" })}
                       {e.date === today ? " · Today" : ""}
                     </td>
-                    <td className={cx("num px-3 py-3 text-right align-middle text-[0.94rem] font-semibold whitespace-nowrap", e.amount >= 0 && "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
+                    <td className={cx("money-tamt num px-3 py-3 text-right align-middle text-body whitespace-nowrap", e.amount >= 0 ? "is-pos" : "is-neg")}>
                       {e.amount >= 0 ? "+" : "−"}
                       {money(Math.abs(e.amount), { decimals: !Number.isInteger(e.amount) })}
                     </td>
@@ -284,6 +290,6 @@ export function MoneyHistory() {
           <Pagination page={page} total={shown.length} onPageChange={setPage} />
         </>
       )}
-    </section>
+    </>
   );
 }

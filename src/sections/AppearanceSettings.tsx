@@ -151,7 +151,7 @@ function StickerDecorSection() {
             return (
               <div
                 key={asset.id}
-                className="group relative flex aspect-square items-center justify-center rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--c-primary)_35%,transparent)] bg-[var(--tint)] p-2 shadow-sm transition-transform duration-200 hover:-translate-y-0.5"
+                className="group relative flex aspect-square items-center justify-center rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--c-primary)_35%,transparent)] bg-[var(--tint)] p-2 shadow-sm transition-transform duration-[var(--t-fast)] hover:-translate-y-0.5"
               >
                 <img
                   src={asset.src}
@@ -164,7 +164,7 @@ function StickerDecorSection() {
                   onClick={() => toggleSticker(asset.id)}
                   aria-label={`Remove ${asset.label}`}
                   title={`Remove ${asset.label}`}
-                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-[var(--c-glass)] text-[var(--c-text)] shadow-sm ring-1 ring-[var(--line-strong)] transition-transform hover:scale-110 hover:bg-[#e5687e] hover:text-white"
+                  className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-[var(--c-glass)] text-[var(--c-text)] shadow-sm ring-1 ring-[var(--line-strong)] transition-transform hover:scale-110 hover:bg-danger hover:text-white"
                 >
                   <X size={11} strokeWidth={2.5} />
                 </button>
@@ -209,7 +209,7 @@ function StickerDecorSection() {
               title={st.label}
               onClick={() => toggleSticker(st.id)}
               className={cx(
-                "group relative flex aspect-square flex-col items-center justify-center rounded-[var(--r-md)] p-3 transition-all duration-200 hover:-translate-y-0.5",
+                "group relative flex aspect-square flex-col items-center justify-center rounded-[var(--r-md)] p-3 transition-all duration-[var(--t-fast)] hover:-translate-y-0.5",
                 on
                   ? "bg-[var(--tint)] shadow-[0_0_0_2px_var(--c-primary),0_10px_20px_-14px_var(--c-primary)]"
                   : "border border-transparent bg-[color-mix(in_srgb,var(--c-glass)_42%,transparent)] opacity-85 hover:border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c-glass)_78%,transparent)] hover:opacity-100",
@@ -220,10 +220,10 @@ function StickerDecorSection() {
                 alt={st.label}
                 loading="lazy"
                 draggable={false}
-                className="pointer-events-none size-full object-contain transition-transform duration-300 select-none group-hover:scale-108"
+                className="pointer-events-none size-full object-contain transition-transform duration-[var(--t-med)] select-none group-hover:scale-108"
               />
               {on && (
-                <span className="bg-[var(--c-primary)] text-[var(--c-primary-ink)] absolute top-1.5 right-1.5 inline-flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[0.65rem] font-bold shadow-sm">
+                <span className="bg-[var(--c-primary)] text-[var(--c-primary-ink)] absolute top-1.5 right-1.5 inline-flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-micro font-bold shadow-sm">
                   <Check size={10} strokeWidth={3} />
                   <span className="num">{orderNum}</span>
                 </span>
@@ -245,7 +245,7 @@ function ThemeSwatch({ t, size = "md" }: { t: Theme; size?: "sm" | "md" }) {
       <div className="absolute top-1/2 left-1/2 size-14 -translate-x-1/2 -translate-y-1/2 rounded-full blur-xl" style={{ background: p.grad3 }} />
       {size === "md" && (
         <div className="absolute inset-x-3 bottom-3 flex items-end gap-1.5">
-          <span className="h-7 flex-1 rounded-[8px] border" style={{ background: `color-mix(in srgb, ${p.glass} 65%, transparent)`, borderColor: p.border }} />
+          <span className="h-7 flex-1 rounded-[var(--r-sm)] border" style={{ background: `color-mix(in srgb, ${p.glass} 65%, transparent)`, borderColor: p.border }} />
           <span className="size-5 rounded-full" style={{ background: p.primary }} />
           <span className="size-5 rounded-full" style={{ background: p.secondary }} />
           <span className="size-5 rounded-full" style={{ background: p.button }} />
@@ -274,26 +274,28 @@ function ColorField({ label, hint, value, onChange, original }: { label: string;
   return (
     <div className="glass-soft !rounded-[var(--r-sm)] p-2.5">
       <div className="flex items-center gap-2.5">
-        <label className="relative size-10 flex-none cursor-pointer overflow-hidden rounded-[10px] shadow-[inset_0_0_0_1px_rgb(0_0_0/.08)]" style={{ background: value }} title="Pick a color">
+        <label className="relative size-10 flex-none cursor-pointer overflow-hidden rounded-[var(--r-sm)] shadow-[inset_0_0_0_1px_rgb(0_0_0/.08)]" style={{ background: value }} title="Pick a color">
           <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={`${label} color picker`} />
         </label>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[0.85rem] font-medium">{label}</p>
-          <p className="text-soft truncate text-[0.72rem]">{hint}</p>
+          <p className="truncate text-body-sm font-medium">{label}</p>
+          <p className="text-soft truncate text-caption">{hint}</p>
         </div>
       </div>
       <div className="mt-2 flex items-center gap-1.5">
-        <input
-          className="input num !min-h-[32px] flex-1 !py-0.5 text-[0.82rem] uppercase"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => commit(text)}
-          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), commit(text))}
-          aria-label={`${label} hex value`}
-          aria-invalid={err || undefined}
-          maxLength={7}
-          spellCheck={false}
-        />
+        <label className="hit-44 flex min-w-0 flex-1">
+          <input
+            className="input num !min-h-[32px] !py-0.5 text-small uppercase"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={() => commit(text)}
+            onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), commit(text))}
+            aria-label={`${label} hex value`}
+            aria-invalid={err || undefined}
+            maxLength={7}
+            spellCheck={false}
+          />
+        </label>
         <button ref={ref} type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={`Borrow a color for ${label}`} data-tip="Borrow from presets" onClick={() => setOpen((o) => !o)}>
           <Pipette size={14} />
         </button>
@@ -301,17 +303,17 @@ function ColorField({ label, hint, value, onChange, original }: { label: string;
           <RotateCcw size={14} />
         </button>
       </div>
-      {err && <p className="field-error !mt-1 text-[0.72rem]">Use a hex code like #F2A3C4</p>}
+      {err && <p className="field-error !mt-1 text-caption">Use a hex code like #F2A3C4</p>}
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} align="end" width={250} label="Preset colors">
         <div className="grid max-h-[320px] gap-2 overflow-y-auto p-3">
           {PRESETS.map((p) => (
             <div key={p.id}>
-              <p className="text-soft mb-1 text-[0.7rem] font-semibold">{p.name}</p>
+              <p className="text-soft mb-1 text-micro font-semibold">{p.name}</p>
               <div className="grid grid-cols-6 gap-1">
                 {[...new Set(Object.values(p.palette))].slice(0, 12).map((c) => (
                   <button
                     key={c}
-                    className="aspect-square rounded-[6px] transition-transform hover:scale-110"
+                    className="aspect-square rounded-[var(--r-xs)] transition-transform hover:scale-110"
                     style={{ background: c, boxShadow: c === value ? "0 0 0 2px var(--c-glass), 0 0 0 3.5px var(--c-text)" : "inset 0 0 0 1px rgb(0 0 0 / .08)" }}
                     aria-label={c}
                     onClick={() => {
@@ -341,7 +343,7 @@ function LivePreview({ theme, mode }: { theme: Theme; mode: "light" | "dark" }) 
         <div className="glass-soft flex items-center gap-3 !rounded-[var(--r-md)] p-3">
           <Jar value={62} color={p.secondary} size={64} />
           <div className="min-w-0 flex-1">
-            <p className="font-display text-[1.05rem] font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
+            <p className="font-display text-lead font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
               Japan trip
             </p>
             <p className="num text-soft text-sm">62% saved</p>
@@ -354,7 +356,7 @@ function LivePreview({ theme, mode }: { theme: Theme; mode: "light" | "dark" }) 
               <Checkbox checked={i === 0} onChange={() => {}} label={t} size={22} />
               <span className={cx(i === 0 && "done-text")}>{t}</span>
               <span className="ml-auto">
-                <Tag color={i ? "#ee7a4c" : "#22a876"}>{i ? "Due soon" : "Done"}</Tag>
+                <Tag color={i ? "#ee7a4c" : "var(--c-success)"}>{i ? "Due soon" : "Done"}</Tag>
               </span>
             </div>
           ))}
@@ -366,7 +368,7 @@ function LivePreview({ theme, mode }: { theme: Theme; mode: "light" | "dark" }) 
         </div>
         <div className="flex items-center gap-1.5">
           {[p.bg1, p.bg2, p.primary, p.secondary, p.button, p.glow].map((c, i) => (
-            <span key={i} className="h-6 flex-1 rounded-[6px]" style={{ background: c, boxShadow: "inset 0 0 0 1px rgb(0 0 0 / .06)" }} />
+            <span key={i} className="h-6 flex-1 rounded-[var(--r-xs)]" style={{ background: c, boxShadow: "inset 0 0 0 1px rgb(0 0 0 / .06)" }} />
           ))}
         </div>
       </div>
@@ -538,14 +540,14 @@ export function AppearanceSettings() {
             const on = s.themes.activeId === t.id;
             const custom = !t.preset;
             return (
-              <div key={t.id} className={cx("group relative rounded-[var(--r-md)] p-1.5 transition-all duration-300", on ? "bg-[var(--tint)] shadow-[0_0_0_2px_var(--c-primary)]" : "hover:bg-[var(--tint)]")}>
+              <div key={t.id} className={cx("group relative rounded-[var(--r-md)] p-1.5 transition-all duration-[var(--t-med)]", on ? "bg-[var(--tint)] shadow-[0_0_0_2px_var(--c-primary)]" : "hover:bg-[var(--tint)]")}>
                 <button className="block w-full text-left" onClick={() => load(t).then((ok) => ok && toast({ title: `${t.name} applied` }))} aria-pressed={on}>
                   <ThemeSwatch t={t} />
-                  <span className="mt-1.5 flex items-center gap-1.5 px-1 text-[0.85rem] font-medium">
+                  <span className="mt-1.5 flex items-center gap-1.5 px-1 text-body-sm font-medium">
                     {on && <Check size={14} className="text-primary" />}
                     <span className="truncate">{t.name}</span>
                   </span>
-                  <span className="text-soft block px-1 text-[0.7rem]">{custom ? "Your theme" : "Preset"}</span>
+                  <span className="text-soft block px-1 text-micro">{custom ? "Your theme" : "Preset"}</span>
                 </button>
                 <div className="absolute top-3 right-3 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
                   <button className="btn glass-strong btn-icon btn-sm" aria-label={`Preview ${t.name}`} data-tip="Preview" onClick={() => setPeek(t)}>
@@ -602,7 +604,7 @@ export function AppearanceSettings() {
                 <label className="field-label" htmlFor="theme-name">
                   Theme name
                 </label>
-                <input id="theme-name" className="input font-display text-[1.05rem]" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} maxLength={32} />
+                <input id="theme-name" className="input font-display text-lead" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} maxLength={32} />
               </div>
               <button
                 className="btn"
@@ -683,7 +685,7 @@ export function AppearanceSettings() {
                 return (
                   <button key={b.value} className={cx("rounded-[var(--r-sm)] p-1 text-left transition-all", on ? "shadow-[0_0_0_2px_var(--c-primary)]" : "hover:bg-[var(--tint)]")} onClick={() => setStyle("background", b.value)} aria-pressed={on}>
                     <span className="block h-16 rounded-[calc(var(--r-sm)-3px)]" style={bg} />
-                    <span className="mt-1 block px-1 text-[0.8rem] font-medium">{b.label}</span>
+                    <span className="mt-1 block px-1 text-small font-medium">{b.label}</span>
                   </button>
                 );
               })}
@@ -702,10 +704,10 @@ export function AppearanceSettings() {
                       Aa
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-[1.02rem] font-semibold" style={{ fontFamily: f.display, fontVariationSettings: '"SOFT" 100' }}>
+                      <span className="block text-lead font-semibold" style={{ fontFamily: f.display, fontVariationSettings: '"SOFT" 100' }}>
                         {f.label}
                       </span>
-                      <span className="text-soft block text-[0.78rem]" style={{ fontFamily: f.body }}>
+                      <span className="text-soft block text-small" style={{ fontFamily: f.body }}>
                         {f.sample}
                       </span>
                     </span>

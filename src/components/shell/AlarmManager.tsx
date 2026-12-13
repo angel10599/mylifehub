@@ -515,11 +515,11 @@ export function AlarmManager() {
                         <Tag color={PRIORITY[activeModal.priority].color}>{PRIORITY[activeModal.priority].label}</Tag>
                       )}
                       {soundPlaying ? (
-                        <button type="button" onClick={stopSoundOnly} className="btn btn-tint btn-sm !min-h-[28px] !px-2.5 text-xs">
+                        <button type="button" onClick={stopSoundOnly} className="hit-44 btn btn-tint btn-sm !min-h-[28px] !px-2.5 text-xs">
                           <Volume2 size={13} /> Stop sound
                         </button>
                       ) : soundBlocked ? (
-                        <button type="button" onClick={() => void resumeSound()} className="btn btn-primary btn-sm !min-h-[28px] !px-2.5 text-xs">
+                        <button type="button" onClick={() => void resumeSound()} className="hit-44 btn btn-primary btn-sm !min-h-[28px] !px-2.5 text-xs">
                           <Volume2 size={13} /> Tap for sound
                         </button>
                       ) : (
@@ -533,13 +533,13 @@ export function AlarmManager() {
                   {/* Animated countdown centerpiece */}
                   <div className="glass-soft flex items-center gap-4 !rounded-[var(--r-md)] p-4">
                     <div
-                      className="grid size-14 flex-none place-items-center rounded-2xl text-white shadow-md"
+                      className="grid size-14 flex-none place-items-center rounded-[var(--r-md)] text-white shadow-md"
                       style={{ background: "linear-gradient(140deg, var(--c-secondary), var(--c-primary))" }}
                     >
                       <AlarmClock size={26} className="bob" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="num text-[1.35rem] leading-tight font-semibold text-primary">
+                      <p className="num text-title leading-tight font-semibold text-primary">
                         {formatCountdown(activeModal.scheduledMs - nowMs)}
                       </p>
                       <p className="text-soft mt-0.5 flex items-center gap-1.5 text-xs font-medium">
@@ -658,7 +658,7 @@ export function AlarmManager() {
             <div className="glass-strong relative z-10 w-full max-w-[460px] rounded-[var(--r-lg)] !bg-[color-mix(in_srgb,var(--c-glass)_95%,transparent)] p-6 sm:p-7">
               <div className="flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-3">
-                  <span className="tag font-semibold" style={{ ["--tag" as string]: "#d9574f" }}>
+                  <span className="tag font-semibold" style={{ ["--tag" as string]: "var(--c-danger)" }}>
                     <BellRing size={13} /> Missed reminder
                   </span>
                   <button
@@ -672,7 +672,7 @@ export function AlarmManager() {
                 </div>
 
                 <div>
-                  <h2 id="missed-modal-title" className="h-section text-[1.25rem]">
+                  <h2 id="missed-modal-title" className="h-section text-title">
                     {missedModal.title}
                   </h2>
                   <p className="text-soft mt-1 text-sm">

@@ -91,7 +91,7 @@ export function GoalProgressModal({ g, open, onClose }: { g: Goal; open: boolean
     >
       <div className="mb-4 flex items-center gap-4">
         <ProgressRing value={draftPct} size={64} stroke={7} color={m.color} label={`${draftPct}% complete`}>
-          <span className="num text-[0.95rem] font-semibold">{draftPct}%</span>
+          <span className="num text-body font-semibold">{draftPct}%</span>
         </ProgressRing>
         <p className="text-soft text-sm">{hasSteps ? "Tick the milestones you've reached." : "Set how far along this goal is."}</p>
       </div>
@@ -114,7 +114,7 @@ export function GoalProgressModal({ g, open, onClose }: { g: Goal; open: boolean
                     })
                   }
                 />
-                <span className="min-w-0 flex-1 break-words text-[0.92rem]">
+                <span className="min-w-0 flex-1 break-words text-body">
                   {/* inline, so the strike-through follows the words rather than the whole row */}
                   <span className={cx(done && "done-text")}>{ms.title}</span>
                 </span>
@@ -159,7 +159,7 @@ export function GoalCard({ g, i }: { g: Goal; i: number }) {
         tileColor={m.color}
         tile={
           <ProgressRing value={p} size={80} stroke={8} color={m.color} label={`${p}% complete`}>
-            <span className="num text-[1.05rem] font-semibold">{p}%</span>
+            <span className="num text-lead font-semibold">{p}%</span>
           </ProgressRing>
         }
         title={
@@ -169,7 +169,7 @@ export function GoalCard({ g, i }: { g: Goal; i: number }) {
         }
         right={<Tag color={status.color}>{status.label}</Tag>}
         sub={<span title={sub}>{sub}</span>}
-        meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
+        meta={<span className={cx(overdue && "font-semibold text-danger-ink")}>{when}</span>}
         actions={
           // A finished goal has nothing left to update; the card still opens the goal page
           !done && (

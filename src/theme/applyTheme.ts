@@ -1,5 +1,5 @@
 import type { Palette, Theme } from "../data/types";
-import { contrast, mix, readableOn } from "../lib/color";
+import { contrast, luminance, mix, readableOn } from "../lib/color";
 import { FONT_STYLES } from "./presets";
 
 /** Builds a dark version of any palette so every theme works in both modes. */
@@ -36,6 +36,50 @@ function ensureFont(href?: string) {
   document.head.appendChild(link);
 }
 
+/** Text on filled buttons must reach this contrast with every part of the button (WCAG AA is 4.5; the extra
+ *  0.1 is a small margin). */
+export const BUTTON_CONTRAST = 4.6;
+/** How far (as a share of black or white) a button's colour may move before the other ink is preferred. */
+const MAX_SHADE = 0.2;
+
+/** How far `button` has to move towards black (light ink) or white (dark ink) for `ink` to reach the target. */
+function shadeFor(button: string, ink: string) {
+  // Light ink (or ink the same as the button, e.g. white on white) needs a darker face; dark ink a lighter one
+  const towards = luminance(ink) >= luminance(button) ? "#000000" : "#ffffff";
+  for (let step = 0; step <= 200; step++) {
+    const face = mix(button, towards, step / 200);
+    if (contrast(ink, face) >= BUTTON_CONTRAST) return { ink, face, towards, shade: step / 200 };
+  }
+  return { ink, face: towards, towards, shade: Infinity };
+}
+
+/**
+ * Colours for filled buttons (.btn-primary, the navbar's New button, a picked time).
+ * Each theme keeps the ink it had (`preferred`), and the button's colour moves only as far as needed for
+ * that ink to be readable on every part of the gradient, in every state. Only when that would change the
+ * colour by more than MAX_SHADE does a button use the theme's other ink (white, or the theme's own dark text),
+ * if that one needs less.
+ *  - Light ink: the gradient starts at the face and only gets darker; hovering darkens it a little more.
+ *  - Dark ink: the gradient ends at the face and only gets lighter; hovering lightens it a little more.
+ */
+export function buttonColors(button: string, preferred: string, darkText: string) {
+  const options = [...new Set([preferred, "#ffffff", darkText])].map((ink) => shadeFor(button, ink));
+  const kept = options[0];
+  const best = kept.shade <= MAX_SHADE ? kept : options.reduce((a, b) => (b.shade < a.shade ? b : a));
+  const { ink, face, towards } = best;
+  const light = towards === "#000000"; // light ink on a darkened face
+  const away = (t: number) => mix(face, light ? "#000000" : "#ffffff", t);
+  return {
+    ink,
+    face,
+    gradA: light ? face : away(0.12),
+    gradB: light ? away(0.12) : face,
+    hoverA: light ? away(0.06) : away(0.2),
+    hoverB: light ? away(0.18) : face,
+    faceHover: light ? away(0.12) : away(0.14),
+  };
+}
+
 export function themeVars(theme: Theme, mode: "light" | "dark"): Record<string, string> {
   const p = mode === "dark" ? deriveDark(theme.palette) : theme.palette;
   const s = theme.style;
@@ -43,6 +87,8 @@ export function themeVars(theme: Theme, mode: "light" | "dark"): Record<string, 
   // Keep muted text readable even on unusual custom palettes
   let muted = mix(p.text, p.bg1, mode === "dark" ? 0.38 : 0.42);
   if (contrast(muted, p.bg1) < 4.2) muted = mix(p.text, p.bg1, 0.28);
+  // The ink buttons have always had, and the theme's own dark text (from its light palette, also in dark mode)
+  const btn = buttonColors(p.button, readableOn(p.button, mix(p.text, "#000000", 0.2), "#ffffff"), mix(theme.palette.text, "#000000", 0.2));
   return {
     "--c-bg1": p.bg1,
     "--c-bg2": p.bg2,
@@ -52,7 +98,13 @@ export function themeVars(theme: Theme, mode: "light" | "dark"): Record<string, 
     "--c-text": p.text,
     "--c-muted": muted,
     "--c-button": p.button,
-    "--c-button-ink": readableOn(p.button, mix(p.text, "#000000", 0.2), "#ffffff"),
+    "--c-button-ink": btn.ink,
+    "--c-button-face": btn.face,
+    "--c-button-face-hover": btn.faceHover,
+    "--btn-grad-a": btn.gradA,
+    "--btn-grad-b": btn.gradB,
+    "--btn-hover-a": btn.hoverA,
+    "--btn-hover-b": btn.hoverB,
     "--c-primary-ink": readableOn(p.primary, mix(p.text, "#000000", 0.2), "#ffffff"),
     "--c-border": p.border,
     "--c-glow": p.glow,

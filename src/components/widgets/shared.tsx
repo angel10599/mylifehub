@@ -6,7 +6,7 @@ import { cx } from "../../lib/format";
 export function Countdown({ date, today = todayISO(), paid }: { date: string; today?: string; paid?: boolean }) {
   const n = daysUntil(date, today);
   const label = n < 0 ? `${-n}d late` : n === 0 ? "Today" : n === 1 ? "1 day" : `${n} days`;
-  const color = paid ? "#22a876" : n < 0 ? "#d9574f" : n <= 2 ? "#ee7a4c" : n <= 7 ? "var(--c-primary)" : "#9a93b0";
+  const color = paid ? "var(--c-success)" : n < 0 ? "var(--c-danger)" : n <= 2 ? "#ee7a4c" : n <= 7 ? "var(--c-primary)" : "#9a93b0";
   return (
     <span className="tag num flex-none tabular-nums" style={{ ["--tag" as string]: color }}>
       {label}

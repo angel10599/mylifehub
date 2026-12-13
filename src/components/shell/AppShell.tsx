@@ -113,7 +113,7 @@ export function AppShell() {
   return (
     <CaptureProvider>
       <Ambient />
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-[var(--c-glass)] focus:px-3 focus:py-2">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-[var(--r-sm)] focus:bg-[var(--c-glass)] focus:px-3 focus:py-2">
         Skip to content
       </a>
       <div className="app">

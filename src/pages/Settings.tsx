@@ -60,6 +60,7 @@ import {
   useStorageState,
 } from "../data/store";
 import type { AlarmPreset, AlarmTone, FileParentKind, NotifKind, WidgetId } from "../data/types";
+import { tooMuchMoney, tooMuchMoneyMessage } from "../data/limits";
 import { ALARM_TONES, playToneOnce } from "../lib/alarmAudio";
 import { monthLabel, todayISO } from "../lib/date";
 import { CURRENCIES, cx, money } from "../lib/format";
@@ -165,6 +166,7 @@ function General() {
                 e.preventDefault();
                 const v = parseMoney(budget);
                 if (v === null || v <= 0) return toast({ title: "Enter a budget above zero", tone: "error" });
+                if (tooMuchMoney(v)) return toast({ title: tooMuchMoneyMessage("The budget"), tone: "error" });
                 updateSettings({ monthlyBudget: v });
                 toast({ title: `Budget for ${monthLabel(todayISO())} saved`, body: money(v) });
               }}
@@ -316,8 +318,8 @@ function Layout() {
               <li key={w} className={cx("glass-soft flex min-w-0 items-center gap-2 !rounded-[var(--r-sm)] px-3 py-2 sm:gap-3", off && "opacity-60")}>
                 <span className="num text-soft w-5 text-center text-sm max-sm:hidden">{i + 1}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[0.92rem] font-medium">{WIDGET_NAMES[w].name}</span>
-                  <span className="text-soft block truncate text-[0.76rem]">{WIDGET_NAMES[w].hint}</span>
+                  <span className="block text-body font-medium">{WIDGET_NAMES[w].name}</span>
+                  <span className="text-soft block truncate text-caption">{WIDGET_NAMES[w].hint}</span>
                 </span>
                 <button className="btn btn-ghost btn-icon btn-sm" aria-label={`Move ${WIDGET_NAMES[w].name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
                   <ArrowUp size={15} />
@@ -620,7 +622,7 @@ function Data() {
   const pct = Math.min(100, (effectiveUsed / quota.limitBytes) * 100);
   const remainingBytes = Math.max(0, quota.limitBytes - Math.max(quota.usedBytes, quota.actualBytes) - quota.legacyOverflowBytes);
   const [cleaningUp, setCleaningUp] = useState(false);
-  const barColor = pct >= 95 ? "#e05b73" : pct >= 80 ? "#e59a3a" : "var(--c-primary)";
+  const barColor = pct >= 95 ? "var(--c-danger)" : pct >= 80 ? "#e59a3a" : "var(--c-primary)";
 
   return (
     <div className="grid gap-5">
@@ -945,8 +947,8 @@ export default function Settings() {
               <button key={k} className={cx("flex items-center gap-3 rounded-[var(--r-sm)] px-3 py-2.5 text-left transition-colors", on ? "bg-[var(--tint)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--c-primary)_22%,transparent)]" : "hover:bg-[var(--tint)]")} aria-current={on ? "page" : undefined} onClick={() => setSection(k)}>
                 <m.icon size={18} className={on ? "text-primary" : "text-soft"} />
                 <span className="min-w-0">
-                  <span className={cx("block text-[0.92rem]", on ? "font-semibold" : "font-medium")}>{m.label}</span>
-                  <span className="text-soft block truncate text-[0.72rem]">{m.hint}</span>
+                  <span className={cx("block text-body", on ? "font-semibold" : "font-medium")}>{m.label}</span>
+                  <span className="text-soft block truncate text-caption">{m.hint}</span>
                 </span>
               </button>
             );

@@ -13,6 +13,7 @@ const suites = [
   ["Account sessions and isolation", "tests/emulator/session.mjs"],
   ["Data safety: edits kept when the app closes, recovery without overwriting other devices", "tests/emulator/data-safety.mjs"],
   ["Live updates between browsers: both directions, nothing overwritten, doubled or leaked", "tests/emulator/live-sync.mjs"],
+  ["Refused changes: never block the others, named, kept, saved once fixed; what logging out reports", "tests/emulator/sync-refusals.mjs"],
   ["Rules smoke test", "tests/firestore-rules-smoke.mjs"],
   ["Storage quota (5 MiB, actual image bytes): rules & bypass prevention", "tests/storage-quota-emulator.mjs"],
   ["Storage quota SDK transactions & concurrency", "tests/emulator/storage-quota-sdk.mjs"],

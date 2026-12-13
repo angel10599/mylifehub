@@ -100,23 +100,51 @@ function ListSkeleton() {
   );
 }
 
+/** Money: a list of items beside the open item's details (one pane at a time on a phone). */
 function MoneySkeleton() {
   return (
     <>
-      <Header actions={2} />
-      <Bone h={52} r={18} className="mb-5" />
-      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Card key={i} h={112}>
-            <Bone w="50%" />
-            <Bone w="70%" h={24} r={10} />
-            <Bone w="40%" />
-          </Card>
-        ))}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 pt-2">
+        <div className="flex items-center gap-5">
+          <Bone w={150} h={44} r={14} />
+          <Bone w={170} h={20} r={10} />
+        </div>
+        <div className="flex gap-2.5">
+          <Bone w={116} h={44} r={14} />
+          <Bone w={132} h={44} r={14} />
+        </div>
       </div>
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <Card h={360} />
-        <Card h={360} />
+      <div className="glass money-panel" data-view="list">
+        <div className="money-list">
+          <Bone h={40} r={14} />
+          {[1, 3, 2].map((rows, g) => (
+            <div key={g} className="mt-3 grid gap-3">
+              <Bone w={90} h={10} />
+              {Array.from({ length: rows }, (_, i) => (
+                <div key={i} className="flex items-center gap-3 px-3">
+                  <Bone w={38} h={38} r={12} />
+                  <div className="grid flex-1 gap-2">
+                    <Bone w="60%" />
+                    <Bone w="40%" h={10} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="money-detail grid content-start gap-5">
+          <Bone w={90} h={12} />
+          <Bone w="45%" h={30} r={12} />
+          <div className="flex flex-wrap gap-12">
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i} className="grid gap-2">
+                <Bone w={80} h={12} />
+                <Bone w={120} h={30} r={12} />
+              </div>
+            ))}
+          </div>
+          <Bone h={180} r={18} className="max-w-[640px]" />
+        </div>
       </div>
     </>
   );

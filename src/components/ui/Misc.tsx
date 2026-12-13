@@ -9,6 +9,7 @@ import {
   imageBytes,
   isBase64Image,
 } from "../../data/storageQuota";
+import { linkTooLong, linkTooLongMessage, normalizeLinkScheme } from "../../data/limits";
 import { resolveImageSrc, useStorageState } from "../../data/store";
 import { cx } from "../../lib/format";
 import { BagArt, CalendarArt, Cloud, EnvelopeArt, JarArt, NoteArt, Sparkle, TargetArt } from "../illustrations/Shapes";
@@ -46,7 +47,7 @@ export function PageHeader({ title, subtitle, actions, actionsClassName, art }: 
       <div className="relative min-w-0">
         {art && <div className="pointer-events-none absolute -top-5 -left-4 opacity-80">{art}</div>}
         <h1 className="h-page relative">{title}</h1>
-        {subtitle && <p className="text-soft mt-2 text-[0.96rem] leading-relaxed">{subtitle}</p>}
+        {subtitle && <p className="text-soft mt-2 text-body leading-relaxed">{subtitle}</p>}
       </div>
       {actions && <div className={cx("flex flex-wrap items-center gap-2.5", actionsClassName)}>{actions}</div>}
     </header>
@@ -57,7 +58,7 @@ export function PageHeader({ title, subtitle, actions, actionsClassName, art }: 
 export function SeeAll({ to, label = "See all", ariaLabel, className }: { to: string; label?: string; ariaLabel?: string; className?: string }) {
   return (
     <Link to={to} aria-label={ariaLabel} className={cx("btn btn-ghost btn-sm text-soft group -mr-1.5 flex-none", className)}>
-      {label} <ArrowRight size={14} aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5" />
+      {label} <ArrowRight size={14} aria-hidden="true" className="transition-transform duration-[var(--t-fast)] group-hover:translate-x-0.5" />
     </Link>
   );
 }
@@ -163,7 +164,7 @@ export function ImagePicker({
         ? Math.max(0, effectiveUsed - replacedBytes)
         : effectiveUsed;
   const quotaPct = Math.min(100, (projectedUsed / quota.limitBytes) * 100);
-  const barColor = quotaPct >= 95 ? "#e05b73" : quotaPct >= 80 ? "#e59a3a" : "var(--c-primary)";
+  const barColor = quotaPct >= 95 ? "var(--c-danger)" : quotaPct >= 80 ? "#e59a3a" : "var(--c-primary)";
   const availableForItem = Math.max(0, quota.limitBytes - Math.max(0, effectiveUsed - replacedBytes));
 
   const onFile = async (f?: File) => {
@@ -198,7 +199,7 @@ export function ImagePicker({
     <div>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <span className="field-label !mb-0">{label}</span>
-        <span className="text-soft text-[0.72rem] tabular-nums">
+        <span className="text-soft text-caption tabular-nums">
           Cloud storage: {formatQuotaSummary(projectedUsed, quota.limitBytes)}
           {isStagedUpload ? ` (+${formatFileSize(pendingBytes)})` : ""}
         </span>
@@ -206,7 +207,7 @@ export function ImagePicker({
       <div className="mb-2">
         <ProgressBar value={quotaPct} color={barColor} thin label="Cloud storage usage" />
         {isStagedUpload && (
-          <p className="text-soft mt-1 text-[0.72rem]">Image will be uploaded when you save.</p>
+          <p className="text-soft mt-1 text-caption">Image will be uploaded when you save.</p>
         )}
       </div>
       {value ? (
@@ -264,7 +265,13 @@ export function ImagePicker({
                 className="btn btn-tint"
                 disabled={!/^https?:\/\/.+/i.test(url.trim())}
                 onClick={() => {
-                  onChange(url.trim());
+                  const link = normalizeLinkScheme(url.trim());
+                  // The cloud refuses longer links; say so instead of saving one it won't keep.
+                  if (linkTooLong(link)) {
+                    setError(linkTooLongMessage(link));
+                    return;
+                  }
+                  onChange(link);
                   setUrl("");
                   setError(null);
                 }}
@@ -376,10 +383,10 @@ export function ExpandableText({
           }}
           aria-expanded={expanded}
           aria-controls={id}
-          className={cx("mt-1 inline-flex items-center text-[0.76rem] font-semibold text-primary hover:underline focus-visible:underline", toggleClassName)}
+          className={cx("mt-1 inline-flex items-center text-caption font-semibold text-primary hover:underline focus-visible:underline", toggleClassName)}
         >
           {expanded ? lessLabel : moreLabel}
-          {toggleClassName && <ChevronDown size={15} aria-hidden="true" className={cx("transition-transform duration-200", expanded && "rotate-180")} />}
+          {toggleClassName && <ChevronDown size={15} aria-hidden="true" className={cx("transition-transform duration-[var(--t-fast)]", expanded && "rotate-180")} />}
         </button>
       )}
     </div>

@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import {
+  achievedAfterEdit,
+  achievedAfterEntry,
   addContribution,
   getFileSizeForImage,
   patch,
@@ -62,6 +64,25 @@ import type {
 } from "../../data/types";
 import { isValidISO, todayISO } from "../../lib/date";
 import { cx, money, uid } from "../../lib/format";
+import {
+  MAX_HISTORY,
+  MAX_LONG_TEXT,
+  MAX_MILESTONES,
+  MAX_NOTE_BODY,
+  MAX_NOTE_TAGS,
+  MAX_SHORT_TEXT,
+  isWebLink,
+  linkTooLong,
+  linkTooLongMessage,
+  normalizeLinkScheme,
+  recordTooLarge,
+  recordTooLargeMessage,
+  tooLong,
+  tooLongMessage,
+  tooMuchMoney,
+  tooMuchMoneyMessage,
+  withPictureAsFile,
+} from "../../data/limits";
 import { MoodFace } from "../illustrations/Shapes";
 import { firstOccurrenceFrom, normalizeRepeatRule } from "../../data/taskLifecycle";
 import { Field, MoneyInput, OffsetPicker, Range, Segmented, SwatchPicker, SwitchRow, TagInput, TimeInput, parseMoney } from "../ui/Controls";
@@ -97,6 +118,14 @@ function useErrors() {
   };
   return { errors, check };
 }
+
+/*
+ * Checks that a field fits what the cloud accepts (see data/limits.ts). Without them a too-long
+ * text or too-large amount would be saved here but refused by the cloud.
+ */
+type Rule = [string, boolean, string];
+const fits = (key: string, label: string, text: string | undefined, max: number): Rule => [key, tooLong(text, max), tooLongMessage(label, text ?? "", max)];
+const fitsMoney = (key: string, label: string, amount: number | null): Rule => [key, tooMuchMoney(amount), tooMuchMoneyMessage(label)];
 
 /* ------------------------------------------------------------------ */
 
@@ -148,6 +177,8 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         if (
           !check([
             ["title", !f.title.trim(), "Give the task a name."],
+            fits("title", "The name", f.title.trim(), MAX_SHORT_TEXT),
+            fits("description", "The details", f.description, MAX_LONG_TEXT),
             ["dueDate", f.recurring !== "none" && !f.dueDate, "Repeating tasks need a due date."],
             ["repeat", !!repeatProblem, repeatProblem ?? ""],
           ])
@@ -175,8 +206,8 @@ export function TaskEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       <Field label="Task" error={errors.title} htmlFor="t-title">
         <input id="t-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="What needs doing?" aria-invalid={!!errors.title || undefined} />
       </Field>
-      <Field label="Details" htmlFor="t-desc" hint="Optional">
-        <textarea id="t-desc" className="input" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} placeholder="Notes, links, steps…" />
+      <Field label="Details" htmlFor="t-desc" hint="Optional" error={errors.description}>
+        <textarea id="t-desc" className="input" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} placeholder="Notes, links, steps…" aria-invalid={!!errors.description || undefined} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Due date" error={errors.dueDate} htmlFor="t-due">
@@ -249,7 +280,10 @@ export function EventEditor({ open, onClose, item, defaults, onSaved }: EditorPr
         if (
           !check([
             ["title", !f.title.trim(), "Give the event a name."],
+            fits("title", "The name", f.title.trim(), MAX_SHORT_TEXT),
             ["date", !isValidISO(f.date), "Pick a date."],
+            fits("location", "The place", f.location, MAX_SHORT_TEXT),
+            fits("notes", "The notes", f.notes, MAX_LONG_TEXT),
             ["endTime", !f.allDay && !!f.startTime && !!f.endTime && f.endTime <= f.startTime, "End time must be after the start time."],
           ])
         )
@@ -285,11 +319,11 @@ export function EventEditor({ open, onClose, item, defaults, onSaved }: EditorPr
           </Field>
         </div>
       )}
-      <Field label="Place" hint="Optional" htmlFor="e-loc">
-        <input id="e-loc" className="input" value={f.location ?? ""} onChange={(e) => set("location", e.target.value)} placeholder="Where is it?" />
+      <Field label="Place" hint="Optional" htmlFor="e-loc" error={errors.location}>
+        <input id="e-loc" className="input" value={f.location ?? ""} onChange={(e) => set("location", e.target.value)} placeholder="Where is it?" aria-invalid={!!errors.location || undefined} />
       </Field>
-      <Field label="Notes" hint="Optional" htmlFor="e-notes">
-        <textarea id="e-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
+      <Field label="Notes" hint="Optional" htmlFor="e-notes" error={errors.notes}>
+        <textarea id="e-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} aria-invalid={!!errors.notes || undefined} />
       </Field>
       <ReminderConfigSection kind="event" value={reminderCfg} onChange={setReminderCfg} hasClockTime={!f.allDay && !!f.startTime} />
     </FormModal>
@@ -329,7 +363,17 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       submitLabel={item ? "Save changes" : "Add bill"}
       onSubmit={() => {
         const a = parseMoney(amount);
-        if (!check([["name", !f.name.trim(), "Name the bill."], ["amount", a === null || a <= 0, "Enter an amount above zero."], ["dueDate", !isValidISO(f.dueDate), "Pick a due date."]])) return;
+        if (
+          !check([
+            ["name", !f.name.trim(), "Name the bill."],
+            fits("name", "The name", f.name.trim(), MAX_SHORT_TEXT),
+            ["amount", a === null || a <= 0, "Enter an amount above zero."],
+            fitsMoney("amount", "The amount", a),
+            ["dueDate", !isValidISO(f.dueDate), "Pick a due date."],
+            fits("notes", "The notes", f.notes, MAX_LONG_TEXT),
+          ])
+        )
+          return;
         const saved: Bill = { ...f, name: f.name.trim(), amount: a!, dueTime: f.dueTime || undefined, reminder: reminderCfg };
         upsert("bills", saved);
         toast({ title: item ? "Bill updated" : "Bill added", body: `${saved.name} · ${money(saved.amount)}` });
@@ -370,8 +414,8 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         <OffsetPicker offsets={f.offsets} onChange={(v) => set("offsets", v)} />
       </Field>
       <ReminderConfigSection kind="bill" value={reminderCfg} onChange={setReminderCfg} hasClockTime={!!f.dueTime} isRecurring={f.frequency !== "once"} />
-      <Field label="Notes" hint="Optional" htmlFor="b-notes">
-        <textarea id="b-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} placeholder="Account number, where to pay…" />
+      <Field label="Notes" hint="Optional" htmlFor="b-notes" error={errors.notes}>
+        <textarea id="b-notes" className="input" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} placeholder="Account number, where to pay…" aria-invalid={!!errors.notes || undefined} />
       </Field>
     </FormModal>
   );
@@ -396,7 +440,17 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
       submitLabel={item ? "Save changes" : "Log expense"}
       onSubmit={() => {
         const a = parseMoney(amount);
-        if (!check([["title", !f.title.trim(), "What was it for?"], ["amount", a === null || a <= 0, "Enter an amount above zero."], ["date", !isValidISO(f.date), "Pick a date."]])) return;
+        if (
+          !check([
+            ["title", !f.title.trim(), "What was it for?"],
+            fits("title", "The name", f.title.trim(), MAX_SHORT_TEXT),
+            ["amount", a === null || a <= 0, "Enter an amount above zero."],
+            fitsMoney("amount", "The amount", a),
+            ["date", !isValidISO(f.date), "Pick a date."],
+            fits("note", "The note", f.note, MAX_LONG_TEXT),
+          ])
+        )
+          return;
         const saved = { ...f, title: f.title.trim(), amount: a! };
         upsert("expenses", saved);
         toast({ title: item ? "Expense updated" : "Expense logged", body: `${saved.title} · ${money(saved.amount)}` });
@@ -427,8 +481,8 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
         <Field label="Date" error={errors.date} htmlFor="x-date">
           <input id="x-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} aria-invalid={!!errors.date || undefined} />
         </Field>
-        <Field label="Note" hint="Optional" htmlFor="x-note">
-          <input id="x-note" className="input" value={f.note ?? ""} onChange={(e) => set("note", e.target.value)} />
+        <Field label="Note" hint="Optional" htmlFor="x-note" error={errors.note}>
+          <input id="x-note" className="input" value={f.note ?? ""} onChange={(e) => set("note", e.target.value)} aria-invalid={!!errors.note || undefined} />
         </Field>
       </div>
     </FormModal>
@@ -472,8 +526,12 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
         if (
           !check([
             ["name", !f.name.trim(), "Name what you're saving for."],
+            fits("name", "The name", f.name.trim(), MAX_SHORT_TEXT),
             ["target", t === null || t <= 0, "Enter a target above zero."],
+            fitsMoney("target", "The target", t),
             ["start", s0 !== null && s0 < 0, "Starting amount can't be negative."],
+            fitsMoney("start", "The starting amount", s0),
+            fits("description", "The description", f.description, MAX_LONG_TEXT),
           ])
         )
           return;
@@ -496,7 +554,7 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
         }
         let saved: SavingsGoal = { ...f, name: f.name.trim(), image, target: t!, targetDate: f.targetDate || undefined };
         if (!item && s0) saved = { ...saved, history: [{ id: uid("se_"), date: todayISO(), amount: s0, note: "Starting amount" }] };
-        saved.achieved = savedAmount(saved) >= saved.target ? saved.achieved || !item : saved.achieved && savedAmount(saved) >= saved.target;
+        saved.achieved = achievedAfterEdit(item, saved);
         upsert("savings", saved);
         toast({ title: item ? "Goal updated" : "Savings goal created", body: saved.name });
         onSaved?.(saved);
@@ -523,8 +581,8 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
           </Field>
         )}
       </div>
-      <Field label="Description" hint="Optional" htmlFor="s-desc">
-        <textarea id="s-desc" className="input !min-h-[72px]" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} />
+      <Field label="Description" hint="Optional" htmlFor="s-desc" error={errors.description}>
+        <textarea id="s-desc" className="input !min-h-[72px]" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} aria-invalid={!!errors.description || undefined} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Jar color">
@@ -544,6 +602,12 @@ export function SavingsEditor({ open, onClose, item, defaults, onSaved }: Editor
     </FormModal>
   );
 }
+
+/** A jar with one more savings entry (an estimate of what saving the contribution stores). */
+const withEntry = (goal: SavingsGoal, note: string): SavingsGoal => ({
+  ...goal,
+  history: [...goal.history, { id: "se_xxxxxxxxxxxx", date: todayISO(), amount: 0, note: note.trim() || undefined }],
+});
 
 export function ContributionEditor({ open, onClose, defaults }: EditorProps<{ goalId: string; mode?: "add" | "take" }>) {
   const s = useAppState();
@@ -579,14 +643,29 @@ export function ContributionEditor({ open, onClose, defaults }: EditorProps<{ go
         if (
           !check([
             ["goal", !goal, "Choose a goal."],
+            ["goal", !!goal && goal.history.length >= MAX_HISTORY, `This jar already keeps ${MAX_HISTORY.toLocaleString("en-US")} entries, the most one jar can hold.`],
             ["amount", a === null || a <= 0, "Enter an amount above zero."],
+            fitsMoney("amount", "The amount", a),
             ["amount", mode === "take" && a !== null && a > current, `You can take out up to ${money(current)}.`],
             ["date", !isValidISO(date), "Pick a date."],
+            ["note", !!goal && recordTooLarge(withEntry(goal, note)), goal ? recordTooLargeMessage("savings goal", withEntry(goal, note)) : ""],
           ])
         )
           return;
-        const crossed = addContribution(goalId, mode === "add" ? a! : -a!, note.trim() || undefined, date);
-        if (crossed === 100) toast({ title: `${goal!.name} is fully funded!`, body: "Mark it achieved whenever you're ready.", tone: "celebrate" });
+        const signed = mode === "add" ? a! : -a!;
+        // Reaching the target marks the jar achieved only the first time (see achievedAfterEntry).
+        const marks = !goal!.achieved && achievedAfterEntry(goal!, signed);
+        const crossed = addContribution(goalId, signed, note.trim() || undefined, date);
+        if (crossed === 100)
+          toast({
+            title: marks ? `${goal!.name} reached its target!` : `${goal!.name} is fully funded!`,
+            body: marks
+              ? "It's marked as achieved. You can reopen it from the jar anytime."
+              : goal!.achieved
+                ? "It's already marked as achieved."
+                : "It stays open until you mark it as achieved.",
+            tone: "celebrate",
+          });
         else if (crossed) toast({ title: `${goal!.name} reached ${crossed}%`, body: `${money(a!)} added.`, tone: "celebrate" });
         else toast({ title: mode === "add" ? "Savings added" : "Savings updated", body: `${mode === "add" ? "+" : "−"}${money(a!)} · ${goal!.name}` });
         onClose();
@@ -623,8 +702,8 @@ export function ContributionEditor({ open, onClose, defaults }: EditorProps<{ go
         <Field label="Date" error={errors.date} htmlFor="c-date">
           <input id="c-date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <Field label="Note" hint="Optional" htmlFor="c-note">
-          <input id="c-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === "add" ? "Payday, side gig…" : "Reason"} />
+        <Field label="Note" hint="Optional" htmlFor="c-note" error={errors.note}>
+          <input id="c-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === "add" ? "Payday, side gig…" : "Reason"} aria-invalid={!!errors.note || undefined} />
         </Field>
       </div>
     </FormModal>
@@ -664,12 +743,16 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       submitLabel={item ? "Save changes" : "Add item"}
       onSubmit={async () => {
         const p = parseMoney(price);
-        const link = f.link?.trim();
+        const link = f.link?.trim() ? normalizeLinkScheme(f.link.trim()) : undefined;
         if (
           !check([
             ["name", !f.name.trim(), "Name the item."],
+            fits("name", "The name", f.name.trim(), MAX_SHORT_TEXT),
             ["price", p === null || p < 0, "Enter a price (0 is fine for gifts you'll receive)."],
-            ["link", !!link && !/^https?:\/\/\S+\.\S+/i.test(link), "Links start with http:// or https://"],
+            fitsMoney("price", "The price", p),
+            ["link", !!link && (!/^https?:\/\/\S+\.\S+/i.test(link) || !isWebLink(link)), "Links start with http:// or https://"],
+            ["link", !!link && linkTooLong(link), linkTooLongMessage(link ?? "")],
+            fits("notes", "The notes", f.notes, MAX_LONG_TEXT),
           ])
         )
           return;
@@ -741,8 +824,8 @@ export function WishEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         </Field>
       </div>
       <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Product image (optional)" replacedBytes={getFileSizeForImage(item?.image)} />
-      <Field label="Notes" hint="Optional" htmlFor="w-notes">
-        <textarea id="w-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} placeholder="Size, color, wait for a sale…" />
+      <Field label="Notes" hint="Optional" htmlFor="w-notes" error={errors.notes}>
+        <textarea id="w-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} placeholder="Size, color, wait for a sale…" aria-invalid={!!errors.notes || undefined} />
       </Field>
     </FormModal>
   );
@@ -771,7 +854,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
   const { errors, check } = useErrors();
   const set = <K extends keyof Goal>(k: K, v: Goal[K]) => setF((x) => ({ ...x, [k]: v }));
   const addMs = () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || f.milestones.length >= MAX_MILESTONES) return;
     set("milestones", [...f.milestones, { id: uid("m_"), title: draft.trim(), done: false }]);
     setDraft("");
   };
@@ -793,11 +876,22 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       wide
       submitLabel={item ? "Save changes" : "Create goal"}
       onSubmit={async () => {
+        const withDraft = draft.trim() ? [...f.milestones, { id: uid("m_"), title: draft.trim(), done: false }] : f.milestones;
+        const longStep = withDraft.find((m) => tooLong(m.title, MAX_SHORT_TEXT));
+        // A newly chosen picture is uploaded as a file of its own; an unchanged one stays as it is.
+        const sized = { ...f, milestones: withDraft };
+        const measured = f.image === item?.image ? sized : withPictureAsFile(sized);
         if (
           !check([
             ["title", !f.title.trim(), "Name your goal."],
+            fits("title", "The name", f.title.trim(), MAX_SHORT_TEXT),
+            fits("description", "The description", f.description, MAX_LONG_TEXT),
             ["startDate", !isValidISO(f.startDate), "Pick a start date."],
             ["targetDate", !!f.targetDate && f.targetDate < f.startDate, "Target date can't be before the start date."],
+            ["milestones", withDraft.length > MAX_MILESTONES, `A goal can have up to ${MAX_MILESTONES.toLocaleString("en-US")} milestones.`],
+            ["milestones", !!longStep, tooLongMessage("A milestone", longStep?.title ?? "", MAX_SHORT_TEXT)],
+            fits("notes", "The notes", f.notes, MAX_LONG_TEXT),
+            ["milestones", recordTooLarge(measured), recordTooLargeMessage("goal", measured)],
           ])
         )
           return;
@@ -818,8 +912,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
           });
           return;
         }
-        const pending = draft.trim() ? [...f.milestones, { id: uid("m_"), title: draft.trim(), done: false }] : f.milestones;
-        const saved = { ...f, title: f.title.trim(), image, targetDate: f.targetDate || undefined, milestones: pending };
+        const saved = { ...f, title: f.title.trim(), image, targetDate: f.targetDate || undefined, milestones: withDraft };
         upsert("goals", saved);
         toast({ title: item ? "Goal updated" : "Goal created", body: saved.title });
         onSaved?.(saved);
@@ -831,8 +924,8 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       <Field label="Goal" error={errors.title} htmlFor="g-title">
         <input id="g-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Something you're working toward" aria-invalid={!!errors.title || undefined} />
       </Field>
-      <Field label="Why it matters" hint="Optional" htmlFor="g-desc">
-        <textarea id="g-desc" className="input !min-h-[72px]" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} />
+      <Field label="Why it matters" hint="Optional" htmlFor="g-desc" error={errors.description}>
+        <textarea id="g-desc" className="input !min-h-[72px]" value={f.description ?? ""} onChange={(e) => set("description", e.target.value)} aria-invalid={!!errors.description || undefined} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Area">
@@ -860,7 +953,9 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
                   {m.done && <CircleCheck size={14} />}
                 </button>
                 <input className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none" value={m.title} onChange={(e) => setMs(m.id, { title: e.target.value })} aria-label="Milestone name" />
-                <input type="date" className="input !min-h-[30px] w-[150px] !py-0.5 text-xs max-sm:hidden" value={m.due ?? ""} onChange={(e) => setMs(m.id, { due: e.target.value || undefined })} aria-label="Milestone due date" />
+                <label className="hit-44 flex flex-none max-sm:hidden">
+                  <input type="date" className="input !min-h-[30px] w-[150px] !py-0.5 text-xs" value={m.due ?? ""} onChange={(e) => setMs(m.id, { due: e.target.value || undefined })} aria-label="Milestone due date" />
+                </label>
                 <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="Move up" onClick={() => moveMs(i, -1)} disabled={i === 0}>
                   <ArrowUp size={14} />
                 </button>
@@ -881,6 +976,7 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Add a step, then press Enter"
             aria-label="New milestone"
+            aria-invalid={!!errors.milestones || undefined}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -888,10 +984,15 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
               }
             }}
           />
-          <button type="button" className="btn btn-tint" onClick={addMs} disabled={!draft.trim()}>
+          <button type="button" className="btn btn-tint" onClick={addMs} disabled={!draft.trim() || f.milestones.length >= MAX_MILESTONES}>
             <Plus size={16} /> Add
           </button>
         </div>
+        {errors.milestones ? (
+          <p className="field-error">{errors.milestones}</p>
+        ) : (
+          f.milestones.length >= MAX_MILESTONES && <p className="field-hint">A goal can have up to {MAX_MILESTONES.toLocaleString("en-US")} milestones.</p>
+        )}
         {!f.milestones.length && (
           <div className="mt-3">
             <Range label="Progress so far" value={f.manualProgress} onChange={(v) => set("manualProgress", v)} min={0} max={100} step={5} format={(v) => `${v}%`} />
@@ -900,8 +1001,8 @@ export function GoalEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         )}
       </div>
       <ImagePicker value={f.image} onChange={(v) => set("image", v)} label="Cover picture (optional)" replacedBytes={getFileSizeForImage(item?.image)} />
-      <Field label="Notes" hint="Optional" htmlFor="g-notes">
-        <textarea id="g-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} />
+      <Field label="Notes" hint="Optional" htmlFor="g-notes" error={errors.notes}>
+        <textarea id="g-notes" className="input !min-h-[72px]" value={f.notes ?? ""} onChange={(e) => set("notes", e.target.value)} aria-invalid={!!errors.notes || undefined} />
       </Field>
     </FormModal>
   );
@@ -938,8 +1039,18 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       wide
       submitLabel={item ? "Save changes" : journal ? "Save entry" : "Save note"}
       onSubmit={() => {
-        if (!check([["body", !f.body.trim() && !f.title.trim(), "Write something first."], ["date", !isValidISO(f.date), "Pick a date."]])) return;
         const saved = { ...f, title: f.title.trim() || f.body.trim().split("\n")[0].slice(0, 48), updatedAt: new Date().toISOString() };
+        if (
+          !check([
+            ["body", !f.body.trim() && !f.title.trim(), "Write something first."],
+            fits("title", "The title", saved.title, MAX_SHORT_TEXT),
+            ["date", !isValidISO(f.date), "Pick a date."],
+            fits("body", journal ? "The entry" : "The note", f.body, MAX_NOTE_BODY),
+            ["body", recordTooLarge(saved), recordTooLargeMessage(journal ? "journal entry" : "note", saved)],
+            ["tags", f.tags.length > MAX_NOTE_TAGS, `Too many tags (${f.tags.length.toLocaleString("en-US")}). The most allowed is ${MAX_NOTE_TAGS}.`],
+          ])
+        )
+          return;
         upsert("notes", saved);
         toast({ title: item ? "Saved" : journal ? "Journal entry saved" : "Note saved", body: saved.title });
         onSaved?.(saved);
@@ -969,7 +1080,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
                 role="radio"
                 aria-checked={f.mood === m}
                 onClick={() => set("mood", f.mood === m ? undefined : m)}
-                className={cx("mood-choice flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-300", f.mood === m ? "is-picked scale-105" : "opacity-70 hover:opacity-100")}
+                className={cx("mood-choice flex flex-col items-center gap-1 rounded-[var(--r-sm)] px-2.5 py-2 text-xs transition-all duration-[var(--t-med)]", f.mood === m ? "is-picked scale-105" : "opacity-70 hover:opacity-100")}
                 style={{ ["--mood" as string]: MOOD_PAPER[m] }}
               >
                 <MoodFace mood={m} size={34} />
@@ -980,8 +1091,8 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
         </Field>
       )}
       <div className="grid gap-4 sm:grid-cols-[1fr_170px]">
-        <Field label="Title" hint="Optional" htmlFor="n-title">
-          <input id="n-title" className="input font-display text-[1.05rem]" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={journal ? "Today in a few words" : "Untitled"} />
+        <Field label="Title" hint="Optional" htmlFor="n-title" error={errors.title}>
+          <input id="n-title" className="input font-display text-lead" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={journal ? "Today in a few words" : "Untitled"} aria-invalid={!!errors.title || undefined} />
         </Field>
         <Field label="Date" error={errors.date} htmlFor="n-date">
           <input id="n-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} />
@@ -992,7 +1103,7 @@ export function NoteEditor({ open, onClose, item, defaults, onSaved }: EditorPro
       </Field>
       {/* Journal entries take their color from the mood picked above; only notes choose a paper color */}
       <div className={cx("grid gap-4", !journal && "sm:grid-cols-2")}>
-        <Field label="Tags" htmlFor="n-tags">
+        <Field label="Tags" htmlFor="n-tags" error={errors.tags}>
           <TagInput id="n-tags" value={f.tags} onChange={(v) => set("tags", v)} />
         </Field>
         {!journal && (

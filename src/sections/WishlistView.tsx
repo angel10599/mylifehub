@@ -56,7 +56,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
             <span className="dot" /> {PRIORITY[w.priority].label} priority
           </span>
           {dropped && (
-            <Tag color="#22a876" icon={ArrowDownRight}>
+            <Tag color="var(--c-success)" icon={ArrowDownRight}>
               Price dropped
             </Tag>
           )}
@@ -67,7 +67,7 @@ export function WishCard({ w, i }: { w: WishItem; i: number }) {
           )}
         </div>
       }
-      meta={<span className={cx(overdue && "font-semibold text-[#c0444b]")}>{when}</span>}
+      meta={<span className={cx(overdue && "font-semibold text-danger-ink")}>{when}</span>}
       actions={
         <>
           {w.link && (
@@ -141,7 +141,7 @@ export function WishlistView() {
             {i === 0 && <Heart size={30} className="absolute -right-1 -bottom-1 rotate-12 opacity-40" />}
             <p className="text-soft text-sm">{x.label}</p>
             <p className="num text-[1.7rem] leading-tight font-[560]">{x.value}</p>
-            <p className="text-soft truncate text-[0.78rem]">{x.sub}</p>
+            <p className="text-soft truncate text-small">{x.sub}</p>
           </div>
         ))}
       </section>

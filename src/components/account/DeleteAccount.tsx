@@ -36,9 +36,9 @@ export function DangerZone() {
   return (
     <section
       aria-labelledby="danger-zone-title"
-      className="glass panel-pad border border-[color-mix(in_srgb,#e5687e_45%,transparent)]"
+      className="glass panel-pad border border-[color-mix(in_srgb,var(--c-danger)_40%,transparent)]"
     >
-      <h2 id="danger-zone-title" className="h-section flex items-center gap-2 text-[#c0444b] dark:text-[#f3a0ab]">
+      <h2 id="danger-zone-title" className="h-section flex items-center gap-2 text-danger-ink">
         <ShieldAlert size={18} aria-hidden /> Danger zone
       </h2>
       <p className="text-soft mt-1 mb-4 text-sm leading-relaxed">
@@ -293,7 +293,7 @@ export function DeleteAccountDialog({ open, onClose, resume = false }: { open: b
       onClose={close}
       title={step === "warn" ? "Delete your account?" : step === "verify" ? "Confirm it's you" : resume ? "Finishing account deletion" : "Delete your account permanently"}
       icon={TriangleAlert}
-      accent="#f08a8a"
+      accent="var(--c-danger)"
       role="alertdialog"
       footer={footer}
     >
@@ -329,7 +329,7 @@ export function AccountDeletionPendingScreen() {
       <section role="alert" aria-live="assertive" className="glass panel-pad w-full max-w-md text-center">
         <span
           className="mx-auto mb-3 grid size-12 place-items-center rounded-full"
-          style={{ background: "color-mix(in srgb, #e5687e 14%, transparent)", color: "#c0444b" }}
+          style={{ background: "color-mix(in srgb, var(--c-danger) 12%, transparent)", color: "var(--c-danger-ink)" }}
           aria-hidden
         >
           <UserX size={22} />

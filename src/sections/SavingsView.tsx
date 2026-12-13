@@ -90,16 +90,16 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
           <ul className="grid gap-1">
             {pagedRows.map(({ e, after }) => (
               <li key={e.id} className="list-row group flex items-center gap-3 rounded-[var(--r-sm)] px-2 py-2">
-                <span className={cx("grid size-8 flex-none place-items-center rounded-full", e.amount >= 0 ? "bg-[color-mix(in_srgb,#22a876_18%,transparent)] text-[#1d8a62]" : "bg-[color-mix(in_srgb,#d9574f_16%,transparent)] text-[#c0444b]")}>
+                <span className={cx("grid size-8 flex-none place-items-center rounded-full", e.amount >= 0 ? "bg-[color-mix(in_srgb,var(--c-success)_18%,transparent)] text-success-ink" : "bg-[color-mix(in_srgb,var(--c-danger)_16%,transparent)] text-danger-ink")}>
                   {e.amount >= 0 ? <Plus size={15} /> : <Minus size={15} />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[0.9rem] font-medium">{e.note || (e.amount >= 0 ? "Added" : "Taken out")}</span>
-                  <span className="text-soft block text-[0.76rem]">
+                  <span className="block text-body-sm font-medium">{e.note || (e.amount >= 0 ? "Added" : "Taken out")}</span>
+                  <span className="text-soft block text-caption">
                     {formatFull(e.date)} · balance {money(after, { decimals: false })}
                   </span>
                 </span>
-                <span className={cx("num font-semibold", e.amount >= 0 && "text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]")}>
+                <span className={cx("num font-semibold", e.amount >= 0 && "text-success-ink")}>
                   {e.amount >= 0 ? "+" : "−"}
                   {money(Math.abs(e.amount))}
                 </span>
@@ -177,11 +177,11 @@ export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGo
           <span className="num text-[1.05rem] font-semibold text-ink">{money(saved, { decimals: false })}</span> of {money(g.target, { decimals: false })}
         </span>
       }
-      row3={<p className={cx("text-[0.78rem]", late ? "font-semibold text-[#c0444b]" : "text-soft")}>{pace}</p>}
+      row3={<p className={cx("text-small", late ? "font-semibold text-danger-ink" : "text-soft")}>{pace}</p>}
       meta={full ? `${Math.round(pct)}% · target reached` : `${Math.round(pct)}% · ${money(left, { decimals: false })} left`}
       actions={
         g.achieved ? (
-          <Tag color="#22a876" icon={Trophy}>
+          <Tag color="var(--c-success)" icon={Trophy}>
             Achieved
           </Tag>
         ) : (

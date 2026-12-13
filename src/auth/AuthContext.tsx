@@ -1,6 +1,4 @@
 import {
-  browserLocalPersistence,
-  browserSessionPersistence,
   createUserWithEmailAndPassword,
   linkWithCredential,
   linkWithPopup,
@@ -40,9 +38,11 @@ import {
   initializeNewWorkspace,
   isWorkspacePending,
   StaleSessionError,
+  type SaveReport,
 } from "../data/store";
 import type { OnboardingProfile } from "../data/types";
 import { auth, db, googleProvider, isFirebaseConfigured, missingFirebaseEnvKeys } from "../lib/firebase";
+import { announceSignOut, forgetSavedSignIns, hasRememberedSignIn, hasTabOnlySignIn, onSignOutElsewhere, signInPersistence } from "./savedSignIn";
 
 const REMEMBERED_EMAIL_KEY = "mylifehub:rememberedEmail";
 
@@ -149,7 +149,11 @@ interface AuthContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   saveOnboardingProgress: (profile: OnboardingProfile) => void;
   completeOnboarding: (profile: OnboardingProfile, options?: { preserveExistingFinancial?: boolean }) => Promise<void>;
-  logout: () => Promise<void>;
+  /**
+   * Uploads what's waiting, signs out and removes every saved sign-in of the account from this
+   * browser (its other open tabs log out too). Resolves with what the cloud confirmed before signing out.
+   */
+  logout: () => Promise<SaveReport>;
   /** Confirms it's really the signed-in owner (password or Google) right before deleting the account. */
   reauthenticate: (method: ReauthMethod, password?: string) => Promise<void>;
   /**
@@ -253,6 +257,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [loadWorkspace]);
 
+  // The account logged out in another tab. A sign-in kept for all tabs ("Remember me") was removed
+  // there, and Firebase signs this tab out by itself. One kept for this tab only would stay open:
+  // it logs out here too, after uploading this tab's waiting changes. Not if the account has been
+  // signed in again (for all tabs) meanwhile.
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) return;
+    const firebaseAuth = auth;
+    const stillOpenHereOnly = async (uid: string) =>
+      firebaseAuth.currentUser?.uid === uid && hasTabOnlySignIn(uid) && !(await hasRememberedSignIn(uid));
+    return onSignOutElsewhere((uid) => {
+      void (async () => {
+        if (!(await stillOpenHereOnly(uid))) return;
+        await clearAuthenticatedSession();
+        if (await stillOpenHereOnly(uid)) await signOut(firebaseAuth);
+      })().catch(() => {});
+    });
+  }, []);
+
   const retryWorkspace = useCallback(() => {
     const currentUser = auth?.currentUser;
     if (currentUser) void loadWorkspace(currentUser, "restore");
@@ -291,9 +313,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return auth;
   }, []);
 
+  /** Where the sign-in is kept: for all of this site's tabs with "Remember me", for this tab only without it (see savedSignIn.ts). */
   const applyPersistence = useCallback(async (rememberMe: boolean) => {
     const firebaseAuth = ensureConfigured();
-    await setPersistence(firebaseAuth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+    await setPersistence(firebaseAuth, await signInPersistence(rememberMe));
   }, [ensureConfigured]);
 
   const tryLinkPendingGoogle = useCallback(async (signedInUser: User) => {
@@ -428,8 +451,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     const firebaseAuth = ensureConfigured();
-    await clearAuthenticatedSession();
+    const uid = firebaseAuth.currentUser?.uid ?? null;
+    const report = await clearAuthenticatedSession();
     await signOut(firebaseAuth);
+    // Firebase removes the sign-in only where it currently keeps it; a copy anywhere else (moved
+    // there by Firebase, or left by an earlier version of the app) would open the account again.
+    if (uid) {
+      await forgetSavedSignIns(uid);
+      announceSignOut(uid);
+    }
+    return report;
   }, [ensureConfigured]);
 
   const reauthenticate = useCallback(
@@ -487,6 +518,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         /* already signed out */
       }
+      await forgetSavedSignIns(uid);
       if (db) {
         try {
           await terminate(db);

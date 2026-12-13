@@ -117,13 +117,13 @@ export function QuickActionGrid({ onPick, columns = 3 }: { onPick: (a: QuickActi
     <div className="grid gap-3">
       {QUICK_GROUPS.map((g) => (
         <div key={g.label}>
-          <p className="text-soft mb-1 px-1 text-[0.72rem] font-semibold">{g.label}</p>
+          <p className="text-soft mb-1 px-1 text-caption font-semibold">{g.label}</p>
           <div className={cx("grid gap-1", columns === 3 ? "grid-cols-3" : "grid-cols-2")}>
             {g.items.map((q) => (
               <button key={q.id} role="menuitem" className="menu-item !flex-col !items-start !gap-1 !py-2" onClick={() => onPick(q)}>
                 <q.icon size={17} className="text-primary" />
-                <span className="text-[0.84rem] leading-tight font-medium">{q.label}</span>
-                <span className="text-soft text-[0.7rem] leading-tight">{q.hint}</span>
+                <span className="text-body-sm leading-tight font-medium">{q.label}</span>
+                <span className="text-soft text-micro leading-tight">{q.hint}</span>
               </button>
             ))}
           </div>
@@ -151,7 +151,7 @@ function QuickAdd() {
         data-tip-side="bottom"
         onClick={() => setOpen((o) => !o)}
       >
-        <Plus size={18} className={cx("flex-none transition-transform duration-300", open && "rotate-45")} />
+        <Plus size={18} className={cx("flex-none transition-transform duration-[var(--t-med)]", open && "rotate-45")} />
         <span className="nav-new-label">New</span>
       </button>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} align="end" width={Math.min(372, window.innerWidth - 16)} label="Quick add">
@@ -208,19 +208,19 @@ type BellTab = "all" | "messages" | "reminders";
 
 const ROW = "list-row group relative flex items-start gap-3 rounded-[var(--r-sm)] px-2.5 py-2.5";
 const ROW_ICON = "mt-0.5 grid size-9 flex-none place-items-center rounded-[var(--r-xs)]";
-const ROW_TIME = "text-soft min-w-[4.25rem] flex-none text-right text-[0.72rem] whitespace-nowrap";
+const ROW_TIME = "text-soft min-w-[4.25rem] flex-none text-right text-caption whitespace-nowrap";
 
 export function NotificationRow({ n, read, onOpen, onClear }: { n: AppNotification; read: boolean; onOpen: () => void; onClear: () => void }) {
   const Icon = NOTIF_ICON[n.kind];
   const st = n.statusTag ? ALARM_STATUS_META[n.statusTag] : null;
   return (
     <li className={ROW}>
-      <span className={cx(ROW_ICON, n.urgent ? "bg-[color-mix(in_srgb,#f08a8a_20%,transparent)] text-[#d0475a]" : "bg-[var(--tint)] text-primary")}>
+      <span className={cx(ROW_ICON, n.urgent ? "bg-[color-mix(in_srgb,var(--c-danger)_14%,transparent)] text-danger" : "bg-[var(--tint)] text-primary")}>
         <Icon size={17} />
       </span>
       <button className="min-w-0 flex-1 text-left" onClick={onOpen}>
         <span className="flex items-baseline gap-2">
-          <span className={cx("min-w-0 flex-1 text-[0.9rem] leading-snug", !read && "font-semibold")}>
+          <span className={cx("min-w-0 flex-1 text-body-sm leading-snug", !read && "font-semibold")}>
             {n.title}
             {!read && <span className="sr-only"> (unread)</span>}
           </span>
@@ -230,9 +230,9 @@ export function NotificationRow({ n, read, onOpen, onClear }: { n: AppNotificati
           </time>
         </span>
         {(st || n.body) && (
-          <span className="text-soft mt-0.5 block text-[0.8rem] leading-snug">
+          <span className="text-soft mt-0.5 block text-small leading-snug">
             {st && (
-              <span className="tag mr-1.5 !py-0 !text-[0.68rem]" style={{ ["--tag" as string]: st.color }}>
+              <span className="tag mr-1.5 !py-0 !text-micro" style={{ ["--tag" as string]: st.color }}>
                 {st.label}
               </span>
             )}
@@ -263,14 +263,14 @@ function CaptureRow({ count, at, onOpen }: { count: number; at: string; onOpen: 
       </span>
       <button className="min-w-0 flex-1 text-left" onClick={onOpen}>
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 text-[0.9rem] leading-snug font-semibold">
+          <span className="min-w-0 flex-1 text-body-sm leading-snug font-semibold">
             {count === 1 ? "1 note is waiting in your brain dump" : `${count} notes are waiting in your brain dump`}
           </span>
           <time dateTime={at} className={ROW_TIME}>
             {timeAgo(at)}
           </time>
         </span>
-        <span className="text-soft mt-0.5 block text-[0.8rem] leading-snug">Sort them into tasks, events or notes.</span>
+        <span className="text-soft mt-0.5 block text-small leading-snug">Sort them into tasks, events or notes.</span>
       </button>
     </li>
   );
@@ -316,7 +316,7 @@ function NotificationCenter() {
   const tabLabel = (label: string, count: number) => (
     <span className="inline-flex items-center gap-1.5">
       {label}
-      {count > 0 && <span className="text-[0.72rem] font-semibold opacity-60">{count > 9 ? "9+" : count}</span>}
+      {count > 0 && <span className="text-caption font-semibold opacity-60">{count > 9 ? "9+" : count}</span>}
     </span>
   );
 
@@ -453,9 +453,9 @@ function AccountMenu() {
     if (signingOut) return;
     setSigningOut(true);
     try {
+      // The "Signed out" message (what was actually saved) comes from confirmedLogout.
       if (!(await confirmedLogout())) return;
       nav("/login", { replace: true });
-      toast({ title: "Signed out", body: "Your data is safely saved in your account.", tone: "info" });
     } catch {
       toast({ title: "Couldn't sign out", body: "Please try again.", tone: "error" });
     } finally {
@@ -557,7 +557,7 @@ function AccountMenu() {
         <div className="flex items-center gap-3 px-3.5 pt-3.5 pb-2.5">
           {avatar}
           <div className="min-w-0">
-            <p className="truncate text-[0.92rem] font-semibold">{name || "Welcome"}</p>
+            <p className="truncate text-body font-semibold">{name || "Welcome"}</p>
             <p className="text-soft truncate text-xs">{user?.email || "Synced with your account"}</p>
           </div>
         </div>

@@ -38,7 +38,7 @@ import { patch, payBill, reopenBill, savedAmount, setTaskCompleted, toggleTask, 
 import { todayTaskProgress } from "../data/taskLifecycle";
 import type { Mood, WidgetId } from "../data/types";
 import { addDays, compareDeadlines, dayOfYear, daysUntil, formatClock, formatDate, formatTime, fromISO, isDaytimeHour, relativeDay, timeOfDay, toISO, todayISO } from "../lib/date";
-import { cx, money } from "../lib/format";
+import { cx, money, signedMoney } from "../lib/format";
 import { BudgetMeter } from "../sections/MoneyCharts";
 import { resolveMode } from "../theme/applyTheme";
 
@@ -138,7 +138,7 @@ function Panel({
               {title}
               {art}
             </h2>
-            {subtitle && <p className="text-soft mt-1 text-[0.82rem]">{subtitle}</p>}
+            {subtitle && <p className="text-soft mt-1 text-small">{subtitle}</p>}
           </div>
           {action}
         </div>
@@ -302,7 +302,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
               <div className="min-w-0 flex-1">
                 <span
                   className={cx(
-                    "glass-soft inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 !rounded-full px-3 py-1 text-[0.78rem] font-semibold",
+                    "glass-soft inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 !rounded-full px-3 py-1 text-small font-semibold",
                     night ? "!border-white/20 !bg-white/12 text-white/90" : subInk,
                   )}
                 >
@@ -332,11 +332,11 @@ export function Greeting(props?: { getNow?: () => Date }) {
             </div>
 
             <div className="home-hero-fade mt-3 flex items-start gap-1.5" style={{ ["--hero-d" as string]: "140ms" }}>
-              <p key={s.settings.quoteOffset} className={cx("home-quote-swap font-display text-[1.02rem] leading-snug italic", night ? "text-white/90" : "text-[color-mix(in_srgb,var(--c-text)_84%,transparent)]")}>
+              <p key={s.settings.quoteOffset} className={cx("home-quote-swap font-display text-lead leading-snug italic", night ? "text-white/90" : "text-[color-mix(in_srgb,var(--c-text)_84%,transparent)]")}>
                 “{quote}”
               </p>
               <button
-                className={cx("btn btn-ghost btn-icon btn-sm -mt-0.5 flex-none transition-transform duration-300", night && "text-white hover:!bg-white/15")}
+                className={cx("btn btn-ghost btn-icon btn-sm -mt-0.5 flex-none transition-transform duration-[var(--t-med)]", night && "text-white hover:!bg-white/15")}
                 style={{ transform: `rotate(${shuffleTick * 180}deg)` }}
                 aria-label="Show another quote"
                 data-tip="Another quote"
@@ -356,7 +356,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
                 type="button"
                 onClick={() => (nextEvent ? edit("event", { item: nextEvent }) : edit("task", { item: topTask }))}
                 className={cx(
-                  "glass-soft group flex max-w-full items-center gap-2 !rounded-[var(--r-sm)] px-3.5 py-2 text-left text-[0.83rem] font-medium transition-all duration-200 hover:-translate-y-0.5",
+                  "glass-soft group flex max-w-full items-center gap-2 !rounded-[var(--r-sm)] px-3.5 py-2 text-left text-small font-medium transition-all duration-[var(--t-fast)] hover:-translate-y-0.5",
                   night ? "!border-white/22 !bg-white/14 text-white hover:!bg-white/22" : "!bg-white/60 hover:!bg-white/85",
                 )}
               >
@@ -364,12 +364,12 @@ export function Greeting(props?: { getNow?: () => Date }) {
                 <span className={cx("flex-none", night ? "text-white/75" : "text-soft")}>Next up:</span>
                 <span className="min-w-0 flex-1 break-words font-semibold">{nextEvent ? nextEvent.title : topTask.title}</span>
                 {nextEvent?.startTime && <span className={cx("num flex-none text-xs", night ? "text-white/80" : "text-soft")}>· {formatTime(nextEvent.startTime)}</span>}
-                <ArrowRight size={13} className="flex-none opacity-60 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:opacity-100" />
+                <ArrowRight size={13} className="flex-none opacity-60 transition-transform duration-[var(--t-fast)] group-hover:translate-x-0.5 group-hover:opacity-100" />
               </button>
             ) : (
               <span
                 className={cx(
-                  "glass-soft inline-flex items-center gap-2 !rounded-[var(--r-sm)] px-3.5 py-2 text-[0.83rem] font-medium",
+                  "glass-soft inline-flex items-center gap-2 !rounded-[var(--r-sm)] px-3.5 py-2 text-small font-medium",
                   night ? "!border-white/20 !bg-white/12 text-white/85" : "text-soft",
                 )}
               >
@@ -402,15 +402,15 @@ export function Greeting(props?: { getNow?: () => Date }) {
                 to={x.to}
                 aria-label={x.full}
                 className={cx(
-                  "glass-soft group flex items-center justify-between gap-2 !rounded-[var(--r-sm)] px-2.5 py-2 transition-all duration-200 hover:-translate-y-0.5",
+                  "glass-soft group flex items-center justify-between gap-2 !rounded-[var(--r-sm)] px-2.5 py-2 transition-all duration-[var(--t-fast)] hover:-translate-y-0.5",
                   night ? "!border-white/18 !bg-white/12 text-white hover:!bg-white/22" : "!bg-white/62 hover:!bg-white/88",
                 )}
               >
-                <span className={cx("flex min-w-0 items-center gap-1.5 text-[0.78rem] font-medium", night ? "text-white/85" : "text-soft")}>
-                  <x.icon size={13} className="flex-none transition-transform duration-200 group-hover:scale-110" />
+                <span className={cx("flex min-w-0 items-center gap-1.5 text-small font-medium", night ? "text-white/85" : "text-soft")}>
+                  <x.icon size={13} className="flex-none transition-transform duration-[var(--t-fast)] group-hover:scale-110" />
                   <span className="truncate">{x.label}</span>
                 </span>
-                <span className="num text-[0.98rem] leading-none font-semibold">{x.value}</span>
+                <span className="num text-body leading-none font-semibold">{x.value}</span>
               </Link>
             ))}
           </div>
@@ -443,17 +443,17 @@ function TodayTasks() {
   return (
     <Panel title="Today's tasks" action={<SeeAll to="/tasks?tab=all" label="See all" />}>
       <div className="home-subtile mb-3 flex items-center gap-3.5 px-3.5 py-2.5">
-        <ProgressRing value={pct} size={56} stroke={6} color={allDone ? "#22a876" : "var(--c-primary)"} label={`${done} of ${total} done`}>
-          <span className="num text-[0.95rem] font-semibold">
+        <ProgressRing value={pct} size={56} stroke={6} color={allDone ? "var(--c-success)" : "var(--c-primary)"} label={`${done} of ${total} done`}>
+          <span className="num text-body font-semibold">
             {done}/{total}
           </span>
         </ProgressRing>
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-[0.95rem] font-semibold">
+          <p className="flex items-center gap-1.5 text-body font-semibold">
             {total === 0 ? "A clear day" : allDone ? "All done for today" : `${total - done} to go`}
-            {allDone && <Sparkles size={14} className="text-[#22a876]" />}
+            {allDone && <Sparkles size={14} className="text-success" />}
           </p>
-          <p className="text-soft text-[0.78rem]">
+          <p className="text-soft text-small">
             {total === 0 ? "No overdue or today tasks." : allDone ? "Enjoy the rest of your day." : "Tick them off as you go."}
           </p>
         </div>
@@ -483,10 +483,10 @@ function TodayTasks() {
                     }}
                   />
                 </div>
-                <button className="min-w-0 flex-1 text-left transition-transform duration-200 group-hover:translate-x-0.5" onClick={() => edit("task", { item: t })}>
-                  <span className={cx("block break-words text-[0.91rem] leading-snug font-medium", t.completed && "done-text")}>{t.title}</span>
-                  <span className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[0.74rem]">
-                    {overdue && <span className="font-semibold text-[#d0475a]">Overdue · {formatDate(t.dueDate!)} ·</span>}
+                <button className="min-w-0 flex-1 text-left transition-transform duration-[var(--t-fast)] group-hover:translate-x-0.5" onClick={() => edit("task", { item: t })}>
+                  <span className={cx("block break-words text-body leading-snug font-medium", t.completed && "done-text")}>{t.title}</span>
+                  <span className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-caption">
+                    {overdue && <span className="font-semibold text-danger-ink">Overdue · {formatDate(t.dueDate!)} ·</span>}
                     {t.dueTime ? `${formatTime(t.dueTime)} · ` : ""}
                     {TASK_CATS[t.category].label}
                   </span>
@@ -500,7 +500,7 @@ function TodayTasks() {
 
       {tasks.length > 5 && (
         <div className="mt-auto pt-2">
-          <Link to="/tasks?tab=all" className="text-soft inline-block px-1 text-[0.78rem] font-medium hover:underline">
+          <Link to="/tasks?tab=all" className="text-soft inline-block px-1 text-small font-medium hover:underline">
             +{tasks.length - 5} more tasks
           </Link>
         </div>
@@ -538,12 +538,20 @@ function MoneyCard() {
     <Panel title="Money" action={<SeeAll to="/money" label="Open Money" />}>
       <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-soft text-[0.8rem]">Spent this month</p>
+          <p className="text-soft text-small">Spent this month</p>
           <p className="num text-[1.9rem] leading-tight font-[560]">{money(f.spent, { decimals: false })}</p>
         </div>
         <div className="text-right">
-          <p className="num text-[1.05rem] font-semibold text-[color-mix(in_srgb,#1d8a62_85%,var(--c-text))]">+{money(f.savedThisMonth, { decimals: false })}</p>
-          <p className="text-soft text-[0.76rem]">saved this month</p>
+          {/* Withdrawals can outweigh deposits: then it reads "−₱200", not "+-₱200". */}
+          <p
+            className={cx(
+              "num text-[1.05rem] font-semibold",
+              f.savedThisMonth < 0 ? "text-danger-ink" : "text-success-ink",
+            )}
+          >
+            {signedMoney(f.savedThisMonth, { decimals: false })}
+          </p>
+          <p className="text-soft text-caption">saved this month</p>
         </div>
       </div>
 
@@ -551,8 +559,8 @@ function MoneyCard() {
 
       <div className="mt-4 flex flex-1 flex-col border-t border-[var(--line)] pt-3">
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <p className="text-[0.85rem] font-semibold">Upcoming bills</p>
-          <Link to="/money?tab=bills" className="text-soft text-[0.76rem] hover:underline">
+          <p className="text-body-sm font-semibold">Upcoming bills</p>
+          <Link to="/money?tab=bills" className="text-soft text-caption hover:underline">
             {money(f.upcomingTotal, { decimals: false })} due in 30 days
           </Link>
         </div>
@@ -567,18 +575,18 @@ function MoneyCard() {
                 <li
                   key={b.id}
                   className={cx(
-                    "list-row flex items-center gap-2.5 rounded-[var(--r-sm)] px-1.5 py-1.5 transition-all duration-200",
+                    "list-row flex items-center gap-2.5 rounded-[var(--r-sm)] px-1.5 py-1.5 transition-all duration-[var(--t-fast)]",
                     isPaying && "translate-x-2 opacity-0",
                   )}
                 >
                   <IconBadge icon={m.icon} color={m.color} size={30} />
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => edit("bill", { item: b })}>
-                    <span className="block break-words text-[0.88rem] leading-snug font-medium">{b.name}</span>
-                    <span className="num text-soft block text-[0.74rem]">{money(b.amount)}</span>
+                    <span className="block break-words text-body-sm leading-snug font-medium">{b.name}</span>
+                    <span className="num text-soft block text-caption">{money(b.amount)}</span>
                   </button>
                   <Countdown date={b.dueDate} today={today} />
                   <button
-                    className="btn btn-tint btn-icon btn-sm transition-transform duration-200 hover:scale-105"
+                    className="btn btn-tint btn-icon btn-sm transition-transform duration-[var(--t-fast)] hover:scale-105"
                     aria-label={`Mark ${b.name} paid`}
                     data-tip="Mark paid"
                     disabled={isPaying}
@@ -625,15 +633,15 @@ function SavingsJars() {
                   to={`/plans?tab=savings&focus=${g.id}`}
                   className="home-subtile group flex items-center gap-3 px-3 py-2.5 text-left sm:flex-col sm:items-center sm:px-2 sm:py-3 sm:text-center"
                 >
-                  <div className="flex-none transition-transform duration-500 [transition-timing-function:var(--ease-expo)] group-hover:-translate-y-1.5 group-hover:-rotate-2">
+                  <div className="flex-none transition-transform duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)] group-hover:-translate-y-1.5 group-hover:-rotate-2">
                     <Jar value={pct} color={g.color} size={76} label={`${g.name}: ${Math.round(pct)}% saved`} />
                   </div>
                   <div className="min-w-0 flex-1 sm:flex-initial">
-                    <p className="line-clamp-2 break-words text-[0.87rem] leading-snug font-semibold">{g.name}</p>
-                    <p className="num text-soft text-[0.76rem]">
+                    <p className="line-clamp-2 break-words text-body-sm leading-snug font-semibold">{g.name}</p>
+                    <p className="num text-soft text-caption">
                       {Math.round(pct)}% · {money(Math.max(0, g.target - savedAmount(g)), { decimals: false })} left
                     </p>
-                    {g.targetDate && <p className="text-soft text-[0.7rem]">by {formatDate(g.targetDate, { month: "short", year: "numeric" })}</p>}
+                    {g.targetDate && <p className="text-soft text-micro">by {formatDate(g.targetDate, { month: "short", year: "numeric" })}</p>}
                   </div>
                 </Link>
               );
@@ -641,7 +649,7 @@ function SavingsJars() {
           </div>
           {latest && (
             <div className="mt-3 border-t border-[var(--line)] pt-3">
-              <p className="text-soft text-[0.78rem]">
+              <p className="text-soft text-small">
                 Last added <span className="num font-semibold text-ink">{money(latest.amount, { decimals: false })}</span> to {latest.goal} {relativeDay(latest.date).toLowerCase()}
               </p>
             </div>
@@ -725,8 +733,8 @@ function WeekPreview() {
               className="relative z-[1] flex flex-col items-center gap-0.5 rounded-[var(--r-sm)] py-1.5 transition-colors hover:text-ink"
               aria-label={`${formatDate(d, { weekday: "long", month: "long", day: "numeric" })}, ${n.length} items`}
             >
-              <span className="text-soft text-[0.66rem] font-semibold">{d === today ? "Today" : formatDate(d, { weekday: "short" })}</span>
-              <span className={cx("num grid size-7 place-items-center rounded-full text-[0.9rem] font-semibold transition-transform duration-200", d === today && "cal-today-num", on && "scale-105")}>
+              <span className="text-soft text-micro font-semibold">{d === today ? "Today" : formatDate(d, { weekday: "short" })}</span>
+              <span className={cx("num grid size-7 place-items-center rounded-full text-body-sm font-semibold transition-transform duration-[var(--t-fast)]", d === today && "cal-today-num", on && "scale-105")}>
                 {fromISO(d).getDate()}
               </span>
               <span className="flex h-1.5 gap-0.5">
@@ -742,7 +750,7 @@ function WeekPreview() {
       {!day && overdue.length > 0 && (
         <Link
           to="/tasks"
-          className="mb-2.5 flex items-center justify-between gap-2 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,#d9574f_11%,transparent)] px-3 py-2 text-[0.82rem] font-medium text-[#c0444b] transition-colors hover:bg-[color-mix(in_srgb,#d9574f_16%,transparent)]"
+          className="mb-2.5 flex items-center justify-between gap-2 rounded-[var(--r-sm)] bg-[color-mix(in_srgb,var(--c-danger)_11%,transparent)] px-3 py-2 text-small font-medium text-danger-ink transition-colors hover:bg-[color-mix(in_srgb,var(--c-danger)_16%,transparent)]"
         >
           <span className="flex items-center gap-2">
             <TriangleExclamationPoint size={15} />
@@ -761,7 +769,7 @@ function WeekPreview() {
             return (
               <li key={it.id}>
                 {showDate && (
-                  <p className={cx("px-1.5 pt-2 pb-1 text-[0.74rem] font-semibold", it.date === today ? "text-ink" : "text-soft")}>
+                  <p className={cx("px-1.5 pt-2 pb-1 text-caption font-semibold", it.date === today ? "text-ink" : "text-soft")}>
                     {relativeDay(it.date, today)} · {formatDate(it.date, { weekday: "short", month: "short", day: "numeric" })}
                   </p>
                 )}
@@ -770,10 +778,10 @@ function WeekPreview() {
                   className="list-row group flex w-full items-center gap-2.5 rounded-[var(--r-xs)] px-1.5 py-1.5 text-left"
                   onClick={() => open(it)}
                 >
-                  <IconBadge icon={it.icon} color={it.color} size={28} className="transition-transform duration-200 group-hover:scale-105" />
+                  <IconBadge icon={it.icon} color={it.color} size={28} className="transition-transform duration-[var(--t-fast)] group-hover:scale-105" />
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-[0.87rem] leading-snug font-medium">{it.title}</span>
-                    <span className="text-soft block break-words text-[0.73rem]">{[it.time && formatTime(it.time), it.detail, it.label].filter(Boolean).join(" · ")}</span>
+                    <span className="block break-words text-body-sm leading-snug font-medium">{it.title}</span>
+                    <span className="text-soft block break-words text-caption">{[it.time && formatTime(it.time), it.detail, it.label].filter(Boolean).join(" · ")}</span>
                   </span>
                   {it.kind === "bill" && <Countdown date={it.date} today={today} />}
                 </button>
@@ -820,16 +828,16 @@ function GoalsPreview() {
                 <li key={g.id}>
                   <Link to={`/plans/goals/${g.id}`} className="home-subtile group flex h-full flex-col gap-2.5 p-3.5">
                     <div className="flex items-start gap-2.5">
-                      <IconBadge icon={m.icon} color={m.color} size={30} className="transition-transform duration-200 group-hover:scale-105" />
-                      <p className="min-w-0 flex-1 break-words text-[0.92rem] leading-snug font-semibold">{g.title}</p>
-                      <span className="num flex-none text-[0.86rem] font-semibold">{p}%</span>
+                      <IconBadge icon={m.icon} color={m.color} size={30} className="transition-transform duration-[var(--t-fast)] group-hover:scale-105" />
+                      <p className="min-w-0 flex-1 break-words text-body leading-snug font-semibold">{g.title}</p>
+                      <span className="num flex-none text-body-sm font-semibold">{p}%</span>
                     </div>
                     {g.milestones.length > 0 ? (
                       <div className="flex items-center gap-1" aria-label={`${g.milestones.filter((x) => x.done).length} of ${g.milestones.length} milestones`}>
                         {g.milestones.map((ms, i) => (
                           <span key={ms.id} className="flex flex-1 items-center gap-1">
                             <span
-                              className={cx("size-2.5 flex-none rounded-full transition-all duration-300", i === nextIdx && "home-milestone-next")}
+                              className={cx("size-2.5 flex-none rounded-full transition-all duration-[var(--t-med)]", i === nextIdx && "home-milestone-next")}
                               style={{
                                 background: ms.done ? m.color : i === nextIdx ? `color-mix(in srgb, ${m.color} 42%, var(--c-glass))` : "color-mix(in srgb, var(--c-text) 14%, transparent)",
                                 ["--ms-color" as string]: m.color,
@@ -837,7 +845,7 @@ function GoalsPreview() {
                             />
                             {i < g.milestones.length - 1 && (
                               <span
-                                className="h-[2px] flex-1 rounded transition-colors duration-300"
+                                className="h-[2px] flex-1 rounded transition-colors duration-[var(--t-med)]"
                                 style={{ background: ms.done ? `color-mix(in srgb, ${m.color} 65%, transparent)` : "color-mix(in srgb, var(--c-text) 10%, transparent)" }}
                               />
                             )}
@@ -847,8 +855,8 @@ function GoalsPreview() {
                     ) : (
                       <ProgressBar value={p} color={m.color} thin label={`${g.title} progress`} />
                     )}
-                    <div className="flex items-center justify-between gap-2 text-[0.76rem]">
-                      <span className={cx("min-w-0 flex-1 break-words leading-snug", overdue ? "font-semibold text-[#c0444b]" : "text-soft")}>
+                    <div className="flex items-center justify-between gap-2 text-caption">
+                      <span className={cx("min-w-0 flex-1 break-words leading-snug", overdue ? "font-semibold text-danger-ink" : "text-soft")}>
                         {next
                           ? `Next: ${next.title}`
                           : g.targetDate
@@ -859,7 +867,7 @@ function GoalsPreview() {
                                 : `Target ${formatDate(g.targetDate, { month: "short", day: "numeric", year: "numeric" })}`
                             : m.label}
                       </span>
-                      <ArrowRight size={12} className="text-soft flex-none opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-75" />
+                      <ArrowRight size={12} className="text-soft flex-none opacity-0 transition-all duration-[var(--t-fast)] group-hover:translate-x-0.5 group-hover:opacity-75" />
                     </div>
                   </Link>
                 </li>
@@ -868,7 +876,7 @@ function GoalsPreview() {
           </ul>
           {activeGoals.length > 4 && (
             <div className="mt-2.5 pt-1">
-              <Link to="/plans?tab=goals" className="text-soft inline-block text-[0.78rem] font-medium hover:underline">
+              <Link to="/plans?tab=goals" className="text-soft inline-block text-small font-medium hover:underline">
                 +{activeGoals.length - 4} more goals
               </Link>
             </div>
@@ -917,22 +925,22 @@ function WishlistPreview() {
                   <SoftImage
                     src={w.image}
                     alt={w.name}
-                    className="h-[104px] transition-transform duration-500 [transition-timing-function:var(--ease-expo)] group-hover:scale-105"
-                    fallback={<WishArt category={w.category} className="h-[104px] transition-transform duration-500 [transition-timing-function:var(--ease-expo)] group-hover:scale-105" />}
+                    className="h-[104px] transition-transform duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)] group-hover:scale-105"
+                    fallback={<WishArt category={w.category} className="h-[104px] transition-transform duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)] group-hover:scale-105" />}
                   />
                   {drop > 0 && (
-                    <span className="glass-strong num absolute top-2 right-2 rounded-[var(--r-xs)] px-1.5 py-0.5 text-[0.68rem] font-semibold text-[#1d8a62]">
+                    <span className="glass-strong num absolute top-2 right-2 rounded-[var(--r-xs)] px-1.5 py-0.5 text-micro font-semibold text-success-ink">
                       −{money(drop, { decimals: false })}
                     </span>
                   )}
                 </div>
                 <div className="flex flex-1 flex-col p-3">
-                  <p className="line-clamp-2 break-words text-[0.87rem] leading-snug font-semibold">{w.name}</p>
+                  <p className="line-clamp-2 break-words text-body-sm leading-snug font-semibold">{w.name}</p>
                   <div className="mt-1.5 flex items-center justify-between gap-1">
                     <span className="num font-semibold">{money(w.price, { decimals: false })}</span>
                     <Tag color={PRIORITY[w.priority].color}>{PRIORITY[w.priority].label}</Tag>
                   </div>
-                  <p className={cx("mt-auto pt-1.5 text-[0.72rem]", overdue ? "font-medium text-[#c0444b]" : "text-soft")}>
+                  <p className={cx("mt-auto pt-1.5 text-caption", overdue ? "font-medium text-danger-ink" : "text-soft")}>
                     {w.plannedDate ? (overdue ? `Past target · ${formatDate(w.plannedDate)}` : `Planned ${formatDate(w.plannedDate)}`) : "No target date"}
                   </p>
                 </div>
@@ -978,11 +986,11 @@ function MoodCheckin() {
                 onClick={() => pick(m)}
                 aria-pressed={active}
                 className={cx(
-                  "group flex flex-col items-center gap-1 rounded-[var(--r-sm)] py-2.5 text-[0.72rem] transition-all duration-300 [transition-timing-function:var(--ease-expo)]",
+                  "group flex flex-col items-center gap-1 rounded-[var(--r-sm)] py-2.5 text-caption transition-all duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)]",
                   active ? "bg-[var(--tint)] font-semibold shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--c-primary)_40%,transparent)]" : "opacity-80 hover:bg-[var(--tint)] hover:opacity-100",
                 )}
               >
-                <span className={cx("transition-transform duration-300 [transition-timing-function:var(--ease-expo)]", active ? "scale-110" : "group-hover:-translate-y-0.5 group-hover:scale-105")}>
+                <span className={cx("transition-transform duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)]", active ? "scale-110" : "group-hover:-translate-y-0.5 group-hover:scale-105")}>
                   <MoodFace mood={m} size={36} />
                 </span>
                 {MOODS[m].label}
@@ -998,7 +1006,7 @@ function MoodCheckin() {
             className="home-subtile flex w-full items-center gap-2.5 px-3 py-2 text-left"
           >
             <PenLine size={14} className="text-primary flex-none" />
-            <span className="min-w-0 flex-1 truncate text-[0.8rem]">
+            <span className="min-w-0 flex-1 truncate text-small">
               {entry ? (
                 <>
                   <span className="font-semibold">Today:</span> {entry.title || entry.body}
@@ -1025,7 +1033,7 @@ function MoodCheckin() {
                     data-tip={label}
                     aria-label={label}
                     onClick={() => (e ? edit("note", { item: e }) : edit("note", { defaults: { kind: "journal", date: d } }))}
-                    className="grid size-7 place-items-center rounded-full transition-transform duration-200 hover:scale-115"
+                    className="grid size-7 place-items-center rounded-full transition-transform duration-[var(--t-fast)] hover:scale-115"
                   >
                     {e?.mood ? <MoodFace mood={e.mood} size={22} /> : <span className="size-2 rounded-full bg-[color-mix(in_srgb,var(--c-text)_16%,transparent)]" />}
                   </button>
@@ -1108,7 +1116,7 @@ function WidgetSlot({
       {editing && (
         <div
           className="glass-strong absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 !rounded-[var(--r-sm)] p-1 shadow-lg"
-          style={{ animation: "pop-in 220ms var(--ease-expo) both" }}
+          style={{ animation: "pop-in var(--t-fast) var(--ease-expo) both" }}
         >
           <span className="flex cursor-grab items-center gap-1 px-2 text-xs font-semibold">
             <GripVertical size={14} /> {WIDGET_LABEL[id]}

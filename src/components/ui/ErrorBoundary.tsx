@@ -75,7 +75,7 @@ const COPY: Record<Exclude<Kind, "checking">, { icon: LucideIcon; title: string;
     icon: Bug,
     title: "Something went wrong",
     body: "MyLifeHub ran into a problem showing this page. Your saved data is safe. Reload MyLifeHub to continue.",
-    tint: "#c0444b",
+    tint: "var(--c-danger-ink)",
   },
 };
 

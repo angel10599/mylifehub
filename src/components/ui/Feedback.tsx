@@ -25,7 +25,7 @@ const ToastCtx = createContext<(t: ToastInput) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 const TONE_ICON = { success: CircleCheck, info: Info, error: CircleExclamationPoint, celebrate: Sparkles };
-const TONE_COLOR = { success: "#5fbf94", info: "var(--c-primary)", error: "#e5687e", celebrate: "var(--c-secondary)" };
+const TONE_COLOR = { success: "var(--c-success)", info: "var(--c-primary)", error: "var(--c-danger)", celebrate: "var(--c-secondary)" };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -62,7 +62,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm leading-snug font-semibold">{t.title}</p>
-                  {t.body && <p className="text-soft text-[0.8rem] leading-snug">{t.body}</p>}
+                  {t.body && <p className="text-soft text-small leading-snug">{t.body}</p>}
                 </div>
                 {t.action && (
                   <button
@@ -160,7 +160,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         onClose={() => finish(false)}
         title={req?.title ?? ""}
         icon={Icon}
-        accent={danger ? "#f08a8a" : undefined}
+        accent={danger ? "var(--c-danger)" : undefined}
         role="alertdialog"
         describedBy={req?.body ? bodyId : undefined}
         footer={

@@ -32,6 +32,12 @@ export function money(amount: number, opts: { decimals?: boolean } = {}) {
   return nf.format(amount);
 }
 
+/** Money in or out with its sign: "+₱1,700", "−₱200" (a real minus sign) or "₱0". */
+export function signedMoney(amount: number, opts: { decimals?: boolean } = {}) {
+  const sign = amount > 0 ? "+" : amount < 0 ? "\u2212" : "";
+  return sign + money(Math.abs(amount), { decimals: opts.decimals ?? !Number.isInteger(amount) });
+}
+
 export function moneyCompact(amount: number) {
   if (!nfCompact) {
     nfCompact = new Intl.NumberFormat(undefined, { style: "currency", currency, notation: "compact", maximumFractionDigits: 1 });

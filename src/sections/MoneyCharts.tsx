@@ -4,7 +4,7 @@ import type { SpendingTrendPoint } from "../data/selectors";
 import { fromISO } from "../lib/date";
 import { clamp, cx, money } from "../lib/format";
 
-/** Money pieces shared by Home (budget meter) and Spending & Budget (trend chart, month columns). */
+/** Money pieces shared by Home (budget meter) and the Money page (trend chart, month columns, a jar's months). */
 
 export function BudgetMeter({ spent, budget, compact }: { spent: number; budget: number; compact?: boolean }) {
   const hasBudget = budget > 0;
@@ -24,8 +24,8 @@ export function BudgetMeter({ spent, budget, compact }: { spent: number; budget:
           )}
         </span>
       </div>
-      <ProgressBar value={pct} color={over ? "#e5687e" : pct > 80 ? "#e9a312" : "var(--c-primary)"} thin={compact} label="Budget used" />
-      <p className={cx("mt-1.5 flex items-center gap-1.5 text-[0.8rem]", over ? "font-medium text-[#c0444b]" : "text-soft")}>
+      <ProgressBar value={pct} color={over ? "var(--c-danger)" : pct > 80 ? "#e9a312" : "var(--c-primary)"} thin={compact} label="Budget used" />
+      <p className={cx("mt-1.5 flex items-center gap-1.5 text-small", over ? "font-medium text-danger-ink" : "text-soft")}>
         {!hasBudget
           ? `${money(spent, { decimals: false })} spent this month · set a budget anytime`
           : over
@@ -45,7 +45,7 @@ export function monthColumns(months: { key: string; total: number }[]) {
 }
 
 /** Interactive SVG area + smooth curve chart with floating hover/focus tooltip. */
-export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] }) {
+export function SpendingTrendChart({ points, label = "Monthly spending trend line chart" }: { points: SpendingTrendPoint[]; label?: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(640);
   const maxVal = Math.max(100, ...points.map((p) => p.amount));
@@ -105,7 +105,7 @@ export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] })
 
   return (
     <div ref={wrapRef} className="relative w-full pt-2">
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-[224px] w-full overflow-visible" role="img" aria-label="Monthly spending trend line chart">
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-[224px] w-full overflow-visible" role="img" aria-label={label}>
         <defs>
           <linearGradient id="spendAreaGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--c-primary)" stopOpacity="0.34" />
@@ -146,7 +146,7 @@ export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] })
                 fill={on ? "white" : "var(--c-glass)"}
                 stroke="var(--c-primary)"
                 strokeWidth={on ? 2.5 : 2}
-                style={{ transition: "r 160ms var(--ease-out)" }}
+                style={{ transition: "r var(--t-fast) var(--ease-out)" }}
               />
               {pt.label && (
                 <text x={pt.x} y={H - 6} textAnchor="middle" className="fill-[var(--c-muted)] text-[10.5px] font-medium">
@@ -169,6 +169,41 @@ export function SpendingTrendChart({ points }: { points: SpendingTrendPoint[] })
           </g>
         )}
       </svg>
+    </div>
+  );
+}
+
+/**
+ * A savings jar's deposits per month, oldest to newest; the last bar is the month being viewed and
+ * carries its amount. A month with nothing saved shows a thin baseline so the gap still reads.
+ */
+export function JarMonthsChart({ months, label }: { months: { key: string; total: number }[]; label: string }) {
+  const max = Math.max(1, ...months.map((m) => m.total));
+  const plot = 132;
+  const last = months.length - 1;
+  return (
+    <div role="img" aria-label={label} className="money-bars">
+      <div aria-hidden="true" className="flex items-end gap-3" style={{ height: plot + 24 }}>
+        {months.map((m, i) => {
+          const on = i === last;
+          return (
+            <div key={m.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5">
+              {on && <span className="num text-[0.8rem] font-medium whitespace-nowrap">{money(m.total, { decimals: false })}</span>}
+              <span
+                className={cx("money-bar", on && "is-current", m.total <= 0 && "is-zero")}
+                style={{ height: m.total > 0 ? Math.max(8, (m.total / max) * plot) : 2 }}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <div aria-hidden="true" className="mt-2 flex gap-3">
+        {months.map((m, i) => (
+          <span key={m.key} className={cx("min-w-0 flex-1 truncate text-center text-[0.75rem]", i === last ? "font-medium" : "text-soft")}>
+            {fromISO(m.key + "-01").toLocaleDateString(undefined, { month: "short" })}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
