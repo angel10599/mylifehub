@@ -332,9 +332,10 @@ try {
   await sleep(800);
   ok("Discard Changes closes the editor and saves nothing", !(await appState()).tasks.some((t) => t.title === "Unsaved draft"));
 
-  console.log("\n[C3] Marking a paid bill unpaid");
-  await go("/money?tab=bills");
-  const reopen = async () => { await realClick("css:tbody button.btn-sm"); return waitFor(alertOpen, 5000); };
+  console.log("\n[C3] Marking a paid bill unpaid (bills are listed in Tasks; Money doesn't show them)");
+  await go("/tasks?type=tasks&tab=all");
+  await waitFor(`!!document.querySelector('#entry-c-bill [role=checkbox]')`, 8000);
+  const reopen = async () => { await realClick("css:#entry-c-bill [role=checkbox]"); return waitFor(alertOpen, 5000); };
   ok("Reopen asks 'Are you sure you want to mark this bill as unpaid?'", (await reopen()) && (await ev(`${alertDialog}.innerText.includes('mark this bill as unpaid')`)));
   ok("…and names the payment that will be removed", await ev(`${alertDialog}.innerText.includes('1,234')`));
   await realClick("Cancel", alertDialog);

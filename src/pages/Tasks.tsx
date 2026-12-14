@@ -137,7 +137,7 @@ function UnifiedTaskRow({ e, today, focused }: { e: UnifiedEntry; today: string;
       const ws = s.wishlist.find((x) => x.id === e.refId);
       if (ws) edit("wish", { item: ws });
     } else {
-      nav(`/plans?tab=savings&focus=${e.refId}`);
+      nav(`/money?item=jars&focus=${e.refId}`);
     }
   };
 

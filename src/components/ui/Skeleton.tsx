@@ -109,29 +109,11 @@ function MoneySkeleton() {
           <Bone w={150} h={44} r={14} />
           <Bone w={170} h={20} r={10} />
         </div>
-        <div className="flex gap-2.5">
-          <Bone w={116} h={44} r={14} />
-          <Bone w={132} h={44} r={14} />
-        </div>
+        <Bone w={132} h={44} r={14} />
       </div>
-      <div className="glass money-panel" data-view="list">
-        <div className="money-list">
-          <Bone h={40} r={14} />
-          {[1, 3, 2].map((rows, g) => (
-            <div key={g} className="mt-3 grid gap-3">
-              <Bone w={90} h={10} />
-              {Array.from({ length: rows }, (_, i) => (
-                <div key={i} className="flex items-center gap-3 px-3">
-                  <Bone w={38} h={38} r={12} />
-                  <div className="grid flex-1 gap-2">
-                    <Bone w="60%" />
-                    <Bone w="40%" h={10} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
+      {/* The three tabs: All activity, Spending & budget, Savings jars */}
+      <Bone h={50} r={16} className="mb-5" />
+      <div className="glass money-panel">
         <div className="money-detail grid content-start gap-5">
           <Bone w={90} h={12} />
           <Bone w="45%" h={30} r={12} />

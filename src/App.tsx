@@ -235,8 +235,8 @@ export default function App() {
                       <Route path="calendar" element={<Redirect to="/tasks" />} />
                       <Route path="reminders" element={<Redirect to="/tasks" />} />
                       <Route path="agenda" element={<Redirect to="/tasks" />} />
-                      <Route path="bills" element={<Redirect to="/money?tab=bills" />} />
-                      <Route path="savings" element={<Redirect to="/plans?tab=savings" />} />
+                      <Route path="bills" element={<Redirect to="/tasks?type=tasks&tab=all" />} />
+                      <Route path="savings" element={<Redirect to="/money?item=jars" />} />
                       <Route path="wishlist" element={<Redirect to="/plans?tab=wishlist" />} />
                       <Route path="goals" element={<Redirect to="/plans?tab=goals" />} />
                       <Route path="goals/:id" element={<OldGoal />} />

@@ -1,20 +1,20 @@
-import { ArrowLeft, Heart, PiggyBank, Target, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Heart, Target, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { IconBadge, SeeAll } from "../components/ui/Misc";
 import { cx } from "../lib/format";
 
 /**
- * Shared pieces of the Plans page. Every plan card (goal, savings jar, wish) has the same shell —
+ * Shared pieces of the Plans page. Every plan card (goal, wish, and Money's savings jars) has the same shell —
  * a picture tile on the left and up to four rows on the right — built from the app's usual parts:
  * .glass cards, .h-section / .h-card headings, .tag chips and the standard buttons.
  */
-export type PlanKind = "goal" | "jar" | "wish";
+/** Savings jars are under Money (Money › Savings jars), not Plans. */
+export type PlanKind = "goal" | "wish";
 
 /** `type`: the section's own list, /plans?type=… ("See all"). `empty`: shown when there's nothing in it yet; it points at the header's add button. */
 export const PLAN_KIND: Record<PlanKind, { title: string; add: string; type: string; icon: LucideIcon; none: string; empty: string }> = {
   goal: { title: "Goals", add: "New goal", type: "goals", icon: Target, none: "No goals match these filters.", empty: "No goals yet. Use New goal at the top to add one." },
-  jar: { title: "Savings jars", add: "New jar", type: "savings", icon: PiggyBank, none: "No savings jars match these filters.", empty: "No savings jars yet. Use New jar at the top to start one." },
   wish: { title: "Wishlist", add: "Add wish", type: "wishlist", icon: Heart, none: "No wishes match these filters.", empty: "Your wishlist is empty. Use Add wish at the top to save something." },
 };
 

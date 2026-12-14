@@ -1,38 +1,34 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
 import { PageHeader } from "../components/ui/Misc";
 import { Select, type Option } from "../components/ui/Overlay";
 import { GOAL_CATS, GOAL_STATUS } from "../data/meta";
 import { ALL_LABEL, SORT_ICON, SORT_LABEL, metaOptions, withAll, withCounts } from "../data/options";
-import { goalProgress, savingsProgress } from "../data/selectors";
-import { savedAmount, useAppState } from "../data/store";
-import type { Goal, GoalCategory, GoalStatus, SavingsGoal, WishCategory, WishItem } from "../data/types";
+import { goalProgress } from "../data/selectors";
+import { useAppState } from "../data/store";
+import type { Goal, GoalCategory, GoalStatus, WishCategory, WishItem } from "../data/types";
 import { compareDeadlines, fromISO, toISO, todayISO } from "../lib/date";
 import { cx, money } from "../lib/format";
 import { GoalCard } from "../sections/GoalsView";
 import { PLAN_KIND, PlanSection, type PlanKind } from "../sections/PlanParts";
-import { HistoryModal, SavingsGoalCard } from "../sections/SavingsView";
 import { WishCard } from "../sections/WishlistView";
 
-type PlanTypeParam = "all" | "goals" | "savings" | "wishlist";
-/** A status belongs to one kind of plan: goals have their own statuses, a jar is saving or reached, a wish is wanted or bought. */
-type StatusKey = `goal:${GoalStatus}` | "jar:saving" | "jar:reached" | "wish:wanted" | "wish:bought";
+type PlanTypeParam = "all" | "goals" | "wishlist";
+/** A status belongs to one kind of plan: goals have their own statuses, a wish is wanted or bought. */
+type StatusKey = `goal:${GoalStatus}` | "wish:wanted" | "wish:bought";
 type StatusFilter = "all" | StatusKey;
 type AreaFilter = "all" | GoalCategory;
 type PlanSort = "deadline" | "progress" | "newest";
 
-const VALID_TYPES = new Set<PlanTypeParam>(["all", "goals", "savings", "wishlist"]);
-const KIND_OF: Record<Exclude<PlanTypeParam, "all">, PlanKind> = { goals: "goal", savings: "jar", wishlist: "wish" };
-const SECTION_ORDER: PlanKind[] = ["goal", "jar", "wish"];
+// Savings jars moved to Money: old ?type=savings links open Money › Savings jars (see the redirect below).
+const VALID_TYPES = new Set<PlanTypeParam>(["all", "goals", "wishlist"]);
+const KIND_OF: Record<Exclude<PlanTypeParam, "all">, PlanKind> = { goals: "goal", wishlist: "wish" };
+const SECTION_ORDER: PlanKind[] = ["goal", "wish"];
 
 /** Status choices, listed under each section's heading. Labels follow the cards' own wording and never repeat. */
 const STATUS_BY_KIND: Record<PlanKind, Option<StatusKey>[]> = {
   goal: metaOptions(GOAL_STATUS).map((o) => ({ ...o, value: `goal:${o.value}` as StatusKey })),
-  jar: [
-    { value: "jar:saving", label: "Saving", color: GOAL_STATUS.active.color },
-    { value: "jar:reached", label: "Reached", color: GOAL_STATUS.done.color },
-  ],
   wish: [
     { value: "wish:wanted", label: "Wanted", color: GOAL_STATUS.active.color },
     { value: "wish:bought", label: "Bought", color: GOAL_STATUS.done.color },
@@ -40,13 +36,6 @@ const STATUS_BY_KIND: Record<PlanKind, Option<StatusKey>[]> = {
 };
 const statusKind = (st: StatusKey) => st.slice(0, st.indexOf(":")) as PlanKind;
 const AREA_OPTIONS = withAll(ALL_LABEL.areas, metaOptions(GOAL_CATS));
-
-function savingsArea(g: SavingsGoal): GoalCategory {
-  if (g.icon === "plane") return "travel";
-  if (g.icon === "school") return "education";
-  if (g.icon === "laptop" || g.icon === "camera") return "project";
-  return "financial";
-}
 
 const WISH_AREA: Record<WishCategory, GoalCategory> = {
   electronics: "project",
@@ -69,9 +58,9 @@ const msOf = (iso: string | undefined) => {
 };
 
 /**
- * When a plan last changed, as far as its record tells (goals, jars and wishes keep no edit time of their own): its
+ * When a plan last changed, as far as its record tells (goals and wishes keep no edit time of their own): its
  * creation time, or a later day of dated activity, counted at that day's end; future-dated activity doesn't count.
- * `later`: a jar's contributions or a goal's milestones — dated the day the plan was made they may come from its create
+ * `later`: a goal's milestones — dated the day the plan was made they may come from its create
  * form, so they count from the next day on. `any`: always a change (a wish's purchase).
  */
 function lastActivity(created: number, today: string, { later = [], any = [] }: { later?: (string | undefined)[]; any?: (string | undefined)[] }): number {
@@ -99,7 +88,7 @@ type PlanBase = {
   created: number;
   recent: number;
 };
-type PlanItem = (PlanBase & { kind: "goal"; goal: Goal }) | (PlanBase & { kind: "jar"; savings: SavingsGoal }) | (PlanBase & { kind: "wish"; wish: WishItem });
+type PlanItem = (PlanBase & { kind: "goal"; goal: Goal }) | (PlanBase & { kind: "wish"; wish: WishItem });
 
 /** Latest activity first, then newest created; ties go by id, so the order is the same on every device and after a reload. */
 const latestFirst = (a: PlanItem, b: PlanItem) => b.recent - a.recent || b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -124,8 +113,6 @@ export default function PlansPage() {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [area, setArea] = useState<AreaFilter>("all");
   const [sort, setSort] = useState<PlanSort>("deadline");
-  const [historyFor, setHistoryFor] = useState<SavingsGoal | undefined>();
-  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     if (focus) {
@@ -160,19 +147,6 @@ export default function PlansPage() {
         createdAt: g.createdAt,
         goal: g,
       })),
-      ...s.savings.map((g) => ({
-        created: msOf(g.createdAt),
-        recent: lastActivity(msOf(g.createdAt), today, { later: g.history.map((e) => e.date) }),
-        id: g.id,
-        kind: "jar" as const,
-        status: (g.achieved ? "jar:reached" : "jar:saving") as StatusKey,
-        done: g.achieved,
-        area: savingsArea(g),
-        targetDate: g.targetDate,
-        progress: savingsProgress(g),
-        createdAt: g.createdAt,
-        savings: g,
-      })),
       ...s.wishlist.map((w) => ({
         created: msOf(w.createdAt),
         recent: lastActivity(msOf(w.createdAt), today, { any: [w.purchased ? w.purchasedOn : undefined] }),
@@ -187,7 +161,7 @@ export default function PlansPage() {
         wish: w,
       })),
     ],
-    [s.goals, s.savings, s.wishlist, today],
+    [s.goals, s.wishlist, today],
   );
 
   // Filters apply inside every section; the sort orders items within a section (finished ones last).
@@ -206,41 +180,26 @@ export default function PlansPage() {
   const areaCount = (ar: AreaFilter) => allItems.filter((x) => inView(x, only) && matchesStatus(x, status) && matchesArea(x, ar)).length;
   const hasFilters = status !== "all" || area !== "all";
 
-  const totalSaved = s.savings.reduce((a, g) => a + savedAmount(g), 0);
-  const totalTarget = s.savings.reduce((a, g) => a + g.target, 0);
   const wanted = s.wishlist.filter((w) => !w.purchased);
   const summary: Record<PlanKind, string> = {
     goal: `${s.goals.filter((g) => g.status === "active").length} in progress`,
-    jar: `${whole(totalSaved)} of ${whole(totalTarget)} saved`,
     wish: `${whole(wanted.reduce((a, w) => a + w.price, 0))} total`,
   };
   const create: Record<PlanKind, () => void> = {
     goal: () => edit("goal"),
-    jar: () => edit("savings"),
     wish: () => edit("wish"),
   };
 
   const renderCard = (item: PlanItem, i: number): ReactNode => {
     if (item.kind === "goal") return <GoalCard key={item.id} g={item.goal} i={i} />;
-    if (item.kind === "jar") {
-      return (
-        <SavingsGoalCard
-          key={item.id}
-          g={item.savings}
-          i={i}
-          focused={focus === item.id}
-          onHistory={() => {
-            setHistoryFor(item.savings);
-            setHistoryOpen(true);
-          }}
-        />
-      );
-    }
     return <WishCard key={item.id} w={item.wish} i={i} />;
   };
 
   // A status belongs to one kind of plan, so picking one shows only that kind's section.
   const sections = status !== "all" ? [statusKind(status)] : only ? [only] : SECTION_ORDER;
+
+  // Savings jars are under Money now: old Plans links to them (bookmarks, saved notifications) open Money › Savings jars.
+  if (rawType === ("savings" as string)) return <Navigate to={focus ? `/money?item=jars&focus=${encodeURIComponent(focus)}` : "/money?item=jars"} replace />;
 
   return (
     <div>
@@ -314,7 +273,6 @@ export default function PlansPage() {
         })}
       </div>
 
-      <HistoryModal goal={s.savings.find((g) => g.id === historyFor?.id) ?? historyFor} open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </div>
   );
 }

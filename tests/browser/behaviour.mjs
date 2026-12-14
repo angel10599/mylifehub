@@ -364,23 +364,28 @@ try {
   ok("Settings labels the field as this month's budget", await waitFor(bodyHas(`Budget for ${monthName(today)}`)));
 
   // ------------------------------------------------------------ Money navigation
-  console.log("\n[UI-7b] Money: All activity is the first item of the list; one Log expense button");
+  console.log("\n[UI-7b] Money: three tabs (All activity, Spending & budget, Savings jars); no Bills; jars moved from Plans");
+  const before7b = await appState();
+  const jar0 = before7b.savings[0];
   await go("/money?item=budget");
-  await waitFor(`!!document.querySelector('.money-list .money-row')`);
-  const rowNames = await ev(`[...document.querySelectorAll('.money-list .money-row .money-row-name')].map((n) => n.textContent)`);
-  ok("All activity is the first item, above Spending & budget", rowNames?.[0] === "All activity" && rowNames?.[1] === "Spending & budget", JSON.stringify(rowNames?.slice(0, 3)));
-  ok("its summary counts the transactions", /^\d+ transactions?$/.test(await ev(`document.querySelector('.money-list .money-row .money-row-sum')?.innerText.trim()`)));
-  ok("the old 'All activity (n)' link at the bottom of the list is gone", (await ev(`[...document.querySelectorAll('.money-list a')].filter((a) => /^All activity \\(\\d+\\)$/.test(a.textContent.trim())).length`)) === 0);
+  await waitFor(`document.querySelectorAll('.money-page [role=tab]').length > 0`);
+  const tabNames = await ev(`[...document.querySelectorAll('.money-page [role=tab]')].map((t) => t.querySelector('span')?.textContent)`);
+  ok("exactly three tabs, in this order: All activity, Spending & budget, Savings jars", JSON.stringify(tabNames) === JSON.stringify(["All activity", "Spending & budget", "Savings jars"]), JSON.stringify(tabNames));
+  ok("the tabs sit below the page header, and there's no side list any more", (await ev(`!!document.querySelector('.money-head + [role=tablist]') && !document.querySelector('.money-list')`)) === true);
+  ok("Spending & budget is the selected tab", (await ev(`document.querySelector('#tab-budget')?.getAttribute('aria-selected')`)) === "true");
+  ok("no Bills on Money: no Bills tab, no New bill, All bills or Add bill", (await ev(`!/\\b(New bill|All bills|Add bill)\\b/.test(document.querySelector('.money-page').innerText) && ![...document.querySelectorAll('.money-page [role=tab]')].some((t) => /bill/i.test(t.textContent))`)) === true);
   const logButtons = `[...document.querySelectorAll('button')].filter((b) => b.textContent.replace(/\\s+/g, ' ').trim() === 'Log expense')`;
-  ok("Spending & budget has no second Log expense button (only the page header's)", (await ev(`${logButtons}.length`)) === 1 && (await ev(`!!${logButtons}[0].closest('.money-head')`)));
-  const rowSel = (name) => `[...document.querySelectorAll('.money-list .money-row')].find((r) => r.querySelector('.money-row-name')?.textContent === ${J(name)})`;
-  await ev(`${rowSel("All activity")}.click()`);
-  ok("clicking All activity opens it", await waitFor(`location.search === '?item=activity' && document.querySelector('.money-detail')?.getAttribute('aria-label') === 'All activity' && ${bodyHas("History")}`));
-  ok("All activity is marked as the open item, Spending & budget is not", (await ev(`${rowSel("All activity")}.getAttribute('aria-current') === 'true' && !${rowSel("Spending & budget")}.hasAttribute('aria-current')`)) === true);
-  await ev(`${rowSel("Spending & budget")}.click()`);
-  ok("clicking Spending & budget opens it again", await waitFor(`location.search === '?item=budget' && ${bodyHas(`Budget for ${monthName(today)}`)}`));
-  ok("Spending & budget is now the open item", (await ev(`${rowSel("Spending & budget")}.getAttribute('aria-current') === 'true' && !${rowSel("All activity")}.hasAttribute('aria-current')`)) === true);
-  await shot("06b-money-navigation");
+  ok("one Log expense button, in the page header", (await ev(`${logButtons}.length`)) === 1 && (await ev(`!!${logButtons}[0].closest('.money-head')`)));
+  await clickSel("#tab-activity");
+  ok("All activity tab opens the activity list", await waitFor(`location.search === '?item=activity' && document.querySelector('#tab-activity')?.getAttribute('aria-selected') === 'true' && document.querySelector('.money-detail')?.getAttribute('aria-label') === 'All activity'`));
+  ok("…with its transactions and filters", await waitFor(`!!document.querySelector('.money-detail input[type=search]') && ${bodyHas("History")}`));
+  await clickSel("#tab-jars");
+  ok("Savings jars tab shows the jars", await waitFor(`location.search === '?item=jars' && document.querySelector('#tab-jars')?.getAttribute('aria-selected') === 'true' && ${bodyHas(jar0.name)} && ${bodyHas("Saved in total")}`));
+  ok("…with New jar and Add savings", (await ev(`[...document.querySelectorAll('.money-page button')].some((b) => b.textContent.includes('New jar')) && [...document.querySelectorAll('.money-page button')].some((b) => b.textContent.includes('Add savings'))`)) === true);
+  await shot("06b-money-jars");
+  await clickSel("#tab-budget");
+  ok("Spending & budget tab opens it again, with the month", await waitFor(`location.search === '?item=budget' && ${bodyHas(`Budget for ${monthName(today)}`)} && !!document.querySelector('.money-month')`));
+  await shot("06c-money-budget");
   const expensesBefore = (await appState()).expenses.length;
   await ev(`${logButtons}[0].click()`);
   ok("the header's Log expense opens the expense form", await waitFor(dialogHas("Log an expense")));
@@ -388,6 +393,37 @@ try {
   ok("the form closes", await waitFor(`!document.querySelector('[role=dialog]')`, 4000));
   await sleep(300);
   ok("closing it saved nothing", (await appState()).expenses.length === expensesBefore);
+
+  console.log("\n[UI-7c] Older links still open the right place");
+  // In the app, as a tapped link or a saved notification would: these addresses redirect
+  const inApp = (p) => ev(`(history.pushState(null, "", ${J(p)}), dispatchEvent(new PopStateEvent("popstate")), true)`);
+  await inApp("/money?tab=bills");
+  ok("/money?tab=bills opens Tasks' All list, where bills are", await waitFor(`location.pathname === '/tasks' && location.search.includes('tab=all') && ${bodyHas("Pay ")}`));
+  await inApp(`/money?item=jar-${jar0.id}`);
+  ok("a single jar's old link opens Savings jars with that jar highlighted", await waitFor(`location.search === ${J(`?item=jars&focus=${jar0.id}`)} && !!document.querySelector(${J(`#goal-${jar0.id}.halo`)})`));
+  await inApp("/plans?type=savings");
+  ok("/plans?type=savings opens Money › Savings jars", await waitFor(`location.pathname === '/money' && location.search === '?item=jars'`));
+  await inApp("/money?tab=history");
+  ok("/money?tab=history opens All activity", await waitFor(`location.search === '?item=activity'`));
+
+  console.log("\n[UI-7d] Plans has no Savings jars; nothing was deleted");
+  await go("/plans");
+  await waitFor(bodyHas("Goals"));
+  ok("Plans shows no Savings jars section and no New jar button", (await ev(`!${bodyHas("Savings jars")} && ![...document.querySelectorAll('button')].some((b) => b.textContent.includes('New jar'))`)) === true);
+  ok("…and still has Goals and Wishlist", (await ev(`${bodyHas("Goals")} && ${bodyHas("Wishlist")}`)) === true);
+  const after7b = await appState();
+  ok("every savings jar is kept (names, balances, history)", JSON.stringify(after7b.savings) === JSON.stringify(before7b.savings), `${after7b.savings.length} jars`);
+  ok("every bill is kept (schedules and payments)", JSON.stringify(after7b.bills) === JSON.stringify(before7b.bills), `${after7b.bills.length} bills`);
+
+  console.log("\n[UI-7e] Phone-sized screen");
+  await send("Emulation.setDeviceMetricsOverride", { width: 375, height: 760, deviceScaleFactor: 2, mobile: true });
+  await go("/money?item=jars");
+  await waitFor(`document.querySelectorAll('.money-page [role=tab]').length === 3`);
+  ok("on a phone the three tabs are there and the page doesn't scroll sideways", (await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`)) === true, await ev(`document.documentElement.scrollWidth + ' / ' + window.innerWidth`));
+  await clickSel("#tab-activity");
+  ok("…and switching tabs works", await waitFor(`location.search === '?item=activity' && document.querySelector('.money-detail')?.getAttribute('aria-label') === 'All activity'`));
+  await shot("06d-money-phone");
+  await send("Emulation.clearDeviceMetricsOverride");
 
   // ------------------------------------------------------------ storage card
   console.log("\n[UI-9] Settings: per-account cloud image storage and backup");

@@ -395,7 +395,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
             {[
               { to: "/tasks", icon: ListTodo, value: tasksToday.length, label: tasksToday.length === 1 ? "Task" : "Tasks", full: tasksToday.length === 1 ? "1 task left today" : `${tasksToday.length} tasks left today` },
               { to: "/tasks?type=events", icon: CalendarDays, value: eventsTodayList.length, label: eventsTodayList.length === 1 ? "Event" : "Events", full: eventsTodayList.length === 1 ? "1 event today" : `${eventsTodayList.length} events today` },
-              { to: "/money?tab=bills", icon: ReceiptText, value: billsSoon, label: billsSoon === 1 ? "Bill" : "Bills", full: billsSoon === 1 ? "1 bill this week" : `${billsSoon} bills this week` },
+              { to: "/tasks?type=tasks&tab=all", icon: ReceiptText, value: billsSoon, label: billsSoon === 1 ? "Bill" : "Bills", full: billsSoon === 1 ? "1 bill this week" : `${billsSoon} bills this week` },
             ].map((x) => (
               <Link
                 key={x.to}
@@ -560,7 +560,7 @@ function MoneyCard() {
       <div className="mt-4 flex flex-1 flex-col border-t border-[var(--line)] pt-3">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <p className="text-body-sm font-semibold">Upcoming bills</p>
-          <Link to="/money?tab=bills" className="text-soft text-caption hover:underline">
+          <Link to="/tasks?type=tasks&tab=all" className="text-soft text-caption hover:underline">
             {money(f.upcomingTotal, { decimals: false })} due in 30 days
           </Link>
         </div>
@@ -619,7 +619,7 @@ function SavingsJars() {
     .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
 
   return (
-    <Panel title="Savings jars" action={<SeeAll to="/plans?tab=savings" />}>
+    <Panel title="Savings jars" action={<SeeAll to="/money?item=jars" />}>
       {goals.length === 0 ? (
         <EmptyState art="jar" compact title="No jars yet" body="Start a jar for something you're saving toward." />
       ) : (
@@ -630,7 +630,7 @@ function SavingsJars() {
               return (
                 <Link
                   key={g.id}
-                  to={`/plans?tab=savings&focus=${g.id}`}
+                  to={`/money?item=jars&focus=${g.id}`}
                   className="home-subtile group flex items-center gap-3 px-3 py-2.5 text-left sm:flex-col sm:items-center sm:px-2 sm:py-3 sm:text-center"
                 >
                   <div className="flex-none transition-transform duration-[var(--t-med)] [transition-timing-function:var(--ease-expo)] group-hover:-translate-y-1.5 group-hover:-rotate-2">
@@ -710,7 +710,7 @@ function WeekPreview() {
       const w = s.wishlist.find((x) => x.id === it.refId);
       if (w) return edit("wish", { item: w });
     }
-    nav(`/plans?tab=savings&focus=${it.refId}`);
+    nav(`/money?item=jars&focus=${it.refId}`);
   };
 
   return (
