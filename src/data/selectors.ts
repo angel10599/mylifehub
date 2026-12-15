@@ -1,6 +1,7 @@
-import { addDays, daysUntil, formatDate, formatTime, relativeDay, startOfMonth, todayISO, type ISODate } from "../lib/date";
+import { addDays, daysUntil, formatDate, formatTime, monthLabel, relativeDay, startOfMonth, todayISO, type ISODate } from "../lib/date";
 import { money } from "../lib/format";
-import { budgetForMonth } from "./budgets";
+import { budgetForMonth, shiftMonthKey } from "./budgets";
+import { EXPENSE_CATS } from "./meta";
 import { savedAmount } from "./store";
 import type { AppNotification, AppState, Bill, Goal, Reminder, SavingsGoal } from "./types";
 
@@ -243,6 +244,76 @@ export function currentLink(kind: string, link: string, refId?: string): string 
 }
 
 /** In-app notifications derived from the user's data. Nothing is sent outside the app. */
+/** One month's money, from the records dated in it: what the monthly summary reports. */
+export interface MonthReport {
+  month: string;
+  /** Expenses plus bills paid that month. */
+  spent: number;
+  expenseCount: number;
+  billCount: number;
+  /** That month's budget (0 = none set). */
+  budget: number;
+  /** Largest categories first (bills paid count as one category, "Bills"), up to three. */
+  top: { key: string; label: string; amount: number }[];
+  /** Money put into savings jars that month, and taken out (each a positive amount). */
+  savedIn: number;
+  takenOut: number;
+}
+
+/**
+ * The summary of one month ("YYYY-MM"), or null when nothing was recorded in it (no expense,
+ * bill payment or savings jar entry), so there's nothing to report. Savings count only that
+ * month's entries, never a jar's whole balance.
+ */
+export function monthReport(s: Pick<AppState, "expenses" | "bills" | "savings" | "settings">, month: string): MonthReport | null {
+  const inMonth = (d: string) => typeof d === "string" && d.slice(0, 7) === month;
+  const expenses = s.expenses.filter((e) => inMonth(e.date));
+  const payments = s.bills.flatMap((b) => (b.history ?? []).filter((h) => inMonth(h.paidOn)));
+  const moves = s.savings.flatMap((g) => (g.history ?? []).filter((h) => inMonth(h.date)));
+  if (!expenses.length && !payments.length && !moves.length) return null;
+  const byCat: Record<string, number> = {};
+  expenses.forEach((e) => (byCat[e.category] = (byCat[e.category] ?? 0) + e.amount));
+  const bills = payments.reduce((a, h) => a + h.amount, 0);
+  if (bills > 0) byCat.bills = bills;
+  const top = Object.entries(byCat)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([key, amount]) => ({ key, label: EXPENSE_CATS[key as keyof typeof EXPENSE_CATS]?.label ?? "Other", amount }));
+  return {
+    month,
+    spent: expenses.reduce((a, e) => a + e.amount, 0) + bills,
+    expenseCount: expenses.length,
+    billCount: payments.length,
+    budget: budgetForMonth(s.settings, month),
+    top,
+    savedIn: moves.filter((m) => m.amount > 0).reduce((a, m) => a + m.amount, 0),
+    takenOut: moves.filter((m) => m.amount < 0).reduce((a, m) => a - m.amount, 0),
+  };
+}
+
+/** "A, B and C" */
+function listAnd(items: string[]) {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** The summary in plain words: spending, the budget, where it went, and savings. */
+export function monthReportText(r: MonthReport): string {
+  const w = (n: number) => money(n, { decimals: false });
+  const name = monthLabel(`${r.month}-01`).split(" ")[0];
+  const parts: string[] = [];
+  parts.push(r.spent > 0 ? `You spent ${w(r.spent)} in ${name}.` : `You didn't record any spending in ${name}.`);
+  if (r.budget > 0) {
+    if (Math.round(r.spent * 100) === Math.round(r.budget * 100)) parts.push(`That's exactly your ${w(r.budget)} budget.`);
+    else if (r.spent < r.budget) parts.push(`That's within your ${w(r.budget)} budget, with ${w(r.budget - r.spent)} left over.`);
+    else parts.push(`That's ${w(r.spent - r.budget)} more than your ${w(r.budget)} budget.`);
+  } else if (r.spent > 0) parts.push(`There was no budget set for ${name}.`);
+  if (r.top.length) parts.push(`${r.top.length === 1 ? "It all went to" : "Most went to"} ${listAnd(r.top.map((c) => `${c.label} (${w(c.amount)})`))}.`);
+  if (r.savedIn > 0) parts.push(`You put ${w(r.savedIn)} into your savings jars${r.takenOut > 0 ? ` and took out ${w(r.takenOut)}` : ""}.`);
+  else if (r.takenOut > 0) parts.push(`You took ${w(r.takenOut)} out of your savings jars.`);
+  return parts.join(" ");
+}
+
 export function deriveNotifications(s: AppState, today = todayISO()): AppNotification[] {
   const out: AppNotification[] = [];
   const at = (d: ISODate, time = "08:00") => `${d}T${time}:00`;
@@ -346,6 +417,22 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
     }
   }
 
+  // At the start of each month: a summary of last month (one per month: its id names the month,
+  // so it's never repeated, and read / cleared stay with it). Only when last month has records.
+  if (s.settings.monthlyReport !== false) {
+    const last = shiftMonthKey(today.slice(0, 7), -1);
+    const report = monthReport(s, last);
+    if (report)
+      out.push({
+        id: `month-report:${last}`,
+        kind: "bill",
+        title: `Your ${monthLabel(`${last}-01`)} money summary`,
+        body: monthReportText(report),
+        at: at(startOfMonth(today), "08:00"),
+        link: `/money?item=budget&month=${last}`,
+      });
+  }
+
   const historyNotifs: AppNotification[] = (s.alarmHistory ?? []).map((h) => ({
     id: `ah:${h.id}`,
     kind: h.kind,
@@ -364,6 +451,7 @@ export function deriveNotifications(s: AppState, today = todayISO()): AppNotific
     .filter((n) => {
       if (s.notifCleared[n.id]) return false;
       if (n.id.startsWith("budget-limit:")) return s.settings.budgetAlerts !== false;
+      if (n.id.startsWith("month-report:")) return s.settings.monthlyReport !== false;
       return prefs?.[n.kind] !== false;
     })
     .sort((a, b) => (a.at < b.at ? 1 : -1));

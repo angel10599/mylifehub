@@ -296,6 +296,32 @@ try {
   cloudNew = await cloudOf(N_EMAIL, N_PW, "check-n2");
   ok("cloud: workspace created, 0 records, onboarding completed", !!cloudNew.ws && cloudNew.total === 0 && cloudNew.profile.onboarding?.completed === true);
 
+  // Money for someone new: Get started (the budget from onboarding is already ticked) and empty
+  // states that say what to do. Nothing here saves anything to the account.
+  console.log("\n[U2b] Money for a brand-new account");
+  const inApp = (p) => ev(`(history.pushState(null, "", ${J(p)}), dispatchEvent(new PopStateEvent("popstate")), true)`);
+  const startCard = `document.querySelector('[aria-labelledby=money-start]')`;
+  await inApp("/money?item=budget");
+  ok("Money shows Get started, with the budget from onboarding ticked (1 of 3 done)", (await waitFor(`!!${startCard} && ${bodyHas("1 of 3 done")}`, 15000)) >= 0);
+  ok("…its other two steps can be done from there", (await ev(`[...${startCard}.querySelectorAll('button:not([disabled])')].map((b) => b.textContent).join('|')`))?.includes("Log your first expense"));
+  ok("Budget shows a safe amount to spend each day", (await waitFor(`${bodyHas("Safe per day")} && !!document.querySelector('.money-headline.is-accent')`, 8000)) >= 0);
+  ok("…with no spending yet: Spent ₱0, and By category says nothing's spent", (await waitFor(`(document.querySelector('.money-strip .money-cell:nth-child(3) .money-cell-value')?.textContent ?? '').replace(/[^0-9]/g, '') === '0' && ${bodyHas("Nothing spent in")} && !document.querySelector('.money-cats')`, 4000)) >= 0);
+  await shot("u2-money-new");
+  await ev(`document.querySelector('#tab-activity').click(), true`);
+  ok("Daily ledger says nothing's there yet and how to start", (await waitFor(`${bodyHas("Nothing in your ledger yet")} && ${bodyHas("Log expense")}`, 8000)) >= 0);
+  await ev(`document.querySelector('#tab-jars').click(), true`);
+  ok("Savings jars offers to create the first jar", (await waitFor(`${bodyHas("No savings jars yet")} && ${bodyHas("Create your first jar")}`, 8000)) >= 0);
+  await ev(`[...${startCard}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Hide').click(), true`);
+  ok("Hide puts Get started away", (await waitFor(`!${startCard}`, 4000)) >= 0);
+  await inApp("/");
+  await waitFor(`location.pathname === '/'`, 5000);
+  await inApp("/money?item=budget");
+  await waitFor(`!!document.querySelector('#tab-budget')`, 8000);
+  await sleep(400);
+  ok("…and it stays away when Money is opened again", (await ev(`!${startCard}`)) === true);
+  st = await appState();
+  ok("looking around Money saved nothing (still 0 records)", recordCount(st) === 0, `${recordCount(st)} records`);
+
   // ------------------------------------------------------------ switching accounts
   console.log("\n[U3] New user signs out, Alice signs in");
   await logout();
@@ -330,7 +356,8 @@ try {
   // Typing a page's address loads the app afresh: it opens on Home, never on the typed page
   await send("Page.navigate", { url: APP + "/tasks?tab=all" });
   const tasksSamples = await watchFor(4000, `${J(ALICE_MARKERS)}.some(t => document.body.innerText.includes(t))`);
-  ok("loading the app again never shows any of Alice's data", tasksSamples.every((x) => x === false), `${tasksSamples.length} samples`);
+  // The detail counts each kind of sample: true = Alice's text on screen; anything else that isn't false = the probe got no answer
+  ok("loading the app again never shows any of Alice's data", tasksSamples.every((x) => x === false), `${tasksSamples.length} samples: ${JSON.stringify(tasksSamples.reduce((m, x) => ((m[String(x)] = (m[String(x)] ?? 0) + 1), m), {}))}`);
   ok("a typed page address opens on Home", (await waitFor(`location.pathname === '/' && !${catVisible} && ${bodyHas("Today's tasks")}`, 25000)) >= 0, await ev("location.pathname"));
   await ev(inAppNavExpr("/tasks?tab=all"));
   ok("Tasks page shows its empty state once loaded", (await waitFor(`location.pathname === '/tasks' && !${catVisible} && (${bodyHas("No tasks yet")} || ${bodyHas("Nothing")})`, 25000)) >= 0, await ev("document.body.innerText.slice(0, 120).replace(/\n/g, ' | ')"));
@@ -381,7 +408,7 @@ try {
   }
   ok("Try again loads the workspace once the connection is back", retryMs >= 0, `attempt ${attempts}`);
   st = await appState();
-  ok("…the right one (still empty, budget 18,000)", recordCount(st) === 0 && st.settings.monthlyBudget === 18000);
+  ok("…the right one (still empty, budget 18,000)", recordCount(st) === 0 && st.settings.monthlyBudget === 18000, `${recordCount(st)} records, budget ${st?.settings?.monthlyBudget}, name ${JSON.stringify(st?.settings?.name)}`);
   cloudNew = await cloudOf(N_EMAIL, N_PW, "check-n3");
   ok("the failed load didn't change the cloud workspace", !!cloudNew.ws && cloudNew.total === 0 && cloudNew.ws.settings.monthlyBudget === 18000);
   await sleep(1500);

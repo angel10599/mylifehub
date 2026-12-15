@@ -262,14 +262,105 @@ check("running it again changes nothing (same object)", () => budgets.ensureMont
 const s2 = budgets.withMonthBudget(s1, "2026-11", 30000, "2026-11-30");
 check("changing this month's budget: Nov = ₱30,000, Aug–Oct keep ₱25,000", () =>
   eq([s2.monthlyBudgets["2026-08"], s2.monthlyBudgets["2026-10"], s2.monthlyBudgets["2026-11"], s2.monthlyBudget], [25000, 25000, 30000, 30000]));
-check("next month starts with the previous month's budget (carried forward)", () => budgets.budgetForMonth(s2, "2026-12") === 30000);
-const s3 = budgets.ensureMonthlyBudgets(s2, activity, "2027-02-02");
-check("months the app wasn't opened in are filled in when it next opens (Dec, Jan, Feb = ₱30,000)", () =>
+check("next month has no budget yet (a new month doesn't reuse the last one unless it repeats)", () => budgets.budgetForMonth(s2, "2026-12") === 0);
+check("…with 'Repeat my budget every month' on, next month starts with ₱30,000", () => budgets.budgetForMonth({ ...s2, budgetRepeat: true }, "2026-12") === 30000);
+const s3off = budgets.ensureMonthlyBudgets(s2, activity, "2027-02-02");
+check("months the app wasn't opened in each get their own entry, with no budget (Dec, Jan, Feb = 0); Nov keeps ₱30,000", () =>
+  eq([s3off.monthlyBudgets["2026-11"], s3off.monthlyBudgets["2026-12"], s3off.monthlyBudgets["2027-01"], s3off.monthlyBudgets["2027-02"], s3off.monthlyBudget], [30000, 0, 0, 0, 0]));
+const s3 = budgets.ensureMonthlyBudgets({ ...s2, budgetRepeat: true }, activity, "2027-02-02");
+check("…and with repeat on, they start with ₱30,000", () =>
   eq([s3.monthlyBudgets["2026-12"], s3.monthlyBudgets["2027-01"], s3.monthlyBudgets["2027-02"], s3.monthlyBudget], [30000, 30000, 30000, 30000]));
 const s4 = budgets.withMonthBudget(s3, "2026-12", 18000, "2027-02-02");
 check("editing a past month changes only that month", () =>
   eq([s4.monthlyBudgets["2026-11"], s4.monthlyBudgets["2026-12"], s4.monthlyBudgets["2027-01"], s4.monthlyBudget], [30000, 18000, 30000, 30000]));
 check("invalid saved entries are ignored", () => eq(budgets.cleanMonthlyBudgets({ "2026-01": 5, bad: 1, "2026-02": -3, "2026-03": "9", "2026-04": NaN }), { "2026-01": 5 }));
+
+console.log("\n[6c] A new month: its own budget, spending from zero, history kept");
+{
+  const dec = { ...settings0, monthlyBudget: 20000, monthlyBudgets: { "2026-11": 18000, "2026-12": 20000 } };
+  const recs = {
+    expenses: [{ id: "d1", title: "Noche Buena", amount: 4500, category: "food", date: "2026-12-24" }, { id: "n1", title: "Fare", amount: 300, category: "transport", date: "2026-11-03" }],
+    bills: [{ id: "b", name: "Electricity", amount: 1200, category: "electricity", dueDate: "2027-01-05", frequency: "monthly", offsets: [], history: [{ id: "bh", paidOn: "2026-12-05", amount: 1200, forDue: "2026-12-05" }] }],
+    savings: [{ id: "j", name: "Trip", target: 50000, color: "#9c7ff0", icon: "piggy", achieved: false, createdAt: "2026-10-01T00:00:00.000Z", history: [{ id: "j1", date: "2026-10-01", amount: 30000 }, { id: "j2", date: "2026-12-10", amount: 2000 }, { id: "j3", date: "2026-12-20", amount: -500 }] }],
+  };
+  const jan = budgets.ensureMonthlyBudgets(dec, recs, "2027-01-01");
+  check("Dec 31 → Jan 1: January gets its own entry, with no budget; this month's mirror is 0", () => jan.monthlyBudgets["2027-01"] === 0 && jan.monthlyBudget === 0);
+  check("…December and November keep their budgets", () => jan.monthlyBudgets["2026-12"] === 20000 && jan.monthlyBudgets["2026-11"] === 18000);
+  check("…it happens once: running it again (refresh, another sign-in) changes nothing", () => budgets.ensureMonthlyBudgets(jan, recs, "2027-01-01") === jan && budgets.ensureMonthlyBudgets(jan, recs, "2027-01-20") === jan);
+  check("…turning on repeat later doesn't rewrite January's entry", () => budgets.ensureMonthlyBudgets({ ...jan, budgetRepeat: true }, recs, "2027-01-02").monthlyBudgets["2027-01"] === 0);
+  const janRepeat = budgets.ensureMonthlyBudgets({ ...dec, budgetRepeat: true }, recs, "2027-01-01");
+  check("with repeat on, January starts with December's ₱20,000", () => janRepeat.monthlyBudgets["2027-01"] === 20000 && janRepeat.monthlyBudget === 20000);
+  const planned = budgets.ensureMonthlyBudgets(budgets.withMonthBudget(dec, "2027-01", 15000, "2026-12-14"), recs, "2027-01-01");
+  check("a budget planned for January in December is kept when January begins", () => planned.monthlyBudgets["2027-01"] === 15000 && planned.monthlyBudget === 15000);
+  check("the year changes correctly: Dec 2026 → Jan 2027, Jan 2027 → Dec 2026", () => budgets.shiftMonthKey("2026-12", 1) === "2027-01" && budgets.shiftMonthKey("2027-01", -1) === "2026-12");
+  const sJan = { ...base(), ...recs, settings: jan };
+  const fJan = sel.financeSummary(sJan, "2027-01-01");
+  check("January's spending starts at 0 (December's expenses and bills aren't carried over)", () => fJan.spent === 0 && fJan.budget === 0 && Object.keys(fJan.byCategory).length === 0);
+  const fDec = sel.financeSummary(sJan, "2026-12-31");
+  check("December's history is still there: ₱5,700 spent (₱4,500 food + ₱1,200 bills) of ₱20,000", () => fDec.spent === 5700 && fDec.budget === 20000 && fDec.byCategory.food === 4500 && fDec.byCategory.bills === 1200);
+  check("savings jars don't reset: the jar still holds ₱31,500 in January", () => store.savedAmount(recs.savings[0]) === 31500);
+
+  console.log("\n[6d] The monthly money summary");
+  const r = sel.monthReport(sJan, "2026-12");
+  check("December's summary: ₱5,700 spent, 1 expense, 1 bill, ₱20,000 budget", () => r && r.spent === 5700 && r.expenseCount === 1 && r.billCount === 1 && r.budget === 20000);
+  check("…top categories, largest first, bills as one category", () => eq(r.top.map((c) => [c.label, c.amount]), [["Food", 4500], ["Bills", 1200]]));
+  check("…savings: ₱2,000 put in and ₱500 taken out that month (not the jar's ₱31,500 balance)", () => r.savedIn === 2000 && r.takenOut === 500);
+  const text = sel.monthReportText(r);
+  check("…in plain words", () =>
+    text === "You spent ₱5,700 in December. That's within your ₱20,000 budget, with ₱14,300 left over. Most went to Food (₱4,500) and Bills (₱1,200). You put ₱2,000 into your savings jars and took out ₱500.", text);
+  check("spending exactly the budget is said plainly (not '₱0 left over')", () => sel.monthReportText({ ...r, budget: 5700 }).includes("That's exactly your ₱5,700 budget."));
+  check("over budget is said plainly", () => sel.monthReportText({ ...r, budget: 5000 }).includes("That's ₱700 more than your ₱5,000 budget."));
+  check("a month without a budget says so", () => sel.monthReportText({ ...r, budget: 0 }).includes("There was no budget set for December."));
+  check("a month with nothing recorded has no summary", () => sel.monthReport(sJan, "2026-09") === null && sel.monthReport(sJan, "2027-01") === null);
+  check("a month with only savings has a summary (nothing spent)", () => sel.monthReportText(sel.monthReport(sJan, "2026-10")).startsWith("You didn't record any spending in October. You put ₱30,000"));
+  const notifs = (st, day) => sel.deriveNotifications(st, day).filter((n) => n.id.startsWith("month-report:"));
+  check("on Jan 1 the summary of December arrives, once, linking to December's budget", () => {
+    const n = notifs(sJan, "2027-01-01");
+    return n.length === 1 && n[0].id === "month-report:2026-12" && n[0].link === "/money?item=budget&month=2026-12" && n[0].title === "Your December 2026 money summary" && n[0].body === text;
+  });
+  check("…it's the same notification all month (same id, so read / cleared stick and it's never repeated)", () => notifs(sJan, "2027-01-31")[0]?.id === "month-report:2026-12");
+  check("…February brings January's instead; January had nothing, so none", () => notifs(sJan, "2027-02-01").length === 0);
+  check("…cleared, it stays away", () => notifs({ ...sJan, notifCleared: { "month-report:2026-12": true } }, "2027-01-05").length === 0);
+  check("…turned off in Settings, there's none", () => notifs({ ...sJan, settings: { ...jan, monthlyReport: false } }, "2027-01-01").length === 0);
+  check("…a new account with nothing last month gets none", () => notifs({ ...base(), expenses: [], bills: [], savings: [], settings: jan }, "2027-01-01").length === 0);
+
+  console.log("\n[6e] What's new: real, dated release notes");
+  const ann = (await src("data/announcements.ts"));
+  const notes = ann.defaultAnnouncements();
+  check("release notes have fixed dates (the same whatever today is)", () => eq(notes.map((a) => a.publishedAt), ann.defaultAnnouncements().map((a) => a.publishedAt)) && notes.every((a) => /^2026-\d\d-\d\d$/.test(a.publishedAt)));
+  check("newest first", () => eq(ann.sortAnnouncements(notes).map((a) => a.id), notes.map((a) => a.id)));
+  check("each one explains what changed in full (details to open)", () => notes.every((a) => a.published && a.description.length > 40 && a.details?.length && a.details.every((d) => d.points.length > 0)));
+  check("unique ids (so 'read' can't mix two up)", () => new Set(notes.map((a) => a.id)).size === notes.length);
+  check("the old placeholder entries are gone (none says data is only stored in this browser)", () => !notes.some((a) => /stored locally/i.test(a.description) || a.id.startsWith("ann-")));
+}
+
+console.log("\n[6b] The month's budget is a limit for new and edited expenses");
+{
+  const lim = (expenses, bills = [], monthlyBudgets = { "2026-11": 100, "2026-12": 1000 }) => ({ settings: { ...settings0, monthlyBudget: 1000, monthlyBudgets }, expenses, bills });
+  const xp = (id, amount, d = "2026-12-05") => ({ id, title: id, amount, category: "food", date: d });
+  const C = budgets.checkExpenseBudget;
+  check("an expense equal to the whole budget is allowed", () => C(lim([]), { id: "n", amount: 1000, date: "2026-12-14" }).ok);
+  check("an expense equal to what's left is allowed (₱900 spent + ₱100 of ₱1,000)", () => C(lim([xp("a", 900)]), { id: "n", amount: 100, date: "2026-12-14" }).ok);
+  check("one centavo over what's left is declined, with what's left and the budget", () =>
+    eq(C(lim([xp("a", 900)]), { id: "n", amount: 100.01, date: "2026-12-14" }), { ok: false, month: "2026-12", budget: 1000, spent: 900, left: 100 }));
+  check("bill payments that month count as spending too", () =>
+    !C(lim([xp("a", 600)], [{ id: "b", history: [{ id: "h", paidOn: "2026-12-02", amount: 300, forDue: "2026-12-02" }] }]), { id: "n", amount: 101, date: "2026-12-14" }).ok);
+  check("other months' spending doesn't count", () => C(lim([xp("a", 900, "2026-10-05")]), { id: "n", amount: 1000, date: "2026-12-14" }).ok);
+  check("centavos add up exactly (₱0.10 + ₱0.20 fits a ₱0.30 budget)", () => C(lim([xp("a", 0.1)], [], { "2026-12": 0.3 }), { id: "n", amount: 0.2, date: "2026-12-14" }).ok);
+  const overMonth = lim([xp("a", 500), xp("b", 1000)]);
+  check("editing an expense down is allowed even in a month already over budget", () => C(overMonth, { ...xp("a", 400) }).ok);
+  check("…and saving it unchanged is allowed", () => C(overMonth, { ...xp("a", 500) }).ok);
+  check("editing it up in an over-budget month is declined (its old amount isn't counted twice)", () =>
+    eq(C(overMonth, { ...xp("a", 600) }), { ok: false, month: "2026-12", budget: 1000, spent: 1000, left: 0 }));
+  check("editing within the budget is allowed (₱300 → ₱700 with ₱300 more spent)", () => C(lim([xp("a", 300), xp("b", 300)]), { ...xp("a", 700) }).ok);
+  check("moving an expense into a month without room is declined", () => !C(lim([xp("a", 500)]), { ...xp("a", 500, "2026-11-20") }).ok);
+  check("a month with no budget set has no limit", () => C(lim([]), { id: "n", amount: 999999, date: "2026-09-01" }).ok);
+  check("a month with no budget yet (not repeating) has no limit", () => C(lim([]), { id: "n", amount: 1001, date: "2027-01-03" }).ok);
+  check("with the budget repeating, next month's limit is the one it starts with", () => {
+    const st = lim([]);
+    return !C({ ...st, settings: { ...st.settings, budgetRepeat: true } }, { id: "n", amount: 1001, date: "2027-01-03" }).ok;
+  });
+}
 
 reset({ expenses: [
   { id: "xa", title: "Groceries", amount: 9000, category: "food", date: today },
@@ -300,6 +391,8 @@ check("…and switches to 'exceeded' when this month's budget drops below spendi
 console.log("\n[7] Wishlist purchases and their expense");
 reset();
 const wish = (over = {}) => ({ id: `w-${++seq}`, name: "Wireless earbuds", price: 4999, category: "electronics", priority: "high", purchased: false, createdAt: nowIso(), ...over });
+// Room in this month's budget for the two purchases below (the budget is a limit; see [6b])
+store.setMonthBudget(today.slice(0, 7), 50_000);
 const w = wish();
 store.upsert("wishlist", w);
 store.markWishPurchased(w.id);
@@ -323,6 +416,14 @@ const free = wish({ name: "Gift from Tita", price: 0, category: "gifts" });
 store.upsert("wishlist", free);
 store.markWishPurchased(free.id);
 check("a ₱0 item creates no ₱0 expense (the app asks for the amount instead)", () => store.createExpenseForWish(free.id) === null && base().expenses.length === 1);
+{
+  const pricey = wish({ name: "Laptop", price: 1_000_000 });
+  store.upsert("wishlist", pricey);
+  store.markWishPurchased(pricey.id);
+  const before = base().expenses.length;
+  check("a purchase that would go over this month's budget logs no expense (the form opens instead)", () =>
+    store.createExpenseForWish(pricey.id) === null && base().expenses.length === before && !base().wishlist.find((x) => x.id === pricey.id).expenseId);
+}
 store.linkExpenseToWish(free.id, "x-typed");
 check("an expense entered by hand is linked to the item", () => base().wishlist.find((i) => i.id === free.id).expenseId === "x-typed");
 check("expense draft uses the purchase date", () => store.wishExpenseDraft({ ...w, purchasedOn: "2026-11-02" }).date === "2026-11-02");

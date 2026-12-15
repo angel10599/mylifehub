@@ -2356,8 +2356,8 @@ img {
     0 6px 16px -10px var(--shadow-color),
     inset 0 0 0 1px color-mix(in srgb, var(--c-primary) 28%, transparent);
 }
-/* Phones: the equal tabs (Money's three) stay side by side and fully visible; a long label
-   ("Spending & Budget") wraps onto two lines instead of pushing the last tab off screen. */
+/* Phones: equal tabs stay side by side and fully visible; a long label wraps onto two lines
+   instead of pushing the last tab off screen. */
 @media (max-width: 720px) {
   .ptabs-equal {
     gap: 0.4rem;
@@ -2651,67 +2651,38 @@ img {
   }
 }
 
-/* ───────────────────────── Money: list + detail ─────────────────────────
-   Three tabs under the header (All activity, Spending & budget, Savings jars); the open one uses
-   the full width. */
-.money-page .lucide {
-  stroke-width: 1.8;
+/* ───────────────────────── Money ─────────────────────────
+   Header, three tabs (Daily ledger, Budget, Savings jars) and glass panels like the
+   other pages; only Money's own pieces are styled here. Every tab is built the same way: a numbers
+   strip at the top, then cards (.money-card) with the same heading, padding and corners.
+   Colours are the theme's own variables. */
+.money-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
 }
-.money-page .btn {
-  min-height: 44px;
-  border-radius: 14px;
-}
-/* Shared parts (page numbers) shrink their buttons with !important utilities (Tailwind's utilities
-   layer); an !important in that same layer with a stronger selector keeps Money's 44px. */
-@layer utilities {
-  .money-page .btn {
-    min-height: 44px !important;
-  }
-}
-.money-page .btn-icon {
-  width: 44px;
-}
-.money-page .input {
-  border-radius: 14px;
-}
-.money-page .tag {
-  border-radius: 999px;
-}
-.money-head {
+/* Budget: the month and its status, the numbers strip, the pace bar, then where the money went
+   (by category, or over the month). */
+.money-month-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 20px;
-  padding-top: 0.5rem;
-}
-.money-title {
-  font-family: var(--font-display);
-  font-variation-settings: "SOFT" 100, "WONK" 1;
-  font-size: 44px;
-  line-height: 1.05;
-  font-weight: 560;
-  letter-spacing: -0.02em;
-}
-.money-month {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  gap: 8px 4px;
 }
 .money-month-btn {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   background: transparent;
-  color: var(--c-text);
-  transition: background-color var(--t-fast);
+  color: var(--c-muted);
+  transition: background-color var(--t-fast), color var(--t-fast);
 }
 .money-month-btn:hover:not(:disabled) {
   background: var(--tint);
+  color: var(--c-text);
 }
 .money-month-btn:disabled {
   opacity: 0.4;
@@ -2721,169 +2692,255 @@ img {
   text-align: center;
   font-size: 15px;
   font-weight: 500;
+  color: var(--c-text);
 }
-.money-panel {
-  display: flex;
-  flex-wrap: wrap;
-  border-radius: 22px;
-  overflow: hidden;
-}
-.money-detail {
-  flex: 999 1 460px;
-  min-width: 0;
-  padding: 26px 30px;
-}
-.money-detail-body {
+.money-budget-top {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
 }
 .money-budget-input .input {
   height: 44px;
   padding-top: 0;
   padding-bottom: 0;
 }
-.money-link {
+/* The numbers strip: the cells in one row (four on Budget, three on the other tabs); four become
+   2 x 2 on a tablet; on a phone every cell is its own row */
+.money-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: 20px;
+}
+.money-strip.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.money-strip.is-single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 320px;
+}
+.money-cell {
+  display: grid;
+  grid-template-areas: "label" "value" "hint";
+  align-content: start;
+  min-width: 0;
+  padding: 20px 24px;
+  container-type: inline-size;
+}
+.money-cell + .money-cell {
+  border-left: 1px solid var(--line);
+}
+.money-cell-label {
+  grid-area: label;
   font-size: 13px;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--c-primary) 55%, var(--c-text));
-  text-decoration: none;
+  color: var(--c-muted);
 }
-.money-link:hover {
-  text-decoration: underline;
+.money-cell-value {
+  grid-area: value;
+  /* 34px; a little smaller when a cell is narrow, so a long amount stays on one line */
+  font-size: min(34px, 19cqi);
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--c-text);
+  white-space: nowrap;
 }
-.money-dhead {
+.money-cell-value.is-accent {
+  color: color-mix(in srgb, var(--c-primary) 70%, var(--c-text));
+}
+.money-cell-value.is-danger {
+  color: var(--c-danger-ink);
+}
+.money-cell-hint {
+  grid-area: hint;
+  font-size: 12px;
+  color: var(--c-muted);
+}
+/* Tablets: two rows of two */
+@media (max-width: 1023.98px) {
+  .money-strip.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .money-strip.cols-4 > .money-cell:nth-child(3) {
+    border-left: 0;
+  }
+  .money-strip.cols-4 > .money-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+/* Phones: one row per number, label on the left and the value on the right */
+@media (max-width: 599.98px) {
+  .money-strip.cols-3,
+  .money-strip.cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .money-cell {
+    grid-template-areas: "label value" "hint value";
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    padding: 14px 18px;
+    container-type: normal;
+  }
+  .money-cell + .money-cell {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .money-cell-value {
+    font-size: 24px;
+    text-align: right;
+  }
+}
+/* The pace bar: budget used, and a line at today's place in the month */
+.money-pace-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--c-text) 8%, transparent);
+}
+.money-pace-fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transition: width var(--t-slow) var(--ease-out);
+}
+.money-pace-today {
+  position: absolute;
+  top: -5px;
+  width: 2px;
+  height: 18px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--c-text);
+}
+.money-pace-labels {
+  position: relative;
+  height: 20px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--c-muted);
+}
+.money-pace-labels > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+}
+.money-pace-labels > .money-pace-end {
+  left: auto;
+  right: 0;
+}
+/* When the Today label would run into "% of budget used", it gets its own line */
+.money-pace-labels.is-stacked {
+  height: 40px;
+}
+.money-pace-labels.is-stacked > .money-pace-today-lbl {
+  top: 20px;
+}
+/* A Money card (Where did my money go, Transactions, empty tabs): a heading row, then the content */
+.money-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px;
+  border-radius: 20px;
+}
+.money-card-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px 16px;
 }
-.money-type {
-  font-size: 13px;
-  color: var(--c-muted);
-}
-.money-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
+.money-card-title {
   font-family: var(--font-display);
   font-variation-settings: "SOFT" 100;
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: 560;
-  letter-spacing: -0.015em;
+  font-size: 20px;
+  line-height: 1.3;
 }
-.money-name .tag {
-  font-family: var(--font-body);
-  letter-spacing: 0;
+.money-cats {
+  display: grid;
+  gap: 14px;
 }
-.money-actions {
+@media (max-width: 599.98px) {
+  .money-card {
+    padding: 18px 16px;
+  }
+}
+/* The expense form's notice when an expense would go over the month's budget */
+.budget-alert {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--c-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--c-danger) 9%, transparent);
+  color: var(--c-text);
+  font-size: 0.9rem;
+}
+/* Savings jars: the numbers strip, then compact jar cards (same corners as the other Money cards) */
+.jar-card {
+  padding: 20px;
+  border-radius: 20px;
+  container-type: inline-size;
+}
+/* The jar beside the text, buttons under the text; on a narrow card the buttons use the full
+   width (under the jar too) so Add money and History & Edit stay on one line */
+.jar-card-grid {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-areas: "art body" "art actions";
+  column-gap: 16px;
+}
+@container (max-width: 400px) {
+  .jar-card-grid {
+    grid-template-areas: "art body" "actions actions";
+  }
+}
+.jar-card-art {
+  grid-area: art;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 80px;
+}
+.jar-card-body {
+  grid-area: body;
+  min-width: 0;
+}
+.jar-card-actions {
+  grid-area: actions;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-}
-.money-keys {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px 48px;
-}
-.money-key-label {
-  font-size: 13px;
-  color: var(--c-muted);
-}
-.money-key-value {
-  font-size: 30px;
-  line-height: 1.2;
-  font-weight: 560;
-}
-.money-key-value.is-over,
-.money-amt.is-neg,
-.money-tamt.is-neg {
-  color: var(--c-danger-ink);
-}
-.money-amt.is-pos,
-.money-tamt.is-pos {
-  color: var(--c-success-ink);
-}
-.money-block-title {
-  font-size: 15px;
-  font-weight: 500;
-}
-.money-chart {
-  max-width: 640px;
-}
-.money-hist > li {
-  display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-top: 12px;
 }
-.money-hist > li:last-child {
-  border-bottom: 0;
+.jar-card-img {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  object-fit: cover;
 }
-.money-amt {
-  flex: none;
-  width: 90px;
-  text-align: right;
-  font-weight: 500;
+.jar-card-name {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.jar-card.is-done .jar-card-art {
+  opacity: 0.85;
+}
+.money-table {
+  min-width: 600px;
 }
 .money-tamt {
   font-weight: 500;
 }
-.money-bar {
-  display: block;
-  width: 100%;
-  max-width: 56px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--c-primary) 34%, transparent);
+.money-tamt.is-neg {
+  color: var(--c-danger-ink);
 }
-.money-bar.is-current {
-  background: var(--c-primary);
-}
-.money-bar.is-zero {
-  border-radius: 2px;
-  background: var(--line-strong);
-}
-.money-usage.bar {
-  height: 8px;
-}
-.money-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-height: 44px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  text-align: left;
-  transition: background-color var(--t-fast), border-color var(--t-fast);
-}
-.money-stat:hover {
-  background: var(--tint);
-}
-.money-stat[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--c-primary) 16%, transparent);
-  border-color: color-mix(in srgb, var(--c-primary) 40%, transparent);
-}
-.money-day {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 0.375rem;
-  width: 86px;
-  min-height: 112px;
-  padding: 0.5rem;
-  border-radius: var(--r-sm);
-}
-.money-day.is-due {
-  box-shadow: inset 0 0 0 2px var(--c-primary);
-}
-.money-table {
-  min-width: 600px;
+.money-tamt.is-pos {
+  color: var(--c-success-ink);
 }
 /* Phones: Money's three tab names don't fit side by side, so the bar scrolls sideways with each
    name on one line (the open tab scrolls into view) instead of squeezing them onto two lines. */
@@ -2896,28 +2953,5 @@ img {
     flex: 1 0 auto;
     width: auto;
     padding: 0 0.85rem;
-  }
-}
-/* Wide screens */
-@media (min-width: 768px) {
-  .money-panel {
-    flex-wrap: nowrap;
-  }
-}
-/* Tablets */
-@media (min-width: 768px) and (max-width: 1023.98px) {
-  .money-detail {
-    flex: 1 1 0;
-    padding: 22px 22px;
-  }
-}
-/* Phones */
-@media (max-width: 767.98px) {
-  .money-detail {
-    flex-basis: 100%;
-    padding: 14px 16px 22px;
-  }
-  .money-keys {
-    gap: 14px 32px;
   }
 }

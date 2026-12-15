@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCheck, Sparkles } from "lucide-react";
-import { useMemo, useState, type RefObject } from "react";
+import { AlertTriangle, ArrowRight, CheckCheck, ChevronLeft, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ANNOUNCEMENT_CATEGORIES,
   ANNOUNCEMENT_CATEGORY_META,
@@ -7,11 +8,17 @@ import {
   sortAnnouncements,
 } from "../../data/announcements";
 import { markAnnouncementsRead, useAppState } from "../../data/store";
-import type { AnnouncementCategory } from "../../data/types";
+import type { Announcement, AnnouncementCategory } from "../../data/types";
 import { formatFull, todayISO } from "../../lib/date";
 import { cx } from "../../lib/format";
 import { EmptyState, Tag } from "../ui/Misc";
 import { Popover } from "../ui/Overlay";
+
+/**
+ * Opens the What's new bulletin from anywhere (e.g. the "new update" message), optionally at one
+ * announcement: `window.dispatchEvent(new CustomEvent(OPEN_WHATS_NEW, { detail: id }))`.
+ */
+export const OPEN_WHATS_NEW = "mylifehub:open-whats-new";
 
 /** Published system announcements, newest first, and which of them are unread. */
 export function useWhatsNew() {
@@ -29,19 +36,72 @@ export function useWhatsNew() {
 }
 
 /** The What's new bulletin, opened from the account menu. Shows published system announcements only. */
+/** One announcement in full: what was added, improved or fixed, how to use it, and where to try it. */
+function AnnouncementDetail({ a, onBack, onGo }: { a: Announcement; onBack: () => void; onGo: (to: string) => void }) {
+  const meta = ANNOUNCEMENT_CATEGORY_META[a.category];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="px-3 pt-3">
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
+          <ChevronLeft size={15} aria-hidden="true" /> All updates
+        </button>
+      </div>
+      <article className="whats-new-detail min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4" aria-labelledby={`ann-${a.id}`}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tag color={meta.color} icon={meta.icon}>
+            {meta.label}
+          </Tag>
+          <span className="text-soft text-caption">{formatFull(a.publishedAt)}</span>
+        </div>
+        <h3 id={`ann-${a.id}`} className="mt-2 text-body font-semibold leading-snug">
+          {a.title}
+        </h3>
+        <p className="mt-1.5 text-small leading-relaxed">{a.description}</p>
+        {a.details?.map((d) => (
+          <section key={d.heading} className="mt-4">
+            <h4 className="text-small font-semibold">{d.heading}</h4>
+            <ul className="mt-1.5 grid list-disc gap-1.5 pl-5 text-small leading-relaxed">
+              {d.points.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        {a.link && (
+          <button type="button" className="btn btn-primary btn-sm mt-4" onClick={() => onGo(a.link!.to)}>
+            {a.link.label} <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        )}
+      </article>
+    </div>
+  );
+}
+
 export function WhatsNewPopover({
   anchor,
   open,
   onClose,
+  openId,
 }: {
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
   onClose: () => void;
+  /** Open straight at this announcement. */
+  openId?: string | null;
 }) {
   const s = useAppState();
+  const nav = useNavigate();
   const { published, unreadIds } = useWhatsNew();
   const [tab, setTab] = useState<"all" | AnnouncementCategory>("all");
+  const [detailId, setDetailId] = useState<string | null>(null);
   const today = todayISO();
+  // Each time it opens: the list, or the announcement it was opened at (which is then read)
+  useEffect(() => {
+    if (!open) return;
+    setDetailId(openId ?? null);
+    if (openId && !s.announcementRead[openId]) markAnnouncementsRead([openId]);
+  }, [open, openId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const detail = detailId ? published.find((a) => a.id === detailId) : undefined;
 
   const recentCount = useMemo(
     () => published.filter((a) => isRecentAnnouncement(a, today)).length,
@@ -63,6 +123,10 @@ export function WhatsNewPopover({
       label="What's new"
     >
       <div className="flex flex-col" style={{ maxHeight: "min(640px, 80dvh)" }}>
+        {detail ? (
+          <AnnouncementDetail a={detail} onBack={() => setDetailId(null)} onGo={(to) => (onClose(), nav(to))} />
+        ) : (
+        <>
         <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -138,8 +202,10 @@ export function WhatsNewPopover({
                 <li key={a.id}>
                   <button
                     type="button"
+                    aria-label={`${a.title}. ${formatFull(a.publishedAt)}${unread ? ". Unread" : ""}. Open to read more`}
                     onClick={() => {
                       if (unread) markAnnouncementsRead([a.id]);
+                      setDetailId(a.id);
                     }}
                     className={cx(
                       "w-full rounded-[var(--r-md)] border p-3 text-left transition-colors",
@@ -187,6 +253,9 @@ export function WhatsNewPopover({
                       {a.title}
                     </p>
                     <p className="text-soft mt-1 text-small leading-relaxed">{a.description}</p>
+                    <span className="mt-1.5 inline-flex items-center gap-1 text-caption font-medium text-primary">
+                      Read more <ArrowRight size={12} aria-hidden="true" />
+                    </span>
                   </button>
                 </li>
               );
@@ -195,9 +264,11 @@ export function WhatsNewPopover({
         </ul>
 
         <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-2.5">
-          <span className="text-soft text-caption">MyLifeHub Bulletin</span>
+          <span className="text-soft text-caption">MyLifeHub updates, newest first</span>
           <span className="text-soft text-caption">{published.length} update{published.length === 1 ? "" : "s"}</span>
         </div>
+        </>
+        )}
       </div>
     </Popover>
   );

@@ -115,6 +115,13 @@ await expectOk("settings with 2,400 months of budgets", () => sync.syncWorkspace
 await expectDenied("settings with 2,401 months of budgets", () => sync.syncWorkspaceDiff(ur.uid, sample, withBudgets(months(2401))));
 await expectDenied("monthlyBudgets as a list", () => sync.syncWorkspaceDiff(ur.uid, sample, withBudgets([25000])));
 await expectDenied("monthlyBudgets as text", () => sync.syncWorkspaceDiff(ur.uid, sample, withBudgets("25000")));
+// "Repeat my budget every month" and "Monthly money summary": optional on/off settings
+const withSetting = (k, v) => ({ ...sample, settings: { ...sample.settings, [k]: v } });
+await expectOk("settings with budgetRepeat on", () => sync.syncWorkspaceDiff(ur.uid, sample, withSetting("budgetRepeat", true)));
+await expectOk("settings with monthlyReport off", () => sync.syncWorkspaceDiff(ur.uid, sample, withSetting("monthlyReport", false)));
+await expectDenied("budgetRepeat as text", () => sync.syncWorkspaceDiff(ur.uid, sample, withSetting("budgetRepeat", "yes")));
+await expectDenied("monthlyReport as a number", () => sync.syncWorkspaceDiff(ur.uid, sample, withSetting("monthlyReport", 1)));
+await expectDenied("an unknown setting is still refused", () => sync.syncWorkspaceDiff(ur.uid, sample, withSetting("budgetRepeatX", true)));
 const newCfg = { enabled: true, minutesBefore: [60, 10], preset: "standard", soundEnabled: true, sound: "musicbox", volume: 0.45, snoozeMinutes: 5, repeatAlarm: false };
 const oldCfg = { ...newCfg, alarmEnabled: true, alarmLeadMinutes: 2 };
 await expectOk("reminder settings in the new shape (no alarmEnabled/alarmLeadMinutes)", () => setDoc(tpath("t-cfg-new"), rec(ur.uid, task({ id: "t-cfg-new", dueDate: "2026-12-01", dueTime: "10:00", reminder: newCfg }))));

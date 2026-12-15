@@ -47,7 +47,7 @@ import { OFFLINE_MESSAGE } from "./Connection";
 import { INSTALL_LABEL, useInstallMyLifeHub } from "./InstallApp";
 import { pageTitle, useNotifications, usePhoneLayout } from "./nav";
 import { useCapture } from "./QuickCapture";
-import { useWhatsNew, WhatsNewPopover } from "./WhatsNew";
+import { OPEN_WHATS_NEW, useWhatsNew, WhatsNewPopover } from "./WhatsNew";
 
 const OPEN_NOTIFICATIONS = "daydream:open-notifications";
 
@@ -443,7 +443,18 @@ function AccountMenu() {
   const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [news, setNews] = useState(false);
+  const [newsId, setNewsId] = useState<string | null>(null);
   const [active, setActive] = useState(0);
+  // "Read" on the new-update message opens the bulletin at that update
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      setOpen(false);
+      setNewsId(typeof (e as CustomEvent).detail === "string" ? (e as CustomEvent).detail : null);
+      setNews(true);
+    };
+    window.addEventListener(OPEN_WHATS_NEW, onOpen);
+    return () => window.removeEventListener(OPEN_WHATS_NEW, onOpen);
+  }, []);
   const { unreadIds, importantUnread } = useWhatsNew();
   const name = (s.settings.name.trim() || user?.displayName?.trim() || "").trim();
   const initial = name ? [...name][0].toUpperCase() : user?.email?.[0]?.toUpperCase() ?? "";
@@ -481,7 +492,7 @@ function AccountMenu() {
 
   const items: AccountItem[] = [
     ...phonePages,
-    { id: "news", groupStart: phone, label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => setNews(true) },
+    { id: "news", groupStart: phone, label: "What's new", icon: Megaphone, count: unreadIds.length, urgent: importantUnread, onSelect: () => (setNewsId(null), setNews(true)) },
     ...(installApp.offered ? [{ id: "install", label: INSTALL_LABEL, icon: Download, onSelect: () => void installApp.install() }] : []),
     { id: "settings", label: "Settings", icon: Settings, onSelect: () => nav("/settings") },
     { id: "logout", label: signingOut ? "Signing out..." : "Log out", icon: signingOut ? Loader2 : LogOut, disabled: signingOut, onSelect: () => void handleLogout() },
@@ -586,7 +597,7 @@ function AccountMenu() {
           ])}
         </div>
       </Popover>
-      <WhatsNewPopover anchor={ref} open={news} onClose={() => setNews(false)} />
+      <WhatsNewPopover anchor={ref} open={news} openId={newsId} onClose={() => setNews(false)} />
       {installApp.dialog}
     </>
   );

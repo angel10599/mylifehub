@@ -243,6 +243,25 @@ async function openTab({ context, emulate } = {}) {
     for (const type of ["mousePressed", "mouseReleased"]) await s("Input.dispatchMouseEvent", { type, x: rect.x, y: rect.y, button: "left", clickCount: 1 });
     return true;
   };
+  /**
+   * Waits until the list row holding `elExpr` has finished its entrance animation (it slides up
+   * 14 px as the list appears), using the Web Animations API: resolves when every animation on the
+   * row has finished, or after `ms`. Pressing a row that is still moving can put the press and the
+   * release on different spots, so the browser sends the click to the row instead of the checkbox.
+   */
+  tab.rowSettled = (elExpr, ms = 5000) => ev(`(async () => {
+    const t0 = performance.now();
+    const el = ${elExpr};
+    const row = el?.closest('li') ?? el;
+    if (!row) return { settled: false, why: 'no row' };
+    const running = () => row.getAnimations({ subtree: true }).filter((a) => a.playState !== 'finished' && a.effect?.getComputedTiming().iterations !== Infinity);
+    const anims = running();
+    const done = await Promise.race([
+      Promise.all(anims.map((a) => a.finished.catch(() => null))).then(() => true),
+      new Promise((r) => setTimeout(() => r(false), ${ms})),
+    ]);
+    return { settled: done && running().length === 0, animations: anims.length, waitedMs: Math.round(performance.now() - t0) };
+  })()`);
   tab.close = () => send("Target.closeTarget", { targetId });
   return tab;
 }
@@ -450,12 +469,15 @@ try {
   await app.waitFor(`!!${task2Box}`, 10000);
   await setOffline(app, true);
   await app.waitFor(bodyHas("You're offline"), 5000);
+  // Press only once the row has stopped moving, as a person would (see rowSettled).
+  const settled2 = await app.rowSettled(task2Box);
+  console.log(`  (PIA task 2's row before the press: ${J(settled2)})`);
   // The tick must have registered (the task leaves the list) before the app is closed.
   const before2 = await app.ev(`(() => { const b = ${task2Box}; if (!b) return { box: false, path: location.pathname }; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { box: true, path: location.pathname, hit: !!at && (at === b || b.contains(at)), at: at ? at.tagName + "." + String(at.className).slice(0, 60) : null }; })()`);
   const ticked2 = (await app.click(`css:[role=checkbox][aria-label=${J('Mark "PIA task 2" done')}]`)) && (await app.waitFor(`!${task2Box}`, 3000));
   if (!ticked2) await app.shot("p5-tick2-not-registered");
   const after2 = ticked2 ? null : await app.ev(`import('/src/data/store.ts').then((m) => (m.getState().tasks.find((t) => t.id === 'A-t2') ?? {}).completed).catch(() => 'n/a')`);
-  ok("ticked \"PIA task 2\" offline (the tick registered), then closed the app before reconnecting", ticked2, ticked2 ? "" : J({ before: before2, completedInApp: after2 }));
+  ok("ticked \"PIA task 2\" offline (the tick registered), then closed the app before reconnecting", ticked2, ticked2 ? "" : J({ before: before2, settled: settled2, completedInApp: after2 }));
   await sleep(2500);
   await app.close();
   await sleep(1000);

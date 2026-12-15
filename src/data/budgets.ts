@@ -4,7 +4,10 @@ import type { AppState, Settings } from "./types";
  * Per-month budgets. Each calendar month ("YYYY-MM") keeps its own budget in
  * `settings.monthlyBudgets`; `settings.monthlyBudget` mirrors the current month's value.
  *
- * - A new month starts with the previous month's budget (carried forward), and stays editable.
+ * - Each new month gets its own entry the first time the app runs in it (at opening, or at midnight
+ *   while it's open). It starts with no budget (0) unless the user turned on "Repeat my budget
+ *   every month" (`settings.budgetRepeat`), then it starts with the previous month's budget.
+ *   Either way it stays editable, and the entry is written once: later runs never change it.
  * - Changing one month never changes another month that already started.
  * - The first time this runs, every month that already has spending, bill payments or savings
  *   gets the single budget the user had then, so past months keep the budget they were tracked
@@ -44,16 +47,18 @@ export function cleanMonthlyBudgets(raw: unknown): Record<string, number> {
 }
 
 /**
- * The budget for a month: its own entry, else the closest earlier month's (carried forward).
+ * The budget for a month: its own entry. A month without one (a month that hasn't started yet)
+ * has no budget, unless the budget repeats every month: then the closest earlier month's.
  * Months before the first recorded month have no budget (0). Before per-month budgets exist
  * at all, the single `monthlyBudget` applies to every month.
  */
-export function budgetForMonth(settings: Pick<Settings, "monthlyBudget" | "monthlyBudgets">, monthKey: string): number {
+export function budgetForMonth(settings: Pick<Settings, "monthlyBudget" | "monthlyBudgets" | "budgetRepeat">, monthKey: string): number {
   const map = settings.monthlyBudgets;
   const keys = map ? Object.keys(map) : [];
   if (!map || keys.length === 0) return isBudgetValue(settings.monthlyBudget) ? settings.monthlyBudget : 0;
   const own = map[monthKey];
   if (isBudgetValue(own)) return own;
+  if (settings.budgetRepeat !== true) return 0;
   let best: string | null = null;
   for (const k of keys) if (k < monthKey && (best === null || k > best)) best = k;
   return best !== null && isBudgetValue(map[best]) ? map[best] : 0;
@@ -93,13 +98,14 @@ export function ensureMonthlyBudgets(
     let k = earliestActivityMonth(s, current);
     for (let i = 0; k <= current && i < MAX_FILL_MONTHS; i++, k = shiftMonthKey(k, 1)) map[k] = base;
   } else {
-    // Carry the latest budget forward through any months the app wasn't opened in.
+    // Each month since the latest recorded one (months the app wasn't opened in too) gets its own
+    // entry: the latest budget when it repeats every month, otherwise none (0) until one is set.
     let latest: string | null = null;
     for (const k of Object.keys(map)) if (k <= current && (latest === null || k > latest)) latest = k;
     if (latest === null) {
-      map[current] = base;
+      map[current] = settings.budgetRepeat === true ? base : 0;
     } else {
-      const value = map[latest];
+      const value = settings.budgetRepeat === true ? map[latest] : 0;
       let k = shiftMonthKey(latest, 1);
       for (let i = 0; k <= current && i < MAX_FILL_MONTHS; i++, k = shiftMonthKey(k, 1)) map[k] = value;
     }
@@ -115,11 +121,47 @@ export function ensureMonthlyBudgets(
 }
 
 /**
- * Sets one month's budget. Setting the current month also updates `monthlyBudget`, which the
- * following months carry forward.
+ * Sets one month's budget. Setting the current month also updates `monthlyBudget` (its mirror; a
+ * budget that repeats every month carries it into the following months).
  */
 export function withMonthBudget(settings: Settings, monthKey: string, value: number, today: string): Settings {
   const map = { ...cleanMonthlyBudgets(settings.monthlyBudgets), [monthKey]: value };
   const isCurrent = monthKey === monthKeyOf(today);
   return { ...settings, monthlyBudgets: map, monthlyBudget: isCurrent ? value : settings.monthlyBudget };
+}
+
+/** Whole cents, so ₱0.10 + ₱0.20 compares equal to ₱0.30. */
+const cents = (n: number) => Math.round(n * 100);
+
+/** What a month has used of its budget: expenses plus bill payments, as Money › Budget counts it. */
+export function monthSpending(s: Pick<AppState, "expenses" | "bills">, monthKey: string, skipExpenseId?: string): number {
+  const expenses = s.expenses.filter((e) => e.id !== skipExpenseId && e.date.slice(0, 7) === monthKey).reduce((a, e) => a + e.amount, 0);
+  const bills = s.bills.reduce((a, b) => a + (b.history ?? []).filter((h) => h.paidOn.slice(0, 7) === monthKey).reduce((x, h) => x + h.amount, 0), 0);
+  return expenses + bills;
+}
+
+export type ExpenseBudgetCheck =
+  | { ok: true }
+  | { ok: false; month: string; budget: number; spent: number; left: number };
+
+/**
+ * Whether an expense can be saved without taking its month over that month's budget.
+ * - No budget set for the month (0): always allowed.
+ * - Spending up to exactly the budget is allowed.
+ * - Editing an expense is always allowed when it doesn't add spending to its month (same month,
+ *   same or lower amount), so a mistake can be corrected even in a month already over budget.
+ * `spent` is the month's spending without this expense; `left` what remains of the budget (never below 0).
+ */
+export function checkExpenseBudget(
+  s: Pick<AppState, "settings" | "expenses" | "bills">,
+  next: { id: string; amount: number; date: string },
+): ExpenseBudgetCheck {
+  const month = next.date.slice(0, 7);
+  const budget = budgetForMonth(s.settings, month);
+  if (!(budget > 0)) return { ok: true };
+  const previous = s.expenses.find((e) => e.id === next.id);
+  if (previous && previous.date.slice(0, 7) === month && cents(next.amount) <= cents(previous.amount)) return { ok: true };
+  const spent = monthSpending(s, month, next.id);
+  if (cents(spent) + cents(next.amount) <= cents(budget)) return { ok: true };
+  return { ok: false, month, budget, spent, left: Math.max(0, budget - spent) };
 }

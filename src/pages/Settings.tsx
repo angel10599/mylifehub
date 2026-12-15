@@ -155,7 +155,7 @@ function General() {
             label={`Budget for ${monthLabel(todayISO())}`}
             hint={
               st.monthlyBudget > 0
-                ? "Next month starts with this amount. Past months keep their own; change them in Money › Spending & Budget."
+                ? "Past months keep their own; change them in Money › Budget."
                 : "Not set yet — enter a target anytime."
             }
             htmlFor="set-budget"
@@ -176,6 +176,12 @@ function General() {
                 Save
               </button>
             </form>
+            <SwitchRow
+              checked={st.budgetRepeat === true}
+              onChange={(v) => updateSettings({ budgetRepeat: v })}
+              label="Repeat my budget every month"
+              hint={st.budgetRepeat === true ? "Each new month starts with the latest budget." : "Each new month starts without a budget, so you can set a new one."}
+            />
           </Field>
           <Field label="Week starts on">
             <Segmented
@@ -529,6 +535,12 @@ function Notifications() {
           onChange={(v) => updateSettings({ budgetAlerts: v })}
           label="Monthly budget limit"
           hint="Gentle alerts when monthly spending reaches 80% or exceeds your budget"
+        />
+        <SwitchRow
+          checked={st.monthlyReport !== false}
+          onChange={(v) => updateSettings({ monthlyReport: v })}
+          label="Monthly money summary"
+          hint="At the start of each month: what you spent last month, how it compared with your budget, where most of it went, and what you saved"
         />
       </Card>
       <Card title="Timing & messages">

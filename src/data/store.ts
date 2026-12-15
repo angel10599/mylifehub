@@ -5,7 +5,7 @@ import { setCurrency, uid } from "../lib/format";
 import { defaultAnnouncements } from "./announcements";
 import { migrateReminderConfig, occBaseKey, type LegacyReminderInput, type SchedulableKind } from "./alarms";
 import { rolledBillDue } from "./billSchedule";
-import { ensureMonthlyBudgets, monthKeyOf, withMonthBudget } from "./budgets";
+import { checkExpenseBudget, ensureMonthlyBudgets, monthKeyOf, withMonthBudget } from "./budgets";
 import {
   createWorkspaceIfMissing,
   deleteUserFileTx,
@@ -179,10 +179,8 @@ function normalizeShape(parsed: Partial<AppState> | null | undefined, fallback: 
   merged.reminders = merged.reminders.map((r) =>
     r.reminder ? { ...r, reminder: migrateReminderConfig(r.reminder as LegacyReminderInput, merged.settings.alarms) } : r,
   );
-  merged.announcements =
-    Array.isArray(parsed.announcements) && parsed.announcements.length > 0
-      ? parsed.announcements
-      : defaultAnnouncements();
+  // Release notes always come from the app itself, never from what an older version saved here
+  merged.announcements = defaultAnnouncements();
   merged.announcementRead = merged.announcementRead ?? {};
   merged.settings.dashboard = migrateLayout(merged.settings.dashboard);
   merged.storedNotifs = (merged.storedNotifs ?? []).map((n) => ({ ...n, link: migrateLink(n.link) }));
@@ -2847,13 +2845,15 @@ export function wishExpenseDraft(w: { name: string; price: number; category: Wis
 }
 
 /**
- * Logs a purchased wishlist item as an expense and links the two. Needs a price above zero;
- * returns the new expense, or null if the item is missing or has no price.
+ * Logs a purchased wishlist item as an expense and links the two. Needs a price above zero and
+ * room in that month's budget; returns the new expense, or null if the item is missing, has no
+ * price, or the expense would go over the budget (nothing is saved then).
  */
 export function createExpenseForWish(wishId: string): Expense | null {
   const w = state.wishlist.find((x) => x.id === wishId);
   if (!w || !(w.price > 0)) return null;
   const expense: Expense = { id: uid("x_"), ...wishExpenseDraft(w) };
+  if (!checkExpenseBudget(state, expense).ok) return null;
   setState((s) => ({
     ...s,
     expenses: [expense, ...s.expenses],

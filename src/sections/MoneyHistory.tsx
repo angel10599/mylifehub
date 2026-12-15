@@ -1,4 +1,4 @@
-import { HandCoins, Minus, PiggyBank, Search, type LucideIcon } from "lucide-react";
+import { Download, HandCoins, Minus, PiggyBank, Search, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useEditor } from "../components/forms/EditorContext";
 import { EmptyState, IconBadge, Tag } from "../components/ui/Misc";
@@ -9,7 +9,29 @@ import { ALL_LABEL, DATE_RANGE_OPTIONS, monthOptions, withAll, withCounts } from
 import { useAppState } from "../data/store";
 import { addDays, addMonths, formatDate, todayISO, type ISODate } from "../lib/date";
 import { cx, money } from "../lib/format";
-import { DetailHead, KeyNumbers } from "./MoneyViews";
+import { CardHead, Cell, Strip } from "./MoneyParts";
+
+/** A spreadsheet cell: quoted, and text that a spreadsheet would run as a formula is kept as plain text. */
+function csvCell(v: string | number) {
+  if (typeof v === "number") return String(v);
+  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+/** Saves the given transactions as a CSV file (opens in Excel, Google Sheets, Numbers). */
+export function downloadActivityCsv(rows: Entry[]) {
+  const head = ["Date", "Type", "Name", "Category", "Details", "Amount"];
+  const lines = rows.map((e) => [e.date, KIND_LABEL[e.kind], e.title, e.catLabel, e.sub, e.amount].map(csvCell).join(","));
+  const blob = new Blob(["\ufeff" + [head.join(","), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `mylifehub-activity-${todayISO()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 type Kind = "expense" | "payment" | "saved" | "withdrawn";
 const KIND_LABEL: Record<Kind, string> = {
@@ -107,10 +129,11 @@ export function useActivityEntries(onOpenJar: (id: string) => void) {
 }
 
 /**
- * All activity: totals, then the paginated transaction table with search, type, date range and
- * category filters. The search is shared with the Money list's search box.
+ * Daily ledger: every money movement in one list. A numbers strip with the totals for what's shown,
+ * then one card with search and the type, date range and category filters, and the paginated table
+ * (a row opens that item).
  */
-export function AllActivity({ entries, query: q, onQuery: setQ }: { entries: Entry[]; query: string; onQuery: (q: string) => void }) {
+export function DailyLedger({ entries, query: q, onQuery: setQ }: { entries: Entry[]; query: string; onQuery: (q: string) => void }) {
   const today = todayISO();
   const [kind, setKind] = useState<Kind | "all">("all");
   const [dateRange, setDateRange] = useState<string>("all");
@@ -160,136 +183,165 @@ export function AllActivity({ entries, query: q, onQuery: setQ }: { entries: Ent
   const rangeCount = (r: string) => entries.filter((e) => inKind(e, kind) && inCat(e, cat) && inRange(e, r) && inSearch(e)).length;
   const catCount = (c: string) => entries.filter((e) => inKind(e, kind) && inCat(e, c) && inRange(e, dateRange) && inSearch(e)).length;
 
-  const out = shown.filter((e) => e.kind === "expense" || e.kind === "payment").reduce((a, e) => a - e.amount, 0);
-  const saved = shown.filter((e) => e.kind === "saved").reduce((a, e) => a + e.amount, 0);
-  const withdrawn = shown.filter((e) => e.kind === "withdrawn").reduce((a, e) => a - e.amount, 0);
+  // Totals for exactly the rows the filters show, so the strip and the table always agree
+  const spentRows = shown.filter((e) => e.kind === "expense" || e.kind === "payment");
+  const savedRows = shown.filter((e) => e.kind === "saved");
+  const withdrawnRows = shown.filter((e) => e.kind === "withdrawn");
+  const out = spentRows.reduce((a, e) => a - e.amount, 0);
+  const saved = savedRows.reduce((a, e) => a + e.amount, 0);
+  const withdrawn = withdrawnRows.reduce((a, e) => a - e.amount, 0);
+  const filtered = q.trim() !== "" || kind !== "all" || dateRange !== "all" || cat !== "all";
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}${filtered ? " shown" : ""}`;
+
+  if (entries.length === 0)
+    return (
+      <section className="money-tab" aria-label="Daily ledger">
+        <div className="money-card glass-soft">
+          <EmptyState
+            art="bag"
+            title="Nothing in your ledger yet"
+            body="Expenses you log, bills you pay and money you put into or take out of savings jars are all listed here, newest first. Start with Log expense at the top of the page."
+          />
+        </div>
+      </section>
+    );
 
   return (
-    <>
-      <DetailHead type="History" name="All activity" />
-      <KeyNumbers
-        items={[
-          { label: "Spent & paid", value: money(out, { decimals: false }) },
-          { label: "Saved", value: money(saved, { decimals: false }) },
-          { label: "Withdrawals", value: money(withdrawn, { decimals: false }) },
-        ]}
-      />
+    <section className="money-tab" aria-label="Daily ledger">
+      <Strip cells={3} label={filtered ? "Totals for the transactions shown" : "Totals for all transactions"}>
+        <Cell label="Spent" value={money(out, { decimals: false })} valueClass="money-headline is-accent" hint={count(spentRows.length, "expense or bill", "expenses and bills")} />
+        <Cell label="Put into jars" value={money(saved, { decimals: false })} hint={count(savedRows.length, "addition", "additions")} />
+        <Cell label="Taken out of jars" value={money(withdrawn, { decimals: false })} hint={count(withdrawnRows.length, "withdrawal", "withdrawals")} />
+      </Strip>
 
-      {/* Single unified filter row: Search, Type dropdown, Date range, Category */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[190px] flex-1">
-          <Search size={18} className="text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2" aria-hidden="true" />
-          <input
-            type="search"
-            className="input !py-1 !pl-10 text-sm"
-            placeholder="Search transactions"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            aria-label="Search transactions"
-          />
-        </div>
-        <div className="filter-select">
-          <Select<Kind | "all">
-            compact
-            value={kind}
-            onChange={setKind}
-            ariaLabel="Transaction type"
-            options={withCounts(
-              withAll(
-                ALL_LABEL.types,
-                (Object.keys(KIND_LABEL) as Kind[]).map((k) => ({ value: k, label: KIND_LABEL[k], color: KIND_COLOR[k] })),
-              ),
-              typeCount,
-            )}
-          />
-        </div>
-        <div className="filter-select">
-          <Select compact value={dateRange} onChange={setDateRange} ariaLabel="Date range" options={withCounts([...DATE_RANGE_OPTIONS, ...monthOptions(months)], rangeCount)} />
-        </div>
-        <div className="filter-select">
-          <Select compact value={cat} onChange={setCat} ariaLabel="Category" options={withCounts(categoryOptions, catCount)} />
-        </div>
-      </div>
-
-      {shown.length === 0 ? (
-        <EmptyState
-          art="bag"
-          compact
-          title={qq && !entries.some(inSearch) ? `No matches for “${q.trim()}”` : "No transactions match"}
-          body="Try adjusting your search term, date range, category, or transaction type."
-          action={
-            (q || kind !== "all" || dateRange !== "all" || cat !== "all") && (
-              <button
-                type="button"
-                className="btn btn-tint"
-                onClick={() => {
-                  setQ("");
-                  setKind("all");
-                  setDateRange("all");
-                  setCat("all");
-                }}
-              >
-                Clear filters
-              </button>
-            )
+      <section className="money-card glass-soft" aria-labelledby="money-ledger-title">
+        <CardHead
+          id="money-ledger-title"
+          title="Transactions"
+          desc="Every expense, bill payment and savings movement, newest first. Select one to see or change it."
+          aside={
+            <button type="button" className="btn btn-sm shrink-0" onClick={() => downloadActivityCsv(shown)} disabled={shown.length === 0} title="Saves the transactions shown below as a spreadsheet file">
+              <Download size={15} aria-hidden="true" /> Download CSV
+            </button>
           }
         />
-      ) : (
-        <>
-          <div className="overflow-x-auto">
-            <table className="money-table w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-[var(--line)] text-caption font-semibold text-soft">
-                  <th className="px-3 py-2.5">Transaction</th>
-                  <th className="px-3 py-2.5">Category / Type</th>
-                  <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[color-mix(in_srgb,var(--line)_60%,transparent)]">
-                {paged.map((e) => (
-                  <tr
-                    key={e.id}
-                    className="group cursor-pointer transition-colors hover:bg-[color-mix(in_srgb,var(--c-glass)_45%,transparent)]"
-                    onClick={e.open}
-                  >
-                    <td className="px-3 py-3 align-middle">
-                      <div className="flex items-center gap-3">
-                        <IconBadge icon={e.icon ?? PiggyBank} color={e.color} size={34} />
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            className="block max-w-full truncate text-left text-body font-medium group-hover:text-primary"
-                            onClick={(ev) => (ev.stopPropagation(), e.open())}
-                          >
-                            {e.title}
-                          </button>
-                          <p className="text-soft truncate text-caption">{e.sub}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 align-middle">
-                      <div className="flex flex-wrap gap-1.5">
-                        <Tag color={KIND_COLOR[e.kind]}>{KIND_LABEL[e.kind]}</Tag>
-                        <Tag color={e.color}>{e.catLabel}</Tag>
-                      </div>
-                    </td>
-                    <td className="text-soft px-3 py-3 align-middle text-small whitespace-nowrap">
-                      {formatDate(e.date, { weekday: "short", month: "short", day: "numeric" })}
-                      {e.date === today ? " · Today" : ""}
-                    </td>
-                    <td className={cx("money-tamt num px-3 py-3 text-right align-middle text-body whitespace-nowrap", e.amount >= 0 ? "is-pos" : "is-neg")}>
-                      {e.amount >= 0 ? "+" : "−"}
-                      {money(Math.abs(e.amount), { decimals: !Number.isInteger(e.amount) })}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+        {/* Single unified filter row: Search, Type dropdown, Date range, Category */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[190px] flex-1">
+            <Search size={18} className="text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="search"
+              className="input !py-1 !pl-10 text-sm"
+              placeholder="Search transactions"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Search transactions"
+            />
           </div>
-          <Pagination page={page} total={shown.length} onPageChange={setPage} />
-        </>
-      )}
-    </>
+          <div className="filter-select">
+            <Select<Kind | "all">
+              compact
+              value={kind}
+              onChange={setKind}
+              ariaLabel="Transaction type"
+              options={withCounts(
+                withAll(
+                  ALL_LABEL.types,
+                  (Object.keys(KIND_LABEL) as Kind[]).map((k) => ({ value: k, label: KIND_LABEL[k], color: KIND_COLOR[k] })),
+                ),
+                typeCount,
+              )}
+            />
+          </div>
+          <div className="filter-select">
+            <Select compact value={dateRange} onChange={setDateRange} ariaLabel="Date range" options={withCounts([...DATE_RANGE_OPTIONS, ...monthOptions(months)], rangeCount)} />
+          </div>
+          <div className="filter-select">
+            <Select compact value={cat} onChange={setCat} ariaLabel="Category" options={withCounts(categoryOptions, catCount)} />
+          </div>
+        </div>
+
+        {shown.length === 0 ? (
+          <EmptyState
+            art="bag"
+            compact
+            title={qq && !entries.some(inSearch) ? `No matches for “${q.trim()}”` : "No transactions match"}
+            body="Try adjusting your search term, date range, category, or transaction type."
+            action={
+              (q || kind !== "all" || dateRange !== "all" || cat !== "all") && (
+                <button
+                  type="button"
+                  className="btn btn-tint"
+                  onClick={() => {
+                    setQ("");
+                    setKind("all");
+                    setDateRange("all");
+                    setCat("all");
+                  }}
+                >
+                  Clear filters
+                </button>
+              )
+            }
+          />
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="money-table w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-[var(--line)] text-caption font-semibold text-soft">
+                    <th className="px-3 py-2.5">Transaction</th>
+                    <th className="px-3 py-2.5">Category / Type</th>
+                    <th className="px-3 py-2.5">Date</th>
+                    <th className="px-3 py-2.5 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[color-mix(in_srgb,var(--line)_60%,transparent)]">
+                  {paged.map((e) => (
+                    <tr
+                      key={e.id}
+                      className="group cursor-pointer transition-colors hover:bg-[color-mix(in_srgb,var(--c-glass)_45%,transparent)]"
+                      onClick={e.open}
+                    >
+                      <td className="px-3 py-3 align-middle">
+                        <div className="flex items-center gap-3">
+                          <IconBadge icon={e.icon ?? PiggyBank} color={e.color} size={34} />
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              className="block max-w-full truncate text-left text-body font-medium group-hover:text-primary"
+                              onClick={(ev) => (ev.stopPropagation(), e.open())}
+                            >
+                              {e.title}
+                            </button>
+                            <p className="text-soft truncate text-caption">{e.sub}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 align-middle">
+                        <div className="flex flex-wrap gap-1.5">
+                          <Tag color={KIND_COLOR[e.kind]}>{KIND_LABEL[e.kind]}</Tag>
+                          <Tag color={e.color}>{e.catLabel}</Tag>
+                        </div>
+                      </td>
+                      <td className="text-soft px-3 py-3 align-middle text-small whitespace-nowrap">
+                        {formatDate(e.date, { weekday: "short", month: "short", day: "numeric" })}
+                        {e.date === today ? " · Today" : ""}
+                      </td>
+                      <td className={cx("money-tamt num px-3 py-3 text-right align-middle text-body whitespace-nowrap", e.amount >= 0 ? "is-pos" : "is-neg")}>
+                        {e.amount >= 0 ? "+" : "−"}
+                        {money(Math.abs(e.amount), { decimals: !Number.isInteger(e.amount) })}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={page} total={shown.length} onPageChange={setPage} />
+          </>
+        )}
+      </section>
+    </section>
   );
 }
