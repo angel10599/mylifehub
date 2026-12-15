@@ -114,7 +114,7 @@ export function GoalProgressModal({ g, open, onClose }: { g: Goal; open: boolean
                     })
                   }
                 />
-                <span className="min-w-0 flex-1 break-words text-body">
+                <span className="min-w-0 flex-1 wrap-anywhere text-body">
                   {/* inline, so the strike-through follows the words rather than the whole row */}
                   <span className={cx(done && "done-text")}>{ms.title}</span>
                 </span>

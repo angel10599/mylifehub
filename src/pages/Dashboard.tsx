@@ -362,7 +362,7 @@ export function Greeting(props?: { getNow?: () => Date }) {
               >
                 <Clock size={14} className={cx("flex-none", night ? "text-white/85" : "text-primary")} />
                 <span className={cx("flex-none", night ? "text-white/75" : "text-soft")}>Next up:</span>
-                <span className="min-w-0 flex-1 break-words font-semibold">{nextEvent ? nextEvent.title : topTask.title}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{nextEvent ? nextEvent.title : topTask.title}</span>
                 {nextEvent?.startTime && <span className={cx("num flex-none text-xs", night ? "text-white/80" : "text-soft")}>· {formatTime(nextEvent.startTime)}</span>}
                 <ArrowRight size={13} className="flex-none opacity-60 transition-transform duration-[var(--t-fast)] group-hover:translate-x-0.5 group-hover:opacity-100" />
               </button>
@@ -484,7 +484,7 @@ function TodayTasks() {
                   />
                 </div>
                 <button className="min-w-0 flex-1 text-left transition-transform duration-[var(--t-fast)] group-hover:translate-x-0.5" onClick={() => edit("task", { item: t })}>
-                  <span className={cx("block break-words text-body leading-snug font-medium", t.completed && "done-text")}>{t.title}</span>
+                  <span className={cx("block wrap-anywhere text-body leading-snug font-medium", t.completed && "done-text")}>{t.title}</span>
                   <span className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-caption">
                     {overdue && <span className="font-semibold text-danger-ink">Overdue · {formatDate(t.dueDate!)} ·</span>}
                     {t.dueTime ? `${formatTime(t.dueTime)} · ` : ""}
@@ -500,7 +500,7 @@ function TodayTasks() {
 
       {tasks.length > 5 && (
         <div className="mt-auto pt-2">
-          <Link to="/tasks?tab=all" className="text-soft inline-block px-1 text-small font-medium hover:underline">
+          <Link to="/tasks?tab=all" className="text-soft -my-1 inline-block px-1 py-1 text-small font-medium hover:underline">
             +{tasks.length - 5} more tasks
           </Link>
         </div>
@@ -560,7 +560,7 @@ function MoneyCard() {
       <div className="mt-4 flex flex-1 flex-col border-t border-[var(--line)] pt-3">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <p className="text-body-sm font-semibold">Upcoming bills</p>
-          <Link to="/tasks?type=tasks&tab=all" className="text-soft text-caption hover:underline">
+          <Link to="/tasks?type=tasks&tab=all" className="text-soft -my-1 py-1 text-caption hover:underline">
             {money(f.upcomingTotal, { decimals: false })} due in 30 days
           </Link>
         </div>
@@ -581,7 +581,7 @@ function MoneyCard() {
                 >
                   <IconBadge icon={m.icon} color={m.color} size={30} />
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => edit("bill", { item: b })}>
-                    <span className="block break-words text-body-sm leading-snug font-medium">{b.name}</span>
+                    <span className="block wrap-anywhere text-body-sm leading-snug font-medium">{b.name}</span>
                     <span className="num text-soft block text-caption">{money(b.amount)}</span>
                   </button>
                   <Countdown date={b.dueDate} today={today} />
@@ -637,7 +637,7 @@ function SavingsJars() {
                     <Jar value={pct} color={g.color} size={76} label={`${g.name}: ${Math.round(pct)}% saved`} />
                   </div>
                   <div className="min-w-0 flex-1 sm:flex-initial">
-                    <p className="line-clamp-2 break-words text-body-sm leading-snug font-semibold">{g.name}</p>
+                    <p className="line-clamp-2 wrap-anywhere text-body-sm leading-snug font-semibold">{g.name}</p>
                     <p className="num text-soft text-caption">
                       {Math.round(pct)}% · {money(Math.max(0, g.target - savedAmount(g)), { decimals: false })} left
                     </p>
@@ -780,8 +780,8 @@ function WeekPreview() {
                 >
                   <IconBadge icon={it.icon} color={it.color} size={28} className="transition-transform duration-[var(--t-fast)] group-hover:scale-105" />
                   <span className="min-w-0 flex-1">
-                    <span className="block break-words text-body-sm leading-snug font-medium">{it.title}</span>
-                    <span className="text-soft block break-words text-caption">{[it.time && formatTime(it.time), it.detail, it.label].filter(Boolean).join(" · ")}</span>
+                    <span className="block wrap-anywhere text-body-sm leading-snug font-medium">{it.title}</span>
+                    <span className="text-soft block wrap-anywhere text-caption">{[it.time && formatTime(it.time), it.detail, it.label].filter(Boolean).join(" · ")}</span>
                   </span>
                   {it.kind === "bill" && <Countdown date={it.date} today={today} />}
                 </button>
@@ -829,7 +829,7 @@ function GoalsPreview() {
                   <Link to={`/plans/goals/${g.id}`} className="home-subtile group flex h-full flex-col gap-2.5 p-3.5">
                     <div className="flex items-start gap-2.5">
                       <IconBadge icon={m.icon} color={m.color} size={30} className="transition-transform duration-[var(--t-fast)] group-hover:scale-105" />
-                      <p className="min-w-0 flex-1 break-words text-body leading-snug font-semibold">{g.title}</p>
+                      <p className="min-w-0 flex-1 wrap-anywhere text-body leading-snug font-semibold">{g.title}</p>
                       <span className="num flex-none text-body-sm font-semibold">{p}%</span>
                     </div>
                     {g.milestones.length > 0 ? (
@@ -856,7 +856,7 @@ function GoalsPreview() {
                       <ProgressBar value={p} color={m.color} thin label={`${g.title} progress`} />
                     )}
                     <div className="flex items-center justify-between gap-2 text-caption">
-                      <span className={cx("min-w-0 flex-1 break-words leading-snug", overdue ? "font-semibold text-danger-ink" : "text-soft")}>
+                      <span className={cx("min-w-0 flex-1 wrap-anywhere leading-snug", overdue ? "font-semibold text-danger-ink" : "text-soft")}>
                         {next
                           ? `Next: ${next.title}`
                           : g.targetDate
@@ -876,7 +876,7 @@ function GoalsPreview() {
           </ul>
           {activeGoals.length > 4 && (
             <div className="mt-2.5 pt-1">
-              <Link to="/plans?tab=goals" className="text-soft inline-block text-small font-medium hover:underline">
+              <Link to="/plans?tab=goals" className="text-soft -my-1 inline-block py-1 text-small font-medium hover:underline">
                 +{activeGoals.length - 4} more goals
               </Link>
             </div>
@@ -935,7 +935,7 @@ function WishlistPreview() {
                   )}
                 </div>
                 <div className="flex flex-1 flex-col p-3">
-                  <p className="line-clamp-2 break-words text-body-sm leading-snug font-semibold">{w.name}</p>
+                  <p className="line-clamp-2 wrap-anywhere text-body-sm leading-snug font-semibold">{w.name}</p>
                   <div className="mt-1.5 flex items-center justify-between gap-1">
                     <span className="num font-semibold">{money(w.price, { decimals: false })}</span>
                     <Tag color={PRIORITY[w.priority].color}>{PRIORITY[w.priority].label}</Tag>

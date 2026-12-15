@@ -130,9 +130,9 @@ function General() {
         : "Not specified";
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Card title="General" description="The basics MyLifeHub uses across every page.">
-        <div className="grid gap-5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <Field label="Your name" hint="Used in the greeting on Home." htmlFor="set-name">
             <form
               className="flex gap-2"
@@ -199,7 +199,7 @@ function General() {
 
       {user && (
         <Card title="Personalization & goals" description="Your planning focus, income context, and financial tracking preferences.">
-          <div className="glass-soft grid gap-3.5 !rounded-[var(--r-md)] p-4 sm:grid-cols-2">
+          <div className="glass-soft grid grid-cols-1 gap-3.5 !rounded-[var(--r-md)] p-4 sm:grid-cols-2">
             <div>
               <p className="text-soft text-xs">Main focus</p>
               <p className="mt-0.5 text-sm font-semibold">{reasonLabel(onboarding?.primaryGoal ?? null)}</p>
@@ -315,9 +315,9 @@ function Layout() {
     save(o, hidden);
   };
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Card title="Home widgets" description="Choose what appears on Home and in what order. You can also drag widgets with Arrange on the Home page.">
-        <ul className="grid gap-1.5">
+        <ul className="grid grid-cols-1 gap-1.5">
           {order.map((w, i) => {
             const off = hidden.includes(w);
             return (
@@ -387,7 +387,7 @@ function Notifications() {
   };
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Card title="Task alarms & sounds" description="Timed tasks ring a persistent alarm at their scheduled time, with optional advance alarms before it, sounds and snooze.">
         <SwitchRow
           checked={al.enabled}
@@ -402,13 +402,13 @@ function Notifications() {
           hint="Gentle synthesized chimes subject to browser audio permissions."
         />
 
-        <div className="mt-3 grid gap-4 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-4 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
           <Field label="Default alarm tone">
             <div className="flex items-center gap-2">
               <Select<AlarmTone>
                 value={al.defaultTone}
                 onChange={(v) => updateAlarmSettings({ defaultTone: v })}
-                className="flex-1"
+                className="min-w-0 flex-1"
                 ariaLabel="Default alarm tone"
                 options={ALARM_TONES.map((t) => ({ value: t.id, label: t.label, hint: t.hint }))}
               />
@@ -637,7 +637,7 @@ function Data() {
   const barColor = pct >= 95 ? "var(--c-danger)" : pct >= 80 ? "#e59a3a" : "var(--c-primary)";
 
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-1 gap-5">
       <Card
         title="Cloud storage"
         description="Each account has its own 5 MiB cloud image storage allowance. It covers images uploaded in Savings, Wishlist, and Goals."
@@ -722,7 +722,7 @@ function Data() {
             0 MiB of your 5 MiB used. No uploaded images yet — pictures added in Savings, Wishlist, or Goals will appear here so you can manage your space anytime.
           </p>
         ) : (
-          <ul className="grid gap-2">
+          <ul className="grid grid-cols-1 gap-2">
             {fileList.map((file) => {
               const isLinked = linkedRefs.has(toFileRef(file.id));
               return (
@@ -832,7 +832,7 @@ function Data() {
             </button>
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="glass-soft !rounded-[var(--r-md)] p-4">
             <p className="font-medium">Back up</p>
             <p className="text-soft mb-3 text-sm">Download a copy you can keep or move to another browser.</p>
@@ -895,7 +895,7 @@ function Data() {
             />
           </div>
         </div>
-        <div className="mt-5 grid gap-2 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
+        <div className="mt-5 grid grid-cols-1 gap-2 border-t border-[var(--line)] pt-4 sm:grid-cols-2">
           <button
             className="btn"
             disabled={busyAction}

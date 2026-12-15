@@ -191,6 +191,16 @@ select,
 button {
   font: inherit;
 }
+/* iPhones and iPads zoom the whole page in when a text field with text under 16 px is tapped.
+   On touch screens text fields are at least 16 px, so tapping one keeps the page as it is.
+   Outside a layer, like the rule above, so it applies after it. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
 /* In the base layer, so the colours of .btn-primary, .btn-danger, .btn-tint and text-* classes
    (all layered) win over it. Outside a layer it beat every one of them. */
 @layer base {
@@ -914,6 +924,17 @@ img {
   }
   .range:active::-webkit-slider-thumb {
     transform: scale(1.2);
+  }
+  /* On touch screens the handle is at least 24 px, an easy target for a finger */
+  @media (pointer: coarse) {
+    .range::-webkit-slider-thumb {
+      width: 24px;
+      height: 24px;
+    }
+    .range::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+    }
   }
 
   /* Toggle switch */
@@ -2462,6 +2483,9 @@ img {
   color: inherit;
   text-align: left;
   border-radius: var(--r-xs);
+  /* a taller tap area (at least 24 px) without moving anything around it */
+  padding-block: 2px;
+  margin-block: -2px;
 }
 .plan-title-link:hover {
   text-decoration: underline;

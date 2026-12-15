@@ -371,7 +371,7 @@ export function ExpandableText({
 
   return (
     <div className="min-w-0">
-      <p id={id} ref={ref} className={cx("break-words whitespace-pre-line", !expanded && CLAMP_CLS[lines], className)}>
+      <p id={id} ref={ref} className={cx("wrap-anywhere whitespace-pre-line", !expanded && CLAMP_CLS[lines], className)}>
         {expanded ? text : preview}
       </p>
       {showToggle && (

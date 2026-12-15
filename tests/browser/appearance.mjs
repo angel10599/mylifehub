@@ -298,12 +298,21 @@ try {
   ok("signed in to the emulator account and reached Home", await waitFor(`location.pathname === '/' && !!document.querySelector('main#main') && !document.querySelector('.app-splash')`, 45000));
   await continueToPage("/", ev);
   await ev(`(${inkHelpers.toString()})()`);
-  // Close any reminder that came due before the test started (Dismiss), so nothing covers the page
+  // Close any reminder or alarm window that came due before the test started, with its own button
+  // (Dismiss…, or Stop Alarm), so nothing covers the page. Alarms stay on: at some times of day a
+  // seeded task's alarm or advance alarm is already showing (e.g. 9-10 PM, for a task due at 10 PM).
+  // The app's own test alarm (as Settings › Test active alarm opens it) is opened first, so this
+  // path runs on every run, not only at those times.
+  await ev(`(window.dispatchEvent(new CustomEvent("daydream:test-alarm", { detail: { mode: "active" } })), true)`);
+  const testAlarmShown = await waitFor(`!!document.querySelector('[role=dialog][aria-labelledby=alarm-modal-title]')`, 5000);
+  let closedWindows = 0;
   for (let i = 0; i < 6; i++) {
-    const closed = await ev(`(() => { const d = [...document.querySelectorAll('[role=dialog], [role=alertdialog]')].find((x) => /Missed reminder|Reminder/.test(x.innerText)); const b = d && [...d.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith('Dismiss')); b?.click(); return !!b; })()`);
+    const closed = await ev(`(() => { const d = [...document.querySelectorAll('[role=dialog], [role=alertdialog]')].find((x) => /Missed reminder|Reminder|alarm/i.test(x.innerText)); const b = d && [...d.querySelectorAll('button')].find((x) => /^(Dismiss|Stop Alarm)/.test(x.textContent.trim())); b?.click(); return !!b; })()`);
     if (!closed) break;
+    closedWindows++;
     await sleep(700);
   }
+  ok("an alarm window open at sign-in closes with its own button (the app's test alarm, and any that came due)", testAlarmShown && closedWindows >= 1, `closed ${closedWindows}`);
   ok("nothing covers the page (no dialog open)", await waitFor(`!document.querySelector('[role=dialog], [role=alertdialog]')`, 5000));
   await ev(`import('/src/data/store.ts').then((m) => { m.setState((s) => ({ ...s, settings: { ...s.settings, motion: "lively" } })); return true; })`);
 

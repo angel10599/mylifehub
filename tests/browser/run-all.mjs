@@ -19,6 +19,8 @@ const suites = [
   ["Browser: installable app (PWA), service worker, offline, install steps", "tests/browser/pwa.mjs"],
   ["Browser: data safety, ticks kept when the tab closes right away (offline and online)", "tests/browser/data-safety.mjs"],
   ["Browser: live updates between Chrome and Edge, both directions, offline tick kept, nothing doubled", "tests/browser/live-sync.mjs"],
+  ["Browser: a new month while the app is open (31 Dec to 1 Jan), with and without a repeating budget", "tests/browser/month-change.mjs"],
+  ["Browser: phone, tablet, laptop and desktop sizes, nothing off-screen, covered or zooming, forms fit", "tests/browser/responsive.mjs"],
 ];
 const results = [];
 for (const [name, file] of suites) {
