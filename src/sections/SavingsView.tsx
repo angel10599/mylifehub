@@ -1,33 +1,65 @@
-import { BadgeCheck, HandCoins, History, Minus, Pencil, Plus, RotateCcw, Trash, Trophy } from "lucide-react";
+import {
+  BadgeCheck,
+  Check,
+  History,
+  Minus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEditor } from "../components/forms/EditorContext";
-import { Sparkle } from "../components/illustrations/Shapes";
 import { useConfirm, useToast } from "../components/ui/Feedback";
 import { EmptyState, SoftImage, Tag } from "../components/ui/Misc";
 import { Modal } from "../components/ui/Overlay";
 import { Pagination, usePagination } from "../components/ui/Pagination";
-import { Jar, MiniColumns } from "../components/ui/Progress";
+import { Jar } from "../components/ui/Progress";
 import { ACTION_LABEL } from "../data/options";
-import { financeSummary, savingsProgress } from "../data/selectors";
-import { patch, removeContribution, savedAmount, useAppState } from "../data/store";
+import { savingsProgress } from "../data/selectors";
+import {
+  patch,
+  removeContribution,
+  savedAmount,
+  useAppState,
+} from "../data/store";
 import type { SavingsGoal } from "../data/types";
-import { compareDeadlines, daysUntil, formatDate, formatFull, fromISO, todayISO } from "../lib/date";
+import {
+  compareDeadlines,
+  daysUntil,
+  formatDate,
+  formatFull,
+  todayISO,
+} from "../lib/date";
 import { cx, money } from "../lib/format";
-import { PlanCard } from "./PlanParts";
 
 /**
  * A jar's history: every contribution and correction, with the jar's own actions underneath —
  * Edit (where Delete lives), Take out or correct, and Mark as achieved / Reopen.
  */
-export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open: boolean; onClose: () => void }) {
+export function HistoryModal({
+  goal,
+  open,
+  onClose,
+}: {
+  goal?: SavingsGoal;
+  open: boolean;
+  onClose: () => void;
+}) {
   const confirm = useConfirm();
   const toast = useToast();
   const edit = useEditor();
   const s = useAppState();
   const live = s.savings.find((g) => g.id === goal?.id) ?? goal;
-  const entries = useMemo(() => [...(live?.history ?? [])].sort((a, b) => b.date.localeCompare(a.date)), [live?.history]);
-  const totalSaved = savedAmount(live ?? ({ history: [] } as unknown as SavingsGoal));
+  const entries = useMemo(
+    () =>
+      [...(live?.history ?? [])].sort((a, b) => b.date.localeCompare(a.date)),
+    [live?.history],
+  );
+  const totalSaved = savedAmount(
+    live ?? ({ history: [] } as unknown as SavingsGoal),
+  );
   const rowsWithBalance = useMemo(() => {
     let run = totalSaved;
     return entries.map((e) => {
@@ -36,7 +68,11 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
       return { e, after };
     });
   }, [entries, totalSaved]);
-  const { page, setPage, paged: pagedRows } = usePagination(rowsWithBalance, live?.id ?? "none");
+  const {
+    page,
+    setPage,
+    paged: pagedRows,
+  } = usePagination(rowsWithBalance, live?.id ?? "none");
 
   return (
     <Modal
@@ -64,7 +100,9 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
               className="btn"
               onClick={() => {
                 onClose();
-                edit("contribution", { defaults: { goalId: live.id, mode: "take" } });
+                edit("contribution", {
+                  defaults: { goalId: live.id, mode: "take" },
+                });
               }}
             >
               <Minus size={15} aria-hidden="true" /> Take out or correct
@@ -74,10 +112,20 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
               className={cx("btn", !live.achieved && "btn-primary")}
               onClick={() => {
                 patch("savings", live.id, { achieved: !live.achieved });
-                toast({ title: live.achieved ? "Goal reopened" : `${live.name} achieved!`, tone: live.achieved ? "info" : "celebrate" });
+                toast({
+                  title: live.achieved
+                    ? "Goal reopened"
+                    : `${live.name} achieved!`,
+                  tone: live.achieved ? "info" : "celebrate",
+                });
               }}
             >
-              {live.achieved ? <RotateCcw size={15} aria-hidden="true" /> : <BadgeCheck size={15} aria-hidden="true" />} {live.achieved ? "Reopen goal" : "Mark as achieved"}
+              {live.achieved ? (
+                <RotateCcw size={15} aria-hidden="true" />
+              ) : (
+                <BadgeCheck size={15} aria-hidden="true" />
+              )}{" "}
+              {live.achieved ? "Reopen goal" : "Mark as achieved"}
             </button>
           </>
         )
@@ -89,17 +137,35 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
         <>
           <ul className="grid gap-1">
             {pagedRows.map(({ e, after }) => (
-              <li key={e.id} className="list-row group flex items-center gap-3 rounded-[var(--r-sm)] px-2 py-2">
-                <span className={cx("grid size-8 flex-none place-items-center rounded-full", e.amount >= 0 ? "bg-[color-mix(in_srgb,var(--c-success)_18%,transparent)] text-success-ink" : "bg-[color-mix(in_srgb,var(--c-danger)_16%,transparent)] text-danger-ink")}>
+              <li
+                key={e.id}
+                className="list-row group flex items-center gap-3 rounded-[var(--r-sm)] px-2 py-2"
+              >
+                <span
+                  className={cx(
+                    "grid size-8 flex-none place-items-center rounded-full",
+                    e.amount >= 0
+                      ? "bg-[color-mix(in_srgb,var(--c-success)_18%,transparent)] text-success-ink"
+                      : "bg-[color-mix(in_srgb,var(--c-danger)_16%,transparent)] text-danger-ink",
+                  )}
+                >
                   {e.amount >= 0 ? <Plus size={15} /> : <Minus size={15} />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-body-sm font-medium">{e.note || (e.amount >= 0 ? "Added" : "Taken out")}</span>
+                  <span className="block text-body-sm font-medium">
+                    {e.note || (e.amount >= 0 ? "Added" : "Taken out")}
+                  </span>
                   <span className="text-soft block text-caption">
-                    {formatFull(e.date)} · balance {money(after, { decimals: false })}
+                    {formatFull(e.date)} · balance{" "}
+                    {money(after, { decimals: false })}
                   </span>
                 </span>
-                <span className={cx("num font-semibold", e.amount >= 0 && "text-success-ink")}>
+                <span
+                  className={cx(
+                    "num font-semibold",
+                    e.amount >= 0 && "text-success-ink",
+                  )}
+                >
                   {e.amount >= 0 ? "+" : "−"}
                   {money(Math.abs(e.amount))}
                 </span>
@@ -108,7 +174,14 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
                   className="btn btn-ghost btn-icon btn-sm opacity-50 group-hover:opacity-100"
                   aria-label="Remove this entry"
                   onClick={async () => {
-                    if (live && (await confirm({ title: "Are you sure you want to remove this entry?", body: `${money(Math.abs(e.amount))} on ${formatFull(e.date)} will be taken out of the history and the total.`, confirmLabel: "Remove Entry" }))) {
+                    if (
+                      live &&
+                      (await confirm({
+                        title: "Are you sure you want to remove this entry?",
+                        body: `${money(Math.abs(e.amount))} on ${formatFull(e.date)} will be taken out of the history and the total.`,
+                        confirmLabel: "Remove Entry",
+                      }))
+                    ) {
                       removeContribution(live.id, e.id);
                       toast({ title: "Entry removed", tone: "info" });
                     }
@@ -119,81 +192,144 @@ export function HistoryModal({ goal, open, onClose }: { goal?: SavingsGoal; open
               </li>
             ))}
           </ul>
-          <Pagination page={page} total={entries.length} onPageChange={setPage} />
+          <Pagination
+            page={page}
+            total={entries.length}
+            onPageChange={setPage}
+          />
         </>
       )}
     </Modal>
   );
 }
 
-/** A savings jar on the Plans page: the jar (it fills as you save), name, saved of target, pace, then Add savings. Clicking the card opens its history and actions. */
-export function SavingsGoalCard({ g, focused, onHistory, i = 0 }: { g: SavingsGoal; focused: boolean; onHistory: () => void; i?: number }) {
+/**
+ * A savings jar card: the jar (it fills as you save), name and %, saved of target, what's left and
+ * the target date, then Add money and History & Edit (history, take out, mark as reached, edit).
+ */
+export function SavingsGoalCard({
+  g,
+  focused,
+  onHistory,
+  i = 0,
+}: {
+  g: SavingsGoal;
+  focused: boolean;
+  onHistory: () => void;
+  i?: number;
+}) {
   const edit = useEditor();
   const today = todayISO();
   const saved = savedAmount(g);
   const pct = savingsProgress(g);
   const left = Math.max(0, g.target - saved);
-  const days = g.targetDate ? daysUntil(g.targetDate, today) : null;
-  const months = days !== null ? Math.max(1, Math.ceil(days / 30.4)) : null;
-  const perMonth = months && left > 0 ? left / months : 0;
   const full = saved >= g.target;
-  const late = !g.achieved && days !== null && days < 0 && !full;
-  const pace = g.achieved
-    ? g.targetDate
-      ? `Reached · target date ${formatFull(g.targetDate)}`
-      : "Reached"
-    : !g.targetDate
-      ? full
-        ? "Target reached"
-        : "No target date"
-      : late
-        ? `Target date passed on ${formatFull(g.targetDate)}`
-        : full
-          ? `Target date ${formatFull(g.targetDate)}`
-          : `About ${money(perMonth, { decimals: false })} a month to reach it by ${formatDate(g.targetDate, { month: "short", year: "numeric" })}`;
+  const late =
+    !g.achieved &&
+    !full &&
+    !!g.targetDate &&
+    daysUntil(g.targetDate, today) < 0;
+  const target = g.targetDate
+    ? formatDate(g.targetDate, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : null;
+  const line = g.achieved
+    ? "Goal reached!"
+    : full
+      ? `Target reached${target ? ` · target ${target}` : ""}`
+      : `${money(left, { decimals: false })} left · ${!target ? "no target date" : late ? `target passed ${target}` : `target ${target}`}`;
+  const jar = (
+    <Jar
+      value={pct}
+      color={g.color}
+      size={64}
+      label={`${g.name}: ${Math.round(pct)}% saved`}
+    />
+  );
 
   return (
-    <PlanCard
+    <article
       id={`goal-${g.id}`}
-      done={g.achieved}
-      linked
-      className={cx("scroll-mt-28", focused && "halo")}
+      className={cx(
+        "jar-card glass-soft scroll-mt-28",
+        focused && "halo",
+        g.achieved && "is-done",
+      )}
       style={{ ["--i" as string]: i }}
-      tileColor={g.color}
-      tile={
-        g.image ? (
-          <SoftImage src={g.image} alt="" className="plan-tile-img" fallback={<Jar value={pct} color={g.color} size={62} label={`${g.name}: ${Math.round(pct)}% saved`} />} />
-        ) : (
-          <Jar value={pct} color={g.color} size={62} label={`${g.name}: ${Math.round(pct)}% saved`} />
-        )
-      }
-      title={
-        <button type="button" className="plan-title-link" aria-label={`View ${g.name} history`} onClick={onHistory}>
-          {g.name}
-        </button>
-      }
-      sub={
-        <span>
-          <span className="num text-[1.05rem] font-semibold text-ink">{money(saved, { decimals: false })}</span> of {money(g.target, { decimals: false })}
-        </span>
-      }
-      row3={<p className={cx("text-small", late ? "font-semibold text-danger-ink" : "text-soft")}>{pace}</p>}
-      meta={full ? `${Math.round(pct)}% · target reached` : `${Math.round(pct)}% · ${money(left, { decimals: false })} left`}
-      actions={
-        g.achieved ? (
-          <Tag color="var(--c-success)" icon={Trophy}>
-            Achieved
-          </Tag>
-        ) : (
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => edit("contribution", { defaults: { goalId: g.id, mode: "add" } })}>
-            <HandCoins size={15} aria-hidden="true" /> Add savings
+    >
+      <div className="jar-card-grid">
+        <div className="jar-card-art">
+          {g.image ? (
+            <SoftImage
+              src={g.image}
+              alt=""
+              className="jar-card-img"
+              fallback={jar}
+            />
+          ) : (
+            jar
+          )}
+        </div>
+        <div className="jar-card-body">
+          <div className="flex items-start justify-between gap-3">
+            <h3 className="jar-card-name">{g.name}</h3>
+            <span className="num text-soft flex-none text-sm font-semibold">
+              {Math.round(pct)}%
+            </span>
+          </div>
+          <p className="mt-0.5 text-body-sm">
+            <span className="num font-semibold">
+              {money(saved, { decimals: false })}
+            </span>{" "}
+            <span className="text-soft">
+              of {money(g.target, { decimals: false })}
+            </span>
+          </p>
+          <p
+            className={cx(
+              "mt-0.5 text-small",
+              late ? "font-medium text-danger-ink" : "text-soft",
+            )}
+          >
+            {line}
+          </p>
+        </div>
+        <div className="jar-card-actions">
+          {g.achieved ? (
+            <Tag color="var(--c-success)" icon={Check}>
+              Reached
+            </Tag>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() =>
+                edit("contribution", {
+                  defaults: { goalId: g.id, mode: "add" },
+                })
+              }
+            >
+              <Plus size={15} aria-hidden="true" /> Add money
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onHistory}
+            aria-label={`History and edit for ${g.name}`}
+          >
+            History &amp; Edit
           </button>
-        )
-      }
-    />
+        </div>
+      </div>
+    </article>
   );
 }
 
+/** Money › Savings jars: one summary line with New jar, then every jar (still saving first, then reached). */
 export function SavingsView() {
   const s = useAppState();
   const edit = useEditor();
@@ -201,48 +337,33 @@ export function SavingsView() {
   const focus = params.get("focus");
   const [historyFor, setHistoryFor] = useState<SavingsGoal | undefined>();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const f = useMemo(() => financeSummary(s), [s]);
   const active = s.savings
     .filter((g) => !g.achieved)
-    .sort((a, b) => compareDeadlines({ date: a.targetDate }, { date: b.targetDate }) || savingsProgress(b) - savingsProgress(a));
+    .sort(
+      (a, b) =>
+        compareDeadlines({ date: a.targetDate }, { date: b.targetDate }) ||
+        savingsProgress(b) - savingsProgress(a),
+    );
   const done = s.savings.filter((g) => g.achieved);
 
   useEffect(() => {
-    if (focus) window.setTimeout(() => document.getElementById(`goal-${focus}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+    if (focus)
+      window.setTimeout(
+        () =>
+          document
+            .getElementById(`goal-${focus}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" }),
+        250,
+      );
   }, [focus]);
 
-  const months = f.months.map((m) => ({ label: fromISO(m.key + "-01").toLocaleDateString(undefined, { month: "short" }), title: fromISO(m.key + "-01").toLocaleDateString(undefined, { month: "long" }), value: m.total }));
-
-  return (
-    <div>
-
-      {s.savings.length > 0 && (
-        <section className="glass panel-pad relative mb-4 grid gap-5 overflow-hidden md:grid-cols-[1fr_1fr_1.4fr]">
-          <Sparkle size={18} className="absolute top-4 right-5 opacity-60" color="var(--c-secondary)" />
-          <div>
-            <p className="text-soft text-sm">Saved in total</p>
-            <p className="num text-[2.2rem] leading-tight font-[560]">{money(f.totalSaved, { decimals: false })}</p>
-            <p className="text-soft text-sm">of {money(s.savings.reduce((a, g) => a + g.target, 0), { decimals: false })} across all goals</p>
-          </div>
-          <div>
-            <p className="text-soft text-sm">This month</p>
-            <p className="num text-[2.2rem] leading-tight font-[560]">{money(f.savedThisMonth, { decimals: false })}</p>
-            <p className="text-soft text-sm">
-              {active.length} active · {done.length} reached
-            </p>
-          </div>
-          <div>
-            <p className="mb-2 text-sm font-medium">Added each month</p>
-            <MiniColumns data={months} height={70} />
-          </div>
-        </section>
-      )}
-
-      {s.savings.length === 0 ? (
-        <section className="glass panel-pad">
+  if (s.savings.length === 0)
+    return (
+      <section className="money-tab" aria-label="Savings jars">
+        <div className="money-card glass-soft">
           <EmptyState
             art="jar"
-            title="No savings goals yet"
+            title="No savings jars yet"
             body="Make a jar for a trip, a gadget, or a rainy-day fund, and watch it fill."
             action={
               <button className="btn btn-primary" onClick={() => edit("savings")}>
@@ -250,33 +371,28 @@ export function SavingsView() {
               </button>
             }
           />
-        </section>
-      ) : (
-        <>
-          {active.length > 0 && (
-            <div className="stagger grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-              {active.map((g, i) => (
-                <div key={g.id} style={{ ["--i" as string]: i }}>
-                  <SavingsGoalCard g={g} focused={focus === g.id} onHistory={() => (setHistoryFor(g), setHistoryOpen(true))} />
-                </div>
-              ))}
-            </div>
-          )}
-          {done.length > 0 && (
-            <>
-              <h2 className="h-section mt-8 mb-3 flex items-center gap-2">
-                <Trophy size={18} className="text-primary" /> Reached
-              </h2>
-              <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-                {done.map((g) => (
-                  <SavingsGoalCard key={g.id} g={g} focused={focus === g.id} onHistory={() => (setHistoryFor(g), setHistoryOpen(true))} />
-                ))}
-              </div>
-            </>
-          )}
-        </>
-      )}
-      <HistoryModal goal={historyFor} open={historyOpen} onClose={() => setHistoryOpen(false)} />
-    </div>
+        </div>
+      </section>
+    );
+
+  return (
+    <section className="money-tab" aria-label="Savings jars">
+      <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {[...active, ...done].map((g, i) => (
+          <SavingsGoalCard
+            key={g.id}
+            g={g}
+            i={i}
+            focused={focus === g.id}
+            onHistory={() => (setHistoryFor(g), setHistoryOpen(true))}
+          />
+        ))}
+      </div>
+      <HistoryModal
+        goal={historyFor}
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+      />
+    </section>
   );
 }

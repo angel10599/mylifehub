@@ -234,7 +234,12 @@ export type AnnouncementCategory = "feature" | "improvement" | "interface" | "no
 export interface Announcement {
   id: string;
   title: string;
+  /** One or two sentences: what changed, shown in the list. */
   description: string;
+  /** The full note, shown when it's opened: what was added, improved or fixed, and how to use it. */
+  details?: { heading: string; points: string[] }[];
+  /** Where to try it. */
+  link?: { to: string; label: string };
   publishedAt: ISODate;
   category: AnnouncementCategory;
   published: boolean;
@@ -350,6 +355,13 @@ export interface Settings {
   notifPrefs: Record<NotifKind, boolean>;
   /** whether approaching/exceeded monthly budget limit alerts are enabled */
   budgetAlerts?: boolean;
+  /**
+   * Whether each new month starts with the previous month's budget. Off (or missing) means a new
+   * month starts with no budget until the user sets one (or reuses last month's).
+   */
+  budgetRepeat?: boolean;
+  /** Whether a summary of last month's money is shown at the start of each month (on when missing). */
+  monthlyReport?: boolean;
   /** show a message on opening the app when new heads-ups arrived */
   arrivalToasts: boolean;
   alarms: AlarmSettings;

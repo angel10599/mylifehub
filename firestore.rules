@@ -380,15 +380,18 @@ service cloud.firestore {
         && (!('scattered' in v) || v.scattered is bool);
     }
 
-    // 'budgetAlerts' and 'monthlyBudgets' are optional: saves from before they existed don't
+    // 'budgetAlerts', 'monthlyBudgets', 'budgetRepeat' (new months reuse the last budget) and
+    // 'monthlyReport' (last month's summary) are optional: saves from before they existed don't
     // have them. monthlyBudgets holds each month's own budget, keyed "YYYY-MM" (one entry per
     // month, so 2400 is 200 years); rules can't check every entry, the app validates them.
     function isSettings(v) {
       let keys = ['name', 'currency', 'monthlyBudget', 'weekStart', 'dueSoonDays', 'motion', 'mode',
                   'sidebarCompact', 'dashboard', 'quoteOffset', 'showCalendarExtras', 'notifPrefs',
                   'arrivalToasts', 'alarms', 'stickerDecor'];
-      return v is map && v.keys().hasOnly(keys.concat(['budgetAlerts', 'monthlyBudgets'])) && v.keys().hasAll(keys)
+      return v is map && v.keys().hasOnly(keys.concat(['budgetAlerts', 'monthlyBudgets', 'budgetRepeat', 'monthlyReport'])) && v.keys().hasAll(keys)
         && (!('budgetAlerts' in v) || v.budgetAlerts is bool)
+        && (!('budgetRepeat' in v) || v.budgetRepeat is bool)
+        && (!('monthlyReport' in v) || v.monthlyReport is bool)
         && (!('monthlyBudgets' in v) || (v.monthlyBudgets is map && v.monthlyBudgets.size() <= 2400))
         && isShortText(v.name)
         && isText(v.currency, 10) && v.currency.size() > 0

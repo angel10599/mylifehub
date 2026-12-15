@@ -23,10 +23,13 @@ import {
   patch,
   remove,
   saveItemImage,
+  getState,
   savedAmount,
+  setMonthBudget,
   upsert,
   useAppState,
 } from "../../data/store";
+import { checkExpenseBudget, type ExpenseBudgetCheck } from "../../data/budgets";
 import {
   defaultReminderConfig,
   resolveBillReminder,
@@ -62,7 +65,7 @@ import type {
   Task,
   WishItem,
 } from "../../data/types";
-import { isValidISO, todayISO } from "../../lib/date";
+import { isValidISO, monthLabel, todayISO } from "../../lib/date";
 import { cx, money, uid } from "../../lib/format";
 import {
   MAX_HISTORY,
@@ -423,12 +426,82 @@ export function BillEditor({ open, onClose, item, defaults, onSaved }: EditorPro
 
 /* ------------------------------------------------------------------ */
 
+/** Declined because it would take its month over budget (see checkExpenseBudget). */
+type OverBudget = Extract<ExpenseBudgetCheck, { ok: false }>;
+
+/**
+ * Shown in the expense form when saving would go over the month's budget. Nothing is saved; the
+ * user lowers the amount, or changes that month's budget here on purpose (never automatically).
+ */
+function OverBudgetNotice({ over, amount, onBudgetSaved }: { over: OverBudget; amount: number; onBudgetSaved: (v: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(String(over.budget));
+  const [error, setError] = useState("");
+  const name = monthLabel(`${over.month}-01`);
+  const needed = over.spent + amount;
+  const save = () => {
+    const v = parseMoney(value);
+    if (v === null || v <= 0) return setError("Enter a budget above zero.");
+    if (tooMuchMoney(v)) return setError(tooMuchMoneyMessage("The budget"));
+    setMonthBudget(over.month, v);
+    onBudgetSaved(v);
+  };
+  return (
+    <div className="budget-alert" role="alert">
+      <p className="font-medium">This expense exceeds your remaining budget. Please adjust your expense amount or update your monthly budget.</p>
+      <p className="text-small">
+        {over.spent > over.budget
+          ? `${name} has already used ${money(over.spent)} of its ${money(over.budget)} budget.`
+          : `${money(over.left)} is left of your ${money(over.budget)} budget for ${name}.`}
+      </p>
+      {editing ? (
+        <div className="grid gap-1.5">
+          <label className="field-label !mb-0" htmlFor="x-budget">
+            Budget for {name}
+          </label>
+          {/* Enter saves the budget here, not the expense form around it */}
+          <div className="flex gap-2" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())}>
+            <div className="min-w-0 flex-1">
+              <MoneyInput
+                id="x-budget"
+                value={value}
+                onChange={(v) => (setValue(v), setError(""))}
+                invalid={!!error}
+              />
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={save}>
+              Save budget
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+          {error ? <p className="field-error !mt-0">{error}</p> : <p className="field-hint !mt-0">This expense needs a budget of at least {money(needed)}. Only {name} changes.</p>}
+        </div>
+      ) : (
+        <div>
+          <button type="button" className="btn btn-sm" onClick={() => setEditing(true)}>
+            Update the {name} budget
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: EditorProps<Expense>) {
   const toast = useToast();
   const [f, setF] = useState<Expense>(() => ({ id: uid("x_"), title: "", amount: 0, category: "food", date: todayISO(), note: "", ...defaults, ...item }));
-  const [amount, setAmount] = useState(item?.amount ? String(item.amount) : "");
+  const [amount, setAmount] = useState(item?.amount ? String(item.amount) : defaults?.amount ? String(defaults.amount) : "");
+  // Set when saving would go over the month's budget; cleared as soon as the amount or date changes
+  const [over, setOver] = useState<OverBudget | null>(() => {
+    if (item || !defaults?.amount || !(defaults.amount > 0)) return null;
+    const c = checkExpenseBudget(getState(), { id: "", amount: defaults.amount, date: defaults.date ?? todayISO() });
+    return c.ok ? null : c;
+  });
   const { errors, check } = useErrors();
   const set = <K extends keyof Expense>(k: K, v: Expense[K]) => setF((x) => ({ ...x, [k]: v }));
+  const changeAmount = (v: string) => (setAmount(v), setOver(null));
   const cats = Object.entries(EXPENSE_CATS).filter(([k]) => k !== "bills") as [Expense["category"], (typeof EXPENSE_CATS)["food"]][];
   return (
     <FormModal
@@ -452,6 +525,9 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
         )
           return;
         const saved = { ...f, title: f.title.trim(), amount: a! };
+        // The month's budget is a limit: an expense that would go over it isn't saved
+        const room = checkExpenseBudget(getState(), saved);
+        if (!room.ok) return setOver(room);
         upsert("expenses", saved);
         toast({ title: item ? "Expense updated" : "Expense logged", body: `${saved.title} · ${money(saved.amount)}` });
         onSaved?.(saved);
@@ -465,9 +541,22 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
           <input id="x-title" className="input" value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="Lunch, groceries, fare…" aria-invalid={!!errors.title || undefined} />
         </Field>
         <Field label="Amount" error={errors.amount} htmlFor="x-amt">
-          <MoneyInput id="x-amt" value={amount} onChange={setAmount} invalid={!!errors.amount} />
+          <MoneyInput id="x-amt" value={amount} onChange={changeAmount} invalid={!!errors.amount || !!over} />
         </Field>
       </div>
+      {over && (
+        <OverBudgetNotice
+          key={`${over.month}-${over.budget}`}
+          over={over}
+          amount={parseMoney(amount) ?? 0}
+          onBudgetSaved={(v) => {
+            const a = parseMoney(amount) ?? 0;
+            const room = checkExpenseBudget(getState(), { id: f.id, amount: a, date: f.date });
+            setOver(room.ok ? null : room);
+            toast({ title: `Budget for ${monthLabel(`${over.month}-01`)} saved`, body: room.ok ? `${money(v)} · you can log this expense now` : money(v) });
+          }}
+        />
+      )}
       <Field label="Category">
         <div className="flex flex-wrap gap-1.5">
           {cats.map(([k, m]) => (
@@ -479,7 +568,7 @@ export function ExpenseEditor({ open, onClose, item, defaults, onSaved }: Editor
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Date" error={errors.date} htmlFor="x-date">
-          <input id="x-date" type="date" className="input" value={f.date} onChange={(e) => set("date", e.target.value)} aria-invalid={!!errors.date || undefined} />
+          <input id="x-date" type="date" className="input" value={f.date} onChange={(e) => (set("date", e.target.value), setOver(null))} aria-invalid={!!errors.date || undefined} />
         </Field>
         <Field label="Note" hint="Optional" htmlFor="x-note" error={errors.note}>
           <input id="x-note" className="input" value={f.note ?? ""} onChange={(e) => set("note", e.target.value)} aria-invalid={!!errors.note || undefined} />

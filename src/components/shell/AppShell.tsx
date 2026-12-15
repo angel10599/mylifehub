@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { isRecentAnnouncement } from "../../data/announcements";
 import { markToasted, runRollover, runTaskRetention, useAppState } from "../../data/store";
 import { todayISO } from "../../lib/date";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -14,6 +15,7 @@ import { CaptureProvider } from "./QuickCapture";
 import { SearchPalette } from "./SearchPalette";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+import { OPEN_WHATS_NEW, useWhatsNew } from "./WhatsNew";
 
 /** Opens the notification center from anywhere (e.g. the arrival message). */
 export const OPEN_NOTIFICATIONS = "daydream:open-notifications";
@@ -39,10 +41,15 @@ function MobileNav() {
   );
 }
 
-/** When the app opens, one gentle message for heads-ups that arrived since last time. */
+/**
+ * When the app opens, one gentle message for heads-ups that arrived since last time. When there
+ * are none, the newest unread app update from the last two weeks gets its message instead, once
+ * (remembered as shown like the heads-ups, under "news:<id>"), so there's never more than one.
+ */
 function ArrivalToasts() {
   const s = useAppState();
   const { unread } = useNotifications();
+  const { published } = useWhatsNew();
   const toast = useToast();
   const nav = useNavigate();
   const done = useRef(false);
@@ -50,7 +57,21 @@ function ArrivalToasts() {
     if (done.current) return;
     done.current = true;
     const fresh = unread.filter((n) => !s.notifToasted[n.id]);
-    if (!fresh.length) return;
+    if (!fresh.length) {
+      const news = published.find((a) => !s.announcementRead[a.id] && !s.notifToasted[`news:${a.id}`] && isRecentAnnouncement(a));
+      if (!news || !s.settings.arrivalToasts) return;
+      const t = window.setTimeout(() => {
+        toast({
+          title: "New in MyLifeHub",
+          body: news.title,
+          tone: "info",
+          duration: 7000,
+          action: { label: "Read", onClick: () => window.dispatchEvent(new CustomEvent(OPEN_WHATS_NEW, { detail: news.id })) },
+        });
+        markToasted([`news:${news.id}`]);
+      }, 1400);
+      return () => window.clearTimeout(t);
+    }
     if (!s.settings.arrivalToasts) {
       markToasted(fresh.map((n) => n.id));
       return;

@@ -100,32 +100,41 @@ function ListSkeleton() {
   );
 }
 
-/** Money: a list of items beside the open item's details (one pane at a time on a phone). */
+/** Money: the page header, the three tabs, then Budget (numbers strip, pace bar, where the money went). */
 function MoneySkeleton() {
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 pt-2">
-        <div className="flex items-center gap-5">
-          <Bone w={150} h={44} r={14} />
-          <Bone w={170} h={20} r={10} />
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-5 pt-2 sm:mb-7">
+        <div className="grid gap-3">
+          <Bone w={150} h={40} r={14} />
+          <Bone w={320} h={14} className="max-w-[70vw]" />
         </div>
-        <Bone w={132} h={44} r={14} />
+        <div className="flex gap-2.5">
+          <Bone w={140} h={42} r={14} />
+          <Bone w={120} h={42} r={14} />
+        </div>
       </div>
-      {/* The three tabs: All activity, Spending & budget, Savings jars */}
+      {/* The three tabs: Daily ledger, Budget, Savings jars */}
       <Bone h={50} r={16} className="mb-5" />
-      <div className="glass money-panel">
-        <div className="money-detail grid content-start gap-5">
-          <Bone w={90} h={12} />
-          <Bone w="45%" h={30} r={12} />
-          <div className="flex flex-wrap gap-12">
-            {Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className="grid gap-2">
-                <Bone w={80} h={12} />
-                <Bone w={120} h={30} r={12} />
-              </div>
-            ))}
+      {/* Budget: month row, the numbers strip, the pace bar, then where the money went */}
+      <div className="grid gap-7">
+        <Bone w={190} h={20} r={10} />
+        <div className="glass-soft grid grid-cols-2 gap-6 !rounded-[20px] p-6 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="grid gap-2.5">
+              <Bone w={90} h={12} />
+              <Bone w="70%" h={34} r={12} />
+              <Bone w={110} h={10} />
+            </div>
+          ))}
+        </div>
+        <Bone h={8} />
+        <div className="glass-soft grid gap-4 !rounded-[20px] p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Bone w={260} h={20} r={10} />
+            <Bone w={220} h={36} r={12} />
           </div>
-          <Bone h={180} r={18} className="max-w-[640px]" />
+          <Bone h={150} r={18} />
         </div>
       </div>
     </>

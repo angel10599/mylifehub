@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { checkExpenseBudget } from "../../data/budgets";
 import { EXPENSE_CATS } from "../../data/meta";
 import {
   createExpenseForWish,
@@ -69,6 +70,12 @@ export function useWishPurchase() {
 
       if (!create) {
         toast({ title: "Marked as purchased", body: w.name, tone: "celebrate", action: undo });
+        return;
+      }
+      // Over the month's budget: nothing is logged; the expense form opens with the price filled in
+      // and says why, so the user can lower the amount or change the budget
+      if (hasPrice && !checkExpenseBudget(getState(), { id: "", amount: w.price, date: draft.date }).ok) {
+        edit("expense", { defaults: draft, onSaved: (x) => linkExpenseToWish(id, x.id) });
         return;
       }
       if (hasPrice) {

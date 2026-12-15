@@ -70,7 +70,7 @@ export function emptyState(): AppState {
     notifRead: {},
     notifCleared: {},
     notifToasted: {},
-    announcements: [],
+    announcements: defaultAnnouncements(),
     announcementRead: {},
     alarmStates: {},
     alarmHistory: [],
@@ -365,7 +365,7 @@ export function seedState(): AppState {
     storedNotifs: [
       { id: "seed-savings-gifts", kind: "savings", title: "Christmas gifts is 75% there", body: "Only a little more to reach your goal.", at: new Date(Date.now() - 2 * 86400000).toISOString(), link: "/plans?tab=savings" },
     ],
-    announcements: defaultAnnouncements(t),
+    announcements: defaultAnnouncements(),
   };
   return state;
 }
