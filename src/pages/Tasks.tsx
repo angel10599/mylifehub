@@ -185,8 +185,8 @@ function UnifiedTaskRow({ e, today, focused }: { e: UnifiedEntry; today: string;
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <button className="block w-full text-left" onClick={openEditor}>
-          <span className={cx("block break-words text-body leading-snug font-medium", e.completed && "done-text font-normal")}>{e.title}</span>
+        <button className="-my-0.5 block w-full py-0.5 text-left" onClick={openEditor}>
+          <span className={cx("block wrap-anywhere text-body leading-snug font-medium", e.completed && "done-text font-normal")}>{e.title}</span>
         </button>
         {e.description && (
           <ExpandableText text={e.description} lines={2} className="text-soft mt-0.5 text-small leading-relaxed" />
@@ -296,8 +296,8 @@ function EventRow({ e, today, focused }: { e: EventEntry; today: string; focused
         <span className="event-date-day num">{day.getDate()}</span>
       </div>
       <div className="min-w-0 flex-1">
-        <button className="block w-full text-left" onClick={open}>
-          <span className="block break-words text-body leading-snug font-medium">{ev.title}</span>
+        <button className="-my-0.5 block w-full py-0.5 text-left" onClick={open}>
+          <span className="block wrap-anywhere text-body leading-snug font-medium">{ev.title}</span>
         </button>
         <p className="text-soft mt-0.5 flex flex-wrap items-center gap-x-1.5 text-small">
           <span className={cx(ev.date === today && "font-semibold text-[color-mix(in_srgb,var(--c-primary)_60%,var(--c-text))]")}>{relativeDay(ev.date, today)}</span>
@@ -307,7 +307,7 @@ function EventRow({ e, today, focused }: { e: EventEntry; today: string; focused
             <span className="inline-flex min-w-0 items-center gap-1">
               <span aria-hidden="true">·</span>
               <MapPin size={13} aria-hidden="true" className="flex-none" />
-              <span className="break-words">{ev.location}</span>
+              <span className="wrap-anywhere">{ev.location}</span>
             </span>
           )}
         </p>

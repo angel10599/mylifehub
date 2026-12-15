@@ -305,7 +305,7 @@ function ColorField({ label, hint, value, onChange, original }: { label: string;
       </div>
       {err && <p className="field-error !mt-1 text-caption">Use a hex code like #F2A3C4</p>}
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} align="end" width={250} label="Preset colors">
-        <div className="grid max-h-[320px] gap-2 overflow-y-auto p-3">
+        <div className="grid max-h-[320px] grid-cols-1 gap-2 overflow-y-auto p-3">
           {PRESETS.map((p) => (
             <div key={p.id}>
               <p className="text-soft mb-1 text-micro font-semibold">{p.name}</p>
@@ -339,7 +339,8 @@ function LivePreview({ theme, mode }: { theme: Theme; mode: "light" | "dark" }) 
         <p className="h-card">Live preview</p>
         <Tag color="var(--c-primary)">{theme.name}</Tag>
       </div>
-      <div className="grid gap-3">
+      {/* A picture of the theme: its sample checkboxes and buttons do nothing, so they can't be focused or pressed */}
+      <div className="grid grid-cols-1 gap-3" inert>
         <div className="glass-soft flex items-center gap-3 !rounded-[var(--r-md)] p-3">
           <Jar value={62} color={p.secondary} size={64} />
           <div className="min-w-0 flex-1">
@@ -350,7 +351,7 @@ function LivePreview({ theme, mode }: { theme: Theme; mode: "light" | "dark" }) 
             <ProgressBar value={62} className="mt-2" label="Sample progress" />
           </div>
         </div>
-        <div className="glass-soft grid gap-2 !rounded-[var(--r-md)] p-3">
+        <div className="glass-soft grid grid-cols-1 gap-2 !rounded-[var(--r-md)] p-3">
           {["Water the plants", "Pay the internet bill"].map((t, i) => (
             <div key={t} className="flex items-center gap-2.5 text-sm">
               <Checkbox checked={i === 0} onChange={() => {}} label={t} size={22} />
@@ -597,7 +598,7 @@ export function AppearanceSettings() {
       </section>
 
       <div id="editor" className="grid grid-cols-1 scroll-mt-28 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           <section className="glass panel-pad">
             <div className="mb-4 flex flex-wrap items-end gap-3">
               <div className="min-w-[200px] flex-1">
@@ -619,17 +620,17 @@ export function AppearanceSettings() {
 
             <h3 className="h-card mb-2">Colors</h3>
             <p className="text-soft mb-3 text-sm">{mode === "dark" ? "You're in dark mode — edit the light colors and the dark version follows." : "Dark mode is generated from these colors."}</p>
-            <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
               {PALETTE_FIELDS.map((f) => (
                 <ColorField key={f.key} label={f.label} hint={f.hint} value={draft.palette[f.key]} original={base.palette[f.key]} onChange={(v) => setPal(f.key, v)} />
               ))}
             </div>
 
-            <div className="glass-soft mt-4 grid gap-3 !rounded-[var(--r-md)] p-3.5">
+            <div className="glass-soft mt-4 grid grid-cols-1 gap-3 !rounded-[var(--r-md)] p-3.5">
               <p className="flex items-center gap-2 text-sm font-medium">
                 <Blend size={16} className="text-primary" /> Mix two presets
               </p>
-              <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
                 <div>
                   <span className="field-label">Backgrounds & glass from</span>
                   <Select value={mixA} onChange={setMixA} options={PRESETS.map((p) => ({ value: p.id, label: p.name, color: p.palette.bg2 }))} ariaLabel="Backgrounds from" />
@@ -658,7 +659,7 @@ export function AppearanceSettings() {
 
           <section className="glass panel-pad">
             <h3 className="h-section mb-4">Glass & shape</h3>
-            <div className="grid gap-5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <Range label="Glass opacity" value={Math.round(draft.style.glass * 100)} min={15} max={90} onChange={(v) => setStyle("glass", v / 100)} format={(v) => `${v}%`} />
               <Range label="Blur" value={draft.style.blur} min={0} max={40} onChange={(v) => setStyle("blur", v)} format={(v) => `${v}px`} />
               <Range label="Corner roundness" value={draft.style.radius} min={6} max={34} onChange={(v) => setStyle("radius", v)} format={(v) => `${v}px`} />
@@ -694,7 +695,7 @@ export function AppearanceSettings() {
 
           <section className="glass panel-pad">
             <h3 className="h-section mb-3">Typography</h3>
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {(Object.keys(FONT_STYLES) as FontStyle[]).map((k) => {
                 const f = FONT_STYLES[k];
                 const on = draft.style.font === k;
@@ -722,7 +723,7 @@ export function AppearanceSettings() {
           <section className="glass panel-pad">
             <h3 className="h-section mb-3">Mode & motion</h3>
             <p className="text-soft mb-3 text-sm">These apply to every theme.</p>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Segmented
                 value={s.settings.mode}
                 onChange={(v) => updateSettings({ mode: v })}
@@ -748,7 +749,7 @@ export function AppearanceSettings() {
               />
             </div>
             <button
-              className="btn btn-ghost btn-sm mt-4"
+              className="btn btn-ghost btn-sm mt-4 max-w-full whitespace-normal text-left"
               onClick={async () => {
                 if (
                   !(await confirm({
@@ -769,14 +770,14 @@ export function AppearanceSettings() {
           </section>
         </div>
 
-        <aside className="grid gap-4 xl:sticky xl:top-24">
+        <aside className="grid grid-cols-1 gap-4 xl:sticky xl:top-24">
           <LivePreview theme={peek ?? draft} mode={mode} />
           <section className="glass panel-pad">
             <p className="h-card mb-2 flex items-center gap-2">
               <Palette size={16} className="text-primary" /> {dirty ? "Unsaved changes" : "All saved"}
             </p>
             <p className="text-soft mb-3 text-sm">{dirty ? (isCustom ? "Save to keep these changes, or save them as a new theme." : "Presets stay as they are — your edits become a new theme.") : "Pick a theme above or start changing colors."}</p>
-            <div className="grid gap-2">
+            <div className="grid grid-cols-1 gap-2">
               <button className="btn btn-primary" disabled={!dirty} onClick={() => save(false)}>
                 <Save size={16} /> {isCustom ? "Save changes" : "Save as my theme"}
               </button>

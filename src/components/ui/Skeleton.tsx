@@ -9,7 +9,8 @@ import { Logo } from "../illustrations/Shapes";
  */
 
 function Bone({ w = "100%", h = 12, r = 999, className, style }: { w?: number | string; h?: number; r?: number; className?: string; style?: CSSProperties }) {
-  return <span aria-hidden className={cx("skeleton block", className)} style={{ width: w, height: h, borderRadius: r, ...style }} />;
+  // never wider than its box (on a small phone), unless the caller sets its own limit
+  return <span aria-hidden className={cx("skeleton block", !/(^|\s)max-w-/.test(className ?? "") && "max-w-full", className)} style={{ width: w, height: h, borderRadius: r, ...style }} />;
 }
 
 function Header({ actions = 1 }: { actions?: number }) {
@@ -117,11 +118,11 @@ function MoneySkeleton() {
       {/* The three tabs: Daily ledger, Budget, Savings jars */}
       <Bone h={50} r={16} className="mb-5" />
       {/* Budget: month row, the numbers strip, the pace bar, then where the money went */}
-      <div className="grid gap-7">
+      <div className="grid grid-cols-1 gap-7">
         <Bone w={190} h={20} r={10} />
         <div className="glass-soft grid grid-cols-2 gap-6 !rounded-[20px] p-6 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="grid gap-2.5">
+            <div key={i} className="grid grid-cols-1 gap-2.5">
               <Bone w={90} h={12} />
               <Bone w="70%" h={34} r={12} />
               <Bone w={110} h={10} />
@@ -129,7 +130,7 @@ function MoneySkeleton() {
           ))}
         </div>
         <Bone h={8} />
-        <div className="glass-soft grid gap-4 !rounded-[20px] p-6">
+        <div className="glass-soft grid grid-cols-1 gap-4 !rounded-[20px] p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Bone w={260} h={20} r={10} />
             <Bone w={220} h={36} r={12} />

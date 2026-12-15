@@ -485,10 +485,11 @@ export function AlarmManager() {
       {/* ── Active Persistent Alarm Modal ── */}
       {activeModal &&
         createPortal(
-          <div className="fixed inset-0 z-[95] grid place-items-center p-4" role="dialog" aria-modal="true" aria-labelledby="alarm-modal-title">
+          <div className="fixed inset-0 z-[95] grid grid-rows-1 place-items-center p-4" role="dialog" aria-modal="true" aria-labelledby="alarm-modal-title">
             <div className="scrim !z-0 !bg-[color-mix(in_srgb,var(--c-text)_34%,transparent)]" />
-            <div className="halo relative z-10 w-full max-w-[470px] rounded-[var(--r-lg)]">
-              <div className="glass-strong relative overflow-hidden rounded-[var(--r-lg)] !bg-[color-mix(in_srgb,var(--c-glass)_95%,transparent)] p-6 sm:p-7">
+            {/* On a short screen (a phone on its side) the card scrolls inside, so every button can be reached */}
+            <div className="halo relative z-10 flex max-h-full w-full max-w-[470px] flex-col rounded-[var(--r-lg)]">
+              <div className="glass-strong relative min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[var(--r-lg)] !bg-[color-mix(in_srgb,var(--c-glass)_95%,transparent)] p-6 sm:p-7">
                 {/* Ambient kawaii sky glow inside the alarm card */}
                 <div
                   className="pointer-events-none absolute -top-16 -right-16 size-48 rounded-full opacity-45 blur-2xl"
@@ -648,14 +649,14 @@ export function AlarmManager() {
       {!activeModal &&
         missedModal &&
         createPortal(
-          <div className="fixed inset-0 z-[94] grid place-items-center p-4" role="dialog" aria-modal="true" aria-labelledby="missed-modal-title">
+          <div className="fixed inset-0 z-[94] grid grid-rows-1 place-items-center p-4" role="dialog" aria-modal="true" aria-labelledby="missed-modal-title">
             <div
               className="scrim !z-0 !bg-[color-mix(in_srgb,var(--c-text)_34%,transparent)]"
               onClick={() => {
                 setMissedModal(null);
               }}
             />
-            <div className="glass-strong relative z-10 w-full max-w-[460px] rounded-[var(--r-lg)] !bg-[color-mix(in_srgb,var(--c-glass)_95%,transparent)] p-6 sm:p-7">
+            <div className="glass-strong relative z-10 max-h-full w-full max-w-[460px] overflow-y-auto overscroll-contain rounded-[var(--r-lg)] !bg-[color-mix(in_srgb,var(--c-glass)_95%,transparent)] p-6 sm:p-7">
               <div className="flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-3">
                   <span className="tag font-semibold" style={{ ["--tag" as string]: "var(--c-danger)" }}>

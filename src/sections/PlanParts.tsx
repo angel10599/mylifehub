@@ -88,7 +88,7 @@ export function PlanCard({
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex min-w-0 items-start gap-2">
-          <h3 className="h-card min-w-0 flex-1 break-words leading-snug">{title}</h3>
+          <h3 className="h-card min-w-0 flex-1 wrap-anywhere leading-snug">{title}</h3>
           {right && <div className="plan-over flex flex-none items-start gap-2">{right}</div>}
         </div>
         {sub && <p className="plan-sub text-soft text-body-sm">{sub}</p>}

@@ -26,7 +26,7 @@ function NoteCard({ n, i }: { n: Note; i: number }) {
       <span className="washi" style={{ ["--rot" as string]: `${-rot * 3}deg`, ["--tape" as string]: i % 2 ? "var(--c-secondary)" : "var(--c-primary)" }} aria-hidden />
       <div className="flex items-start gap-2">
         <button className="min-w-0 flex-1 text-left" onClick={() => edit("note", { item: n })}>
-          <h3 className="font-display break-words text-lead leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
+          <h3 className="font-display wrap-anywhere text-lead leading-snug font-semibold" style={{ fontVariationSettings: '"SOFT" 100' }}>
             {n.title || "Untitled"}
           </h3>
         </button>

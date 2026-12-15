@@ -181,7 +181,7 @@ function Message({ kind, error, saving, onReload }: { kind: Kind; error: unknown
       {detail && (
         <details className="text-soft mt-4 text-left text-xs">
           <summary className="cursor-pointer">Details</summary>
-          <p className="mt-1 break-words">{detail}</p>
+          <p className="mt-1 wrap-anywhere">{detail}</p>
         </details>
       )}
     </section>

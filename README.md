@@ -2,9 +2,9 @@
 
 **Your life. Your goals. Your everything. All in one hub.**
 
-MyLifeHub is a personal life-management web app. Tasks, calendar, reminders, bills, spending, savings,
-goals, a wishlist and a journal live in one private, customizable space that stays in sync across your
-devices and keeps working offline.
+MyLifeHub is a personal life-management web app. Tasks, events, bills, spending and a monthly budget,
+savings jars, goals, a wishlist and a journal live in one private, customizable space that stays in sync
+across your devices and keeps working offline.
 
 ### [Visit MyLifeHub → mylifehub-beta.vercel.app](https://mylifehub-beta.vercel.app)
 
@@ -55,51 +55,62 @@ MyLifeHub was previously called **Daydream**.
 
 ## Key features
 
-**Home and planning**
+The app has five pages, Home, Tasks, Money, Plans and Journal, plus Settings.
+
+**Home and Tasks**
 - **Home dashboard** with widgets for the greeting, today's tasks, money, savings, the week ahead,
   goals, the wishlist and a mood check-in. Widgets can be reordered or hidden.
-- **Tasks** with Today, Upcoming, All and Completed views; priorities, categories, due dates and times,
-  repeating tasks (daily, weekly, monthly, yearly), *move to tomorrow*, duplicate and undo. Completed
-  tasks are cleared automatically after 30 days.
-- **Calendar** with month, week and day views, plus **reminders** with advance heads-up notices (for
-  birthdays, sales and similar dates).
+- **Tasks** has two tabs. *Tasks* has Today, Upcoming, All and Completed views, with priorities,
+  categories, due dates and times, repeats (every day, every week, weekdays or custom days),
+  *move to tomorrow*, duplicate and undo. Bills and their payment history are listed here with your
+  other to-dos. Completed tasks are cleared automatically after 30 days. *Events* has Upcoming, Past
+  and All views, with advance heads-up notices for birthdays, sales and similar dates.
 
-**Money and goals**
-- **Money**: an overview, **bills** with due dates and payment history, **spending and a monthly budget**
-  by category, and a history of payments and expenses.
-- **Plans**: **goals** with milestones, **savings** jars with contribution history, and a **wishlist**
-  where buying an item can be recorded as an expense. Savings jars, goals and wishlist items can have
-  a cover picture.
+**Money**
+- **Daily ledger**: every expense, bill payment and savings movement, with search and filters.
+- **Budget**: each month has its own budget and its own spending. A new month starts from zero
+  without a budget, unless *Repeat my budget every month* is on. The budget is a limit: an expense that
+  would take a month over it isn't saved, and the form says how much is left. Earlier months keep their
+  budgets and spending, and next month's budget can be planned ahead.
+- **Savings jars** with targets, contributions and withdrawals. Jars never reset at a new month.
+- A short **monthly money summary** of the month before at the start of each month (can be turned off
+  in Settings › Notifications).
 
-**Notes and capture**
-- **Journal** for dated journal entries and notes, with search.
+**Plans, Journal and capture**
+- **Plans**: **goals** with milestones and progress, and a **wishlist** where buying an item can be
+  recorded as an expense. Savings jars, goals and wishlist items can have a cover picture.
+- **Journal** for dated journal entries (coloured by mood) and notes, with search.
 - **Quick capture** to jot something down and sort it later.
-- **Search** across tasks, bills, notes and goals (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> or <kbd>/</kbd>).
+- **Search** across your records (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> or <kbd>/</kbd>).
 
 **Alarms and notifications**
 - **Alarms** at a task's due time with sound and snooze, also shown as system notifications when
   allowed.
 - A **notification center** for due items, reminders and alarm history.
+- **What's new**: release notes for each update, in the account menu.
 
 **Personalization**
-- **Theme studio**: preset and custom themes, colors, backgrounds, glass and shape, typography, light
-  and dark mode, and motion settings.
+- **Theme studio**: preset and custom themes, colors, backgrounds, glass and shape, typography, motion
+  settings, and Auto, Light or Dark mode (Auto follows the device).
+- **Settings** sections: General, Appearance, Layout (Home widgets, sidebar), Notifications, and
+  Data & backup.
 - **Kawaii decorations**: sticker collections (cat, dog, chibi, kawaii, food, everyday life) and
   greeting stickers.
 
 **Accounts and data**
 - Sign in with **email and password** or **Google**; password reset by email.
-- **Backup and restore**: export your data to a file and restore it later.
+- **Backup and restore** (Settings › Data & backup): export your data to a file and restore it later.
 - **Delete account** permanently removes the account and all of its data.
 
 **Sync, offline and installation**
 - **Live updates** between your devices and browser tabs, without reloading.
-- **Works offline**: changes made without a connection are kept on the device and uploaded when it's
-  back. Changes not yet saved to the cloud survive closing the app and are applied the next time you
+- **Keeps working when the connection drops**: changes made while the app is open without a
+  connection are kept on the device and uploaded when it's back. Changes not yet saved to the cloud survive closing the app and are applied the next time you
   open it. If another device changed the same item first, the newer version is kept and you're told.
 - <a id="installable-app"></a>**Installable app** (Progressive Web App) on iPhone and iPad, Android and
-  desktop browsers, with step-by-step instructions in the app. Once opened, it can start without a
-  connection, and it shows a notice when a new version is available.
+  desktop browsers, with step-by-step instructions in the app. Opened without a connection, it shows
+  its own offline screen and opens your space by itself once you're back online. It shows a notice
+  when a new version is available.
 
 ## Technology stack
 
@@ -114,7 +125,7 @@ MyLifeHub was previously called **Daydream**.
 | Database | [Cloud Firestore](https://firebase.google.com/docs/firestore) | Each account's workspace and records, real-time listeners, offline cache shared between tabs |
 | Images | Cloud Firestore | Uploaded pictures are stored as documents under the account (5 MiB per account); no separate file storage service |
 | Security | [Firestore Security Rules](https://firebase.google.com/docs/firestore/security/get-started) | Owner-only access, data validation and the storage quota, enforced by the server |
-| Offline and install | Web App Manifest, service worker, Web Locks, Notifications and Web Audio APIs | Installable app, offline start, per-tab saving of unsynced changes, alarm notifications and sound |
+| Offline and install | Web App Manifest, service worker, Web Locks, Notifications and Web Audio APIs | Installable app, offline screen, per-tab saving of unsynced changes, alarm notifications and sound |
 | Build | [Vite 8](https://vite.dev) | Development server and production build; a small plugin stamps each build's version and service worker |
 | Testing | Node.js test scripts, [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite), headless Chrome and Edge | Logic tests, security-rules and sync tests against local emulators, end-to-end browser tests |
 | Hosting | [Vercel](https://vercel.com) | Builds and serves the app; `main` is deployed to Production automatically |
@@ -130,7 +141,7 @@ flowchart LR
     UI["React interface"] --> Store["App store"]
     Store --> Pending["Unsaved changes kept on the device"]
     Store <--> Sync["Firestore sync"]
-    SW["Service worker: app files for offline start"]
+    SW["Service worker: app files, offline screen"]
   end
   UI --> Auth["Firebase Authentication"]
   Sync <-->|"live updates, changed fields only"| DB[("Cloud Firestore: users/uid/...")]
@@ -142,15 +153,16 @@ flowchart LR
 - **Authentication**: Firebase Authentication signs users in. Nothing of an account is shown until that
   account's own workspace has loaded, so one account's data never appears in another's session.
 - **Cloud Firestore**: each account's data lives under `users/{uid}`: a workspace document (settings,
-  lists, preferences) and one collection per kind of record (tasks, events, reminders, bills, expenses,
-  savings, wishlist, goals, notes), plus uploaded pictures and a storage counter.
+  lists, preferences) and one collection per kind of record (tasks, events, bills, expenses, savings,
+  wishlist, goals, notes, and older reminders, which the app now shows as tasks), plus uploaded
+  pictures and a storage counter.
 - **Real-time sync** (`src/data/firestoreSync.ts`): the app listens to the account's documents, so a
   change made on one device appears on the others. Uploads send only what changed.
 - **Unsaved changes** (`src/data/pendingChanges.ts`): until Firestore confirms an edit, it is also kept
   on the device, one list per open tab. If the app closes first, the next sign-in applies those edits
   on top of the cloud copy, change by change.
 - **Service worker** (`tools/service-worker.js`): generated for each build; it keeps the app's own
-  public files so MyLifeHub can start offline. Sign-in, Firestore and Google requests are never stored.
+  public files so MyLifeHub opens (with its offline screen) without a connection. Sign-in, Firestore and Google requests are never stored.
 - **Hosting**: Vercel serves the built files. Each build publishes `/version.json`, which open tabs
   check to offer the newest version.
 
@@ -165,7 +177,11 @@ flowchart LR
 - **Account deletion.** *Settings → General → Delete account* deletes every document under the account,
   checks on the server that nothing is left, and then deletes the sign-in account.
 - **Credentials.** The Firebase settings are provided through environment variables and are not stored
-  in this repository.
+  in this repository. (A Firebase web configuration identifies the project; it is not a secret. Access
+  is controlled by the security rules.)
+- **Browser protections.** [`vercel.json`](vercel.json) sends headers that stop other sites from
+  framing the app (`X-Frame-Options`, `frame-ancestors`), turn off content-type guessing, limit the
+  referrer sent to other sites, and turn off camera, microphone, location, payment and USB access.
 - **Testing.** Account isolation, the security rules and the sync behaviour are tested against the
   Firebase emulators (see [Testing](#testing)).
 
@@ -231,10 +247,22 @@ never reach a real Firebase project.
 | Command | What it covers |
 | --- | --- |
 | `npm test` | Alarm, greeting, storage-quota, app-logic and unsaved-change tests, then the emulator suites (security rules, account isolation, sessions, data safety, live sync, storage and account deletion) |
-| `npm run test:browser` | End-to-end tests in headless Chrome (and Edge): account flow, tasks and budgets, confirmations, update notice, installable app and offline use, data safety, and live updates between two browsers |
+| `npm run test:browser` | End-to-end tests in headless Chrome (and Edge): account flow, tasks and budgets, button contrast on every theme, confirmations, sign-in safety, update notice, installable app and offline use, data safety, live updates between two browsers, a new month while the app is open, and the layout at phone, tablet, laptop and desktop sizes |
 | `npm run test:all` | Both of the above |
 
-Screenshots and logs from the browser tests are written to `tests/.output/` (ignored by Git).
+A single browser suite can be run on its own, for example:
+
+```bash
+npx firebase emulators:exec --config firebase.emulators.json --project demo-mylifehub --only auth,firestore "node tests/browser/responsive.mjs"
+```
+
+Screenshots and logs from the browser tests are written to `tests/.output/` (ignored by Git). Each
+browser suite serves the app itself (a development server, or a test build connected to the
+emulators) and starts its own headless Chrome; together with the emulators that needs about 2 GB of
+free memory. On a computer with little memory, run the suites one at a time, as shown above.
+
+The screen-size suite (`responsive.mjs`) uses Chrome's device emulation (screen size and touch), not
+real phones or tablets. Firefox and Safari are not covered by the automated tests.
 
 ## Project structure
 
@@ -243,8 +271,9 @@ mylifehub/
 ├── src/
 │   ├── main.tsx, App.tsx    App start-up and routes
 │   ├── auth/                Sign-in state and sign-out
-│   ├── pages/               Home, Calendar, Tasks, Money, Plans, Journal, Settings, sign-in, onboarding
-│   ├── sections/            Views used inside pages (calendar, money, savings, wishlist, goals, appearance)
+│   ├── pages/               Home, Tasks, Money, Plans, goal details, Journal, Settings, sign-in, onboarding
+│   ├── sections/            Views used inside pages (money ledger, budget and charts, savings jars,
+│   │                        wishlist, goals, appearance)
 │   ├── components/          App shell (navigation, top bar, search, alarms, install, updates), forms,
 │   │                        account deletion, shared UI and widgets
 │   ├── data/                App store, Firestore sync, unsaved changes, types, alarms, budgets, storage quota
@@ -260,7 +289,7 @@ mylifehub/
 ├── firestore.indexes.json   Firestore indexes
 ├── firebase.json            Firebase CLI settings (rules, region)
 ├── firebase.emulators.json  Emulator settings used by the tests
-├── vercel.json              Page rewrites and cache headers on Vercel
+├── vercel.json              Page rewrites, cache and security headers on Vercel
 ├── vite.config.ts           Vite build settings
 └── .env.example             Firebase environment variables to fill in
 ```
@@ -283,6 +312,19 @@ time it opens. To make such a deletion stick, use **Delete account** in the app;
 `accountDeletions/{uid}` with `status: "deleting-data"` (plus `uid`, `startedAt`, `updatedAt`), after
 which the app won't load or upload anything for that account; or have the owner sign out on every
 device first.
+
+## Known limitations
+
+- **Old links.** Addresses from earlier versions (`/calendar`, `/reminders`, `/bills`, `/savings`,
+  `/goals`, …) open the page where that content lives now.
+- **Offline.** Opening MyLifeHub needs an internet connection to load your space: started offline,
+  it shows an offline screen instead of your data. Once open, it keeps working through a lost
+  connection.
+- **Notifications and alarms** only sound while MyLifeHub is open (in a tab or as an installed app);
+  there is no push service.
+- **Images** are stored in Firestore with a 5 MiB limit per account.
+- **Browsers.** Automated tests run in Chrome and Edge. Firefox and Safari (including iPhone and iPad)
+  are supported by the code but not covered by automated tests.
 
 ## License and credits
 
